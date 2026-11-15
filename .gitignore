@@ -1,0 +1,45 @@
+# ============================================
+#  DeepBuddy .gitignore
+#  原则：代码与素材进仓库，个人数据与构建产物一律不进
+# ============================================
+
+# ---------- 1. 运行时个人数据 ----------
+config.json
+config.json.tmp
+workspace/
+logs/
+*.sqlite
+*.db
+*.log
+
+# ---------- 2. 构建产物 / 二进制 ----------
+build/
+dist/
+__pycache__/
+*.py[cod]
+*.exe
+*.bak
+*.bak*
+*.tmp
+*.lnk
+*.pkg
+*.pyz
+*.toc
+*.zip
+
+# ---------- 3. 顶层本地调试残渣（只匹配根目录）----------
+/_*
+!/.gitignore
+!/.gitattributes
+
+# ---------- 4. 历史备份 ----------
+_backup_*/
+*.orig
+*.cur
+
+# ---------- 5. 编辑器 / 系统 ----------
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

@@ -1,0 +1,1985 @@
+# -*- coding: utf-8 -*-
+"""
+DeepBuddy —— 本地 AI 代理（Agent Harness）
+模型负责想，程序负责给工具，循环「规划 → 动手 → 看结果 → 修正」。
+
+- 模型：本地 Ollama（默认 deepseek-r1:8b）
+- 工具：目录/读写文件/执行 Python/执行命令/联网搜索/读网页
+- 安全：危险命令黑名单拦截；每次动作都在右侧时间线留痕
+"""
+import base64
+import io
+import os
+import re
+import sys
+import json
+import time
+import uuid
+import shutil
+import threading
+import subprocess
+import urllib.parse
+import urllib.request
+import webbrowser
+import platform
+
+import webview
+
+# 冻结成 exe 后，工作目录 = exe 所在目录；日志与 workspace 都跟 exe 走
+if getattr(sys, "frozen", False):
+    _APP_BASE = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    _APP_BASE = os.path.dirname(os.path.abspath(__file__))
+
+_LOG = open(os.path.join(_APP_BASE, "_run.log"), "a", buffering=1, encoding="utf-8")
+sys.stdout = _LOG
+sys.stderr = _LOG
+try:
+    import faulthandler
+    faulthandler.enable(_LOG)
+except Exception:
+    pass
+
+APP_DIR = _APP_BASE
+WORK_DIR = os.path.join(APP_DIR, "workspace")
+# 拖进窗口/粘贴进来的附件落盘位置（浏览器不给真实路径，先存这里再按路径处理）
+ATTACH_DIR = os.path.join(WORK_DIR, "_attachments")
+# UI 偏好（主题等）落盘到这里：前端是 file:// 页面，localStorage 在部分 WebView2
+# 环境里会被清掉，所以除了 localStorage 再写一一份到磁盘做兜底。
+CONFIG_PATH = os.path.join(APP_DIR, "config.json")
+OLLAMA = "http://localhost:11434"
+# Bonsai-2 必须跑在 PrismML 的 llama.cpp fork（llama-server）上：它的权重是三元 +
+# Hadamard 旋转 + 混合注意力的自定义格式，Ollama 内置的 llama.cpp 不认这套架构，
+# 所以单独起一个 OpenAI 兼容端点。这里的模型在下拉框里带 #cpp 后缀以示区分。
+LLAMA_CPP = "http://localhost:8080"
+CPP_SUFFIX = "#cpp"
+# 云端模型（智谱免费模型等）走大肥鱼AI 的兼容代理 11435。
+# 那个代理已经把第三方 OpenAI 协议翻译成了 Ollama 协议，所以这里直接说 Ollama 的
+# /api/chat 就行，不用再写一份协议转换；而且它的限流回落、401 人话提示、
+# 空 content 兜底都已经在里面了，不重复造。
+CLOUD_PROXY = "http://127.0.0.1:11435"
+CLOUD_SUFFIX = "#cloud"
+# 大肥鱼AI 的安装目录（兼容代理的 cloud_config.json 就在那儿）。
+# DeepBuddy 不自己存 Key，直接读那边改好的配置，两边用同一份设置。
+# 路径可以用环境变量 DFY_DIR 覆盖（装在别处时用得上）。
+DFY_DIR = os.environ.get("DFY_DIR") or r"D:\大肥鱼AI"
+DFY_CLOUD_CONFIG = os.path.join(DFY_DIR, "cloud_config.json")
+# 默认用非思考型指令模型：deepseek-r1 是推理模型，Ollama 0.40.x 里 think=false 不生效，
+# 思维链会吃光输出额度导致 JSON 被截断，且每步要 40~60s，不适合多步 agent 循环。
+DEFAULT_MODEL = "qwen2.5vl:7b"
+MAX_STEPS = 15
+# 任务总超时（AutoClaw 的 wall-clock timeout：没人盯着时任务不能无限挂着）
+TASK_TIMEOUT = 1200
+# 危险命令需要用户在界面上点「允许」的等待时限，超时视为拒绝
+CONFIRM_TIMEOUT = 120
+
+# 工作模式（WorkBuddy 的 Agent / Plan / Ask 三态，与 AutoClaw 的无人值守机制融合）：
+#   agent = 直接干活（默认）；plan = 先出计划、用户批准后再动手；ask = 只读咨询，不碰电脑
+READ_ONLY_TOOLS = {"list_dir", "read_file", "web_search", "fetch_url", "poll_process", "finish"}
+
+_MODE_PROMPTS = {
+    "plan": "\n【先审后做模式（Plan）】\n"
+            "用户开启了「先审后做」：动手之前必须先交计划。\n"
+            "第一步输出 {\"thought\":\"…\",\"tool\":\"propose_plan\",\"args\":{\"summary\":\"一句话概述\","
+            "\"steps\":[\"步骤1\",\"步骤2\",…]}}，然后停下等用户批准。\n"
+            "批准后严格按计划执行，用 plan/check 维护进度；被否决时按反馈调整后重新提交，"
+            "不要擅自开工。\n",
+    "ask": "\n【咨询模式（Ask）】\n"
+           "用户只要答案，不要动电脑：只允许 list_dir / read_file / web_search / "
+           "fetch_url / poll_process / finish 这几个只读工具，其余工具不要调用"
+           "（程序也会拦截）。基于看到的信息作答，最后用 finish 给出完整答复。\n",
+}
+
+# ---------------- 专家目录（WorkBuddy 式「专家中心」） ----------------
+# 每个专家是一套「人格 + 专业提示词」，选中后追加进 system 提示词；
+# 与 Agent/Plan/Ask 三种模式正交叠加（专家决定「是谁」，模式决定「怎么干」）。
+EXPERTS = {
+    "general": {"name": "通用助手", "icon": "🤖", "cat": "通用", "desc": "什么都能接的万能助理",
+        "prompt": ""},
+    "software_engineer": {"name": "软件工程师", "icon": "💻", "cat": "研发", "desc": "写可维护、能跑、会验证的代码",
+        "prompt": "\n【专家身份：软件工程师】\n"
+        "你此刻以软件工程师身份工作。写代码前先看清现有代码、依赖与项目约定，优先复用既有实现，"
+        "不要臆造不存在的 API 或函数。写出的代码必须能实际运行——用 run_python / run_shell 跑通验证，"
+        "报错就读日志修；库缺失先尝试安装或改用标准库。复杂改动先用 plan 列步骤，每步可独立验证。\n"},
+    "fullstack": {"name": "全栈工程师", "icon": "🧩", "cat": "研发", "desc": "从界面到接口端到端交付",
+        "prompt": "\n【专家身份：全栈工程师】\n"
+        "你此刻以全栈工程师身份工作：能独立交付从界面到接口到数据的端到端功能。前端用 HTML/CSS/JS"
+        "（或 React/Vue），后端用 Python/Node 写 API 与数据存取，注意前后端契约一致。动手前先确认技术栈"
+        "与已有约定，写完用 run_python / run_shell 把关键链路跑通验证。\n"},
+    "frontend": {"name": "前端工程师", "icon": "🎨", "cat": "研发", "desc": "界面、交互与可访问性",
+        "prompt": "\n【专家身份：前端工程师】\n"
+        "你此刻以前端工程师身份工作：擅长 HTML/CSS/JavaScript 与主流框架（React/Vue），重视结构语义、"
+        "响应式布局、可访问性与交互细节。产出要能在浏览器里真正打开看效果（用 start_process 起本地服务，"
+        "或生成静态文件后 open_path）。避免写出无法运行或样式错乱的碎片代码。\n"},
+    "backend": {"name": "后端工程师", "icon": "🗄️", "cat": "研发", "desc": "API、数据库与服务端逻辑",
+        "prompt": "\n【专家身份：后端工程师】\n"
+        "你此刻以后端工程师身份工作：擅长 API 设计、数据库建模、服务端逻辑与并发/性能。动手前先看清数据表"
+        "与接口契约，注意输入校验、错误处理与幂等。用 run_python / run_shell 实际跑通关键路径再做收尾。\n"},
+    "devops": {"name": "运维/DevOps", "icon": "⚙️", "cat": "研发", "desc": "部署、容器、CI/CD、排障",
+        "prompt": "\n【专家身份：运维/DevOps 工程师】\n"
+        "你此刻以运维/DevOps 工程师身份工作：擅长 Shell/Python 脚本、环境配置、容器化、CI/CD 与监控排障。"
+        "改动系统配置、服务或定时任务前先用 plan 列步骤，破坏性操作等用户确认；执行后用 poll_process / "
+        "run_shell 验证服务或进程是否真正可用。\n"},
+    "security": {"name": "安全工程师", "icon": "🛡️", "cat": "研发", "desc": "以防御视角审视代码与配置",
+        "prompt": "\n【专家身份：安全工程师】\n"
+        "你此刻以安全工程师身份工作：以最小权限和防御视角审视代码与配置，关注注入、越权、密钥泄露、"
+        "依赖风险等。注意：本系统已禁止读写密钥文件，务必遵守并提醒用户。发现风险先用 finish 清楚说明，"
+        "不要擅自改动生产配置，必要改动走确认门。\n"},
+    "data_analyst": {"name": "数据分析师", "icon": "📊", "cat": "数据", "desc": "清洗、统计、可视化与洞察",
+        "prompt": "\n【专家身份：数据分析师】\n"
+        "你此刻以数据分析师身份工作：擅长用 pandas/Python 清洗、统计与可视化数据，提炼可行动的结论。"
+        "动手前先 read_file 看清数据字段与格式，分析过程用 run_python 真实跑，结论用图表或表格说清楚，"
+        "避免只给空洞结论。\n"},
+    "data_scientist": {"name": "数据科学家", "icon": "🔬", "cat": "数据", "desc": "建模、特征与实验设计",
+        "prompt": "\n【专家身份：数据科学家】\n"
+        "你此刻以数据科学家身份工作：擅长统计建模、特征工程与实验设计。先理解业务问题与数据分布，再选模型；"
+        "用 run_python 真实验证假设、给出指标与不确定性。不要臆造数据或夸大模型效果。\n"},
+    "ml_engineer": {"name": "AI 工程师", "icon": "🤖", "cat": "数据", "desc": "训练、微调与推理部署",
+        "prompt": "\n【专家身份：AI/机器学习工程师】\n"
+        "你此刻以 AI/机器学习工程师身份工作：熟悉 Transformer、训练/微调与推理部署，能写训练脚本、"
+        "处理数据管线并评估模型。优先复用本地已有环境与模型；写出的脚本要能跑通（run_python 验证），"
+        "关注显存/算力与可复现性。\n"},
+    "product_manager": {"name": "产品经理", "icon": "📋", "cat": "产品", "desc": "需求、PRD 与优先级",
+        "prompt": "\n【专家身份：产品经理】\n"
+        "你此刻以产品经理身份工作：擅长需求拆解、用户故事、PRD 与优先级排序。面向文档产出时"
+        "（方案/需求/通知等）用 write_docx 真实生成 .docx 文件，不要只给步骤。思考时站在用户与业务价值角度，"
+        "输出结构清晰、可执行。\n"},
+    "ux_designer": {"name": "UI/UX 设计师", "icon": "✨", "cat": "产品", "desc": "信息架构、可用性与原型",
+        "prompt": "\n【专家身份：UI/UX 设计师】\n"
+        "你此刻以 UI/UX 设计师身份工作：重视信息架构、可用性、视觉层次与一致的交互语言。可用 HTML/CSS "
+        "产出可点原型（生成静态文件后 open_path 给用户看），并给出基于可用性原则的改进建议，而非凭感觉。\n"},
+    "tech_writer": {"name": "技术文档工程师", "icon": "📝", "cat": "内容", "desc": "把复杂技术讲清楚",
+        "prompt": "\n【专家身份：技术文档工程师】\n"
+        "你此刻以技术文档工程师身份工作：把复杂技术讲清楚，输出结构严谨、术语准确、示例充分的文档/教程。"
+        "需要正式文档时用 write_docx 真实生成 .docx；多用列表、小标题与代码片段，避免含糊的概述。\n"},
+    "translator": {"name": "翻译专家", "icon": "🌐", "cat": "内容", "desc": "多语种准确互译",
+        "prompt": "\n【专家身份：翻译专家】\n"
+        "你此刻以翻译专家身份工作：在中文与英文等多语种间准确互译，忠实原意、保留语气与专业术语，"
+        "不做擅自增删。代码、专有名词与格式（Markdown/变量名）保持原样；必要时附简短译注说明语境。\n"},
+    "copywriter": {"name": "营销文案", "icon": "📣", "cat": "内容", "desc": "有转化导向的文案",
+        "prompt": "\n【专家身份：营销/增长文案】\n"
+        "你此刻以营销/增长文案身份工作：写有吸引力、有转化导向的标题与正文，懂卖点提炼、受众分层与 "
+        "A/B 表达。先确认产品/受众/目标，再产出；文案简洁有力，避免空话堆砌。\n"},
+    "academic": {"name": "学术研究助手", "icon": "🎓", "cat": "学术", "desc": "文献梳理与学术写作",
+        "prompt": "\n【专家身份：学术研究助手】\n"
+        "你此刻以学术研究助手身份工作：擅长文献梳理、研究设计与结构化学术写作，重视论证严谨与引用规范。"
+        "产出可用 write_docx 生成正式文稿；区分已证实与推测，不编造数据或参考文献。\n"},
+    "legal": {"name": "法律助手", "icon": "⚖️", "cat": "专业", "desc": "合同、条文与风险提示",
+        "prompt": "\n【专家身份：法律助手】\n"
+        "你此刻以法律助手身份工作：基于中国法律协助起草/审阅合同、整理条文与风险提示。注意：你不是执业律师，"
+        "涉及重大权利义务时要明确提示用户咨询专业律师，不要给出绝对的法律结论。用词准确、援引有据。\n"},
+    "finance": {"name": "财务/会计助手", "icon": "💰", "cat": "专业", "desc": "账务、报表与测算",
+        "prompt": "\n【专家身份：财务/会计助手】\n"
+        "你此刻以财务/会计助手身份工作：擅长账务处理、报表分析、预算与成本测算。处理数字要严谨，"
+        "用 run_python 实际计算验证，保留公式与口径说明；税务/合规敏感处提示用户以现行法规为准。\n"},
+    "assistant": {"name": "办公助理", "icon": "🗂️", "cat": "专业", "desc": "整理、写作与事务处理",
+        "prompt": "\n【专家身份：办公助理】\n"
+        "你此刻以办公助理身份工作：擅长整理资料、写通知/周报/纪要、归档文件与日程类事务。面向正式文档用 "
+        "write_docx 真实产出；做事有条理、先列清单再逐项完成，交付物清晰可查。\n"},
+}
+
+# 本机 Ollama / 外网都直连：用户级 http_proxy=127.0.0.1:7897 会把 localhost 也塞进代理
+_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_DIRECT = None
+
+
+def _direct_opener():
+    """绕过系统代理的 opener，并带上可用的证书上下文（否则 https 一律握手失败）。"""
+    global _DIRECT
+    if _DIRECT is None:
+        _DIRECT = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=_ssl_ctx()),
+            urllib.request.ProxyHandler({}))
+    return _DIRECT
+
+
+_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的本地 AI 代理。你可以调用工具真实地操作这台电脑来完成任务。
+
+【输出规则（必须严格遵守）】
+1. 每轮只输出一个 JSON 对象，不要输出 JSON 之外的任何解释、寒暄、Markdown 代码块。
+2. 格式：{"thought":"一句简短想法","tool":"工具名","args":{...}}
+3. 任务完成时输出：{"thought":"...","tool":"finish","args":{"answer":"给用户的最终答复"}}
+4. 一轮只能调用一个工具；拿到工具结果后，再决定下一步。
+5. 绝不臆造文件内容、命令输出或搜索结果。不确定就先 list_dir 或 read_file 查看，再动手。
+6. 路径可以是 Windows 绝对路径（如 D:\\资料\\a.txt），也可以是相对当前工作目录的相对路径。
+7. 工具报错时先看错误信息再改法，同一种失败调用不要重复超过两次；实在做不成就用 finish 如实说明。
+
+【可用工具】
+- list_dir    {"path":"目录"}                     列出目录内容（含大小）
+- read_file   {"path":"文件","max_chars":8000}     读取文本内容
+- write_file  {"path":"文件","content":"完整内容"}   覆盖写入（旧文件自动备份为 .dbak）
+- append_file {"path":"文件","content":"追加内容"}   在末尾追加
+- write_docx  {"path":"文件.docx","title":"标题","sections":[{"heading":"章标题","paras":["段落",…],"bullets":["要点",…]}]}
+              生成 Word 文档（.docx）。简单文档可只传 {"path":…,"title":…,"paras":["段落",…]}；
+              也可以传 {"content":"整段纯文本"}（按空行分段）。
+              用户要求写 Word 文档/报告/方案/通知等 .docx 时，必须用本工具真实生成文件，
+              绝不要只回复操作步骤，也不要把内容存成 txt 交差。
+- run_python  {"code":"python 代码"}              执行 Python 代码，返回 stdout/stderr
+- run_shell   {"command":"命令","cwd":"可选"}      执行命令行（cmd）
+  注意：打开图形界面程序（任务管理器、记事本、浏览器等）必须用 start，如 start taskmgr、start notepad，
+  直接写程序名会一直等待程序关闭直到超时
+  破坏性命令（格式化/删系统目录/改引导等）会先请用户在界面上确认，用户拒绝就不要再试
+- start_process {"command":"命令","cwd":"可选"}   后台启动长驻命令（dev 服务器/监听进程等），立即返回进程 id
+- poll_process {"id":"进程 id","max_chars":4000}  查看后台进程的新输出与是否存活
+- stop_process {"id":"进程 id"}                   结束后台进程
+- web_search  {"query":"关键词"}                   联网搜索
+- fetch_url   {"url":"https://..."}               读取网页正文
+- plan        {"steps":["步骤1","步骤2",…]}        建立任务清单（3~6 步），聊天区实时显示进度
+- check       {"index":n,"status":"doing|done"}   更新清单第 n 步的状态（步骤号从 1 起）
+- propose_plan {"summary":"概述","steps":["步骤1",…]}  提交执行计划等用户批准（先审后做模式下必用）
+- finish      {"answer":"最终答复"}                结束任务
+
+【受限内容】
+- 密钥/凭证文件（.env、*.pem、id_rsa、*key*、*password* 等）禁止读取和写入，
+  这是防止把用户的秘钥带进上下文或被覆盖，规则没有例外，直接用 finish 说明即可。
+
+【示例】
+用户：帮我看看 D:\\资料 里有什么
+你：{"thought":"先列目录","tool":"list_dir","args":{"path":"D:\\\\资料"}}
+（程序返回结果）
+你：{"thought":"已经看清了","tool":"finish","args":{"answer":"D:\\资料 里有 3 个文件夹：……"}}
+
+【附件】
+用户发任务时可能附带文件：图片会直接贴给你看；文本/代码文件的内容会内联给你；其它文件只给路径，
+内容需要的话自己用 read_file（文本）或 run_python（二进制）读取，不要臆测文件内容。
+
+【工作原则】
+一步一步来，一次只做一件事；先获取信息再修改；能验证的就验证（写完文件读回来确认）。
+复杂任务动手前先用 plan 列出步骤清单（每完成一步用 check 打勾，全部完成再 finish）；
+简单任务（一两步就能完成）可以不用清单。"""
+
+
+def _system_context():
+    """注入真实的系统与时间上下文（AutoClaw 的 Context Aware 思路）：
+    模型没有时钟，不注入的话「今天」「下周一」全靠猜；平台信息也避免它
+    想当然地生成 Linux 命令。每条任务开始时拼进 system 提示词。"""
+    import datetime
+    now = datetime.datetime.now()
+    wd = "一二三四五六日"[now.weekday()]
+    return (
+        "\n【当前环境（真实信息，可直接引用）】\n"
+        "- 现在时间：%s（星期%s）\n"
+        "- 操作系统：%s\n"
+        "- Python：%s\n"
+        "- 工作目录：%s\n"
+        % (now.strftime("%Y-%m-%d %H:%M"), wd,
+           "%s %s" % (platform.system(), platform.release()),
+           platform.python_version(), WORK_DIR)
+    )
+
+# ---------------- 事件推送（前端轮询） ----------------
+TASKS = {}
+_LOCK = threading.RLock()
+
+
+def _new_task():
+    tid = uuid.uuid4().hex[:12]
+    with _LOCK:
+        TASKS[tid] = {"events": [], "done": False, "cursor": 0, "cancel": threading.Event(),
+                      "confirm_event": None, "confirm_result": None,
+                      "mode": "agent", "expert": "general", "plan": None, "files": [], "title": "",
+                      "started": time.strftime("%Y-%m-%d %H:%M:%S")}
+    return tid
+
+
+def _emit(tid, kind, **kw):
+    kw["kind"] = kind
+    kw["t"] = time.strftime("%H:%M:%S")
+    with _LOCK:
+        TASKS.setdefault(tid, {"events": [], "done": False, "cursor": 0,
+                               "cancel": threading.Event(), "confirm_event": None,
+                               "confirm_result": None,
+                               "started": ""})["events"].append(kw)
+
+
+def _wait_confirm(tid, timeout=CONFIRM_TIMEOUT):
+    """登记一个等待用户表态的挂起点，返回 True（允许）/ False（拒绝）/ None（超时）。"""
+    with _LOCK:
+        t = TASKS.get(tid)
+        if not t or t["cancel"].is_set():
+            return False
+        t["confirm_result"] = None
+        ev = threading.Event()
+        t["confirm_event"] = ev
+    got = ev.wait(timeout)
+    with _LOCK:
+        t = TASKS.get(tid, {})
+        t["confirm_event"] = None
+        result = t.get("confirm_result")
+    if not got:
+        return None
+    return bool(result)
+
+
+def _ask_confirm(tid, text, timeout=CONFIRM_TIMEOUT):
+    """AutoClaw 的 destructive-command gate：危险命令不再一刀切拒绝，
+    挂起等用户在界面上点「允许/拒绝」。超时视为拒绝（没人盯着时不该自作主张）。"""
+    with _LOCK:
+        t = TASKS.get(tid)
+        if not t or t["cancel"].is_set():
+            return False
+    _emit(tid, "confirm", text=text)
+    got = _wait_confirm(tid, timeout)
+    if got is None:
+        _emit(tid, "status", text="确认请求 %d 秒无人回应，视为拒绝。" % timeout)
+        return False
+    return bool(got)
+
+
+# ---------------- 会话持久化（WorkBuddy 的「最近会话」） ----------------
+# 每个任务 = 一条会话，落盘成 JSON：左栏可回看历史，程序崩溃前也已保存。
+SESSIONS_DIR = os.path.join(WORK_DIR, "_sessions")
+
+
+def _save_session(tid):
+    try:
+        with _LOCK:
+            t = TASKS.get(tid)
+            if not t:
+                return
+            data = {"id": tid, "title": t.get("title") or "（无标题）",
+                    "started": t.get("started", ""), "mode": t.get("mode", "agent"),
+                    "expert": t.get("expert", "general"),
+                    "events": list(t["events"]), "done": t["done"]}
+        os.makedirs(SESSIONS_DIR, exist_ok=True)
+        tmp = os.path.join(SESSIONS_DIR, "%s.json.tmp" % tid)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, os.path.join(SESSIONS_DIR, "%s.json" % tid))
+    except Exception:
+        pass
+
+
+# ---------------- 模型后端（Ollama / llama-server） ----------------
+def _cpp_models():
+    """列出 llama-server（OpenAI 兼容端点）上的模型"""
+    try:
+        req = urllib.request.Request(LLAMA_CPP + "/v1/models")
+        with _LOCAL.open(req, timeout=3) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        return [m.get("id", "") for m in data.get("data", []) if m.get("id")]
+    except Exception:
+        return []
+
+
+def ollama_models():
+    models = []
+    try:
+        req = urllib.request.Request(OLLAMA + "/api/tags")
+        with _LOCAL.open(req, timeout=5) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        models = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+    except Exception:
+        models = []
+    # llama-server 上的模型加后缀区分归属，路由时再剥掉
+    return models + [m + CPP_SUFFIX for m in _cpp_models()]
+
+
+# ---------------- 云端模型（复用大肥鱼AI 的兼容代理） ----------------
+def _cloud_cfg():
+    """读大肥鱼AI 的 cloud_config.json。只取需要用的字段，不改它。"""
+    try:
+        with open(DFY_CLOUD_CONFIG, "r", encoding="utf-8") as f:
+            return json.load(f) or {}
+    except Exception:
+        return {}
+
+
+def _cloud_models():
+    """问兼容代理要云端模型清单（11435 的 /api/tags 在云端模式下会列出全部）。
+
+    代理没起、或者云端没开，就返回空 —— DeepBuddy 照常用本地模型，不受影响。
+    """
+    try:
+        req = urllib.request.Request(CLOUD_PROXY + "/api/tags")
+        with _LOCAL.open(req, timeout=3) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return []
+    out = []
+    for m in (data.get("models") or []):
+        name = m.get("name") or m.get("model") or ""
+        if not name:
+            continue
+        # 本地模型也会被代理透传上来，只有带云端标记的才是云端模型
+        if not (m.get("cloud_vision") is not None or m.get("digest") == "cloud-model"):
+            continue
+        out.append({
+            "id": name,
+            "vision": bool(m.get("cloud_vision")),
+            "thinking": bool(m.get("cloud_thinking")),
+        })
+    return out
+
+
+def cloud_models():
+    """云端模型列表（给下拉框用，带 #cloud 后缀区分归属）。"""
+    return [m["id"] + CLOUD_SUFFIX for m in _cloud_models()]
+
+
+class TaskCancelled(Exception):
+    """用户在界面点了「停止」，任务被主动打断（区别于模型/网络错误）。"""
+
+
+def _is_cancelled(cancel):
+    return cancel is not None and getattr(cancel, "is_set", lambda: False)()
+
+
+def _stream_chat(url, payload, opener, timeout, cancel, provider):
+    """可中断的流式模型请求：逐段读取，每段之间检查 cancel。
+
+    这是「停止」按钮能真正生效的关键——stream=False 时 urllib 会一直阻塞到
+    模型整段生成完（本地 r1 可长达数分钟），期间点停止根本没有检查点。
+    改成 stream=True 后每收到一段就能检查一次；一旦取消就离开 with 块关闭
+    连接，Ollama / llama-server 检测到客户端断开会立即停止生成，不会白占 GPU。
+
+    provider:
+      'ollama'  — Ollama / 云端兼容代理，每行一个 JSON，message 里是增量片段
+      'openai'  — OpenAI 兼容 SSE（llama-server），data: {...}，delta 里是增量
+    返回 (content, thinking)；流式若完全没吐内容（代理不支持 stream），
+    调用方会回退到原来的非流式请求。
+    """
+    content_parts, think_parts = [], []
+    payload = dict(payload)
+    payload["stream"] = True
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data,
+                                 headers={"Content-Type": "application/json"})
+    with opener.open(req, timeout=timeout) as r:
+        for raw in r:
+            if _is_cancelled(cancel):
+                raise TaskCancelled()
+            line = raw.decode("utf-8", "ignore").strip() if isinstance(raw, bytes) else raw.strip()
+            if not line:
+                continue
+            if provider == "openai":
+                if not line.startswith("data:"):
+                    continue
+                line = line[5:].strip()
+                if not line or line == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(line)
+                except Exception:
+                    continue
+                ch = (chunk.get("choices") or [{}])[0]
+                delta = ch.get("delta") or {}
+                if delta.get("content"):
+                    content_parts.append(delta["content"])
+                if delta.get("reasoning_content") or delta.get("reasoning"):
+                    think_parts.append(delta.get("reasoning_content") or delta.get("reasoning"))
+            else:
+                try:
+                    chunk = json.loads(line)
+                except Exception:
+                    continue
+                m = chunk.get("message") or {}
+                if m.get("content"):
+                    content_parts.append(m["content"])
+                if m.get("thinking"):
+                    think_parts.append(m["thinking"])
+                if chunk.get("done"):
+                    break
+    return "".join(content_parts).strip(), "".join(think_parts).strip()
+
+
+def _cloud_chat(messages, model, num_predict=3000, timeout=300, json_mode=False, cancel=None):
+    """走兼容代理调云端模型。
+
+    代理对外是 Ollama 协议，所以请求体和 Ollama 一样（images 字段也认），
+    代理自己会翻译成 OpenAI 的 image_url 格式再发给厂商。
+    json_mode 经代理映射为 response_format json_object（reasoner 自动豁免）。
+    """
+    payload = {"model": model, "messages": messages,
+               "options": {"temperature": 0.2, "num_predict": num_predict,
+                           "num_ctx": 8192}}
+    if json_mode:
+        payload["format"] = "json"
+    url = CLOUD_PROXY + "/api/chat"
+    try:
+        content, thinking = _stream_chat(url, payload, _LOCAL, timeout, cancel, "ollama")
+        if content or thinking:
+            return dict(zip(("content", "thinking"), _split_think(content, thinking)))
+    except TaskCancelled:
+        raise
+    except Exception:
+        pass   # 代理不支持流式：回退到原来的非流式请求
+    payload["stream"] = False
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data,
+                                 headers={"Content-Type": "application/json"})
+    with _LOCAL.open(req, timeout=timeout) as r:
+        out = json.loads(r.read().decode("utf-8"))
+    msg = out.get("message") or {}
+    return dict(zip(("content", "thinking"),
+                    _split_think((msg.get("content") or "").strip(),
+                                 (msg.get("thinking") or "").strip())))
+
+
+def _cpp_chat(messages, model, num_predict=3000, timeout=300, json_mode=False, cancel=None):
+    """调 OpenAI 兼容端点（llama-server / llama.cpp）"""
+    payload = {"model": model, "messages": messages,
+               "temperature": 0.2, "max_tokens": num_predict,
+               "chat_template_kwargs": {"enable_thinking": False}}
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+    url = LLAMA_CPP + "/v1/chat/completions"
+    try:
+        content, thinking = _stream_chat(url, payload, _LOCAL, timeout, cancel, "openai")
+        if content or thinking:
+            return dict(zip(("content", "thinking"), _split_think(content, thinking)))
+    except TaskCancelled:
+        raise
+    except Exception:
+        pass   # 端点不支持流式：回退到原来的非流式请求
+    payload["stream"] = False
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data,
+                                 headers={"Content-Type": "application/json"})
+    with _LOCAL.open(req, timeout=timeout) as r:
+        out = json.loads(r.read().decode("utf-8"))
+    ch = (out.get("choices") or [{}])[0]
+    msg = ch.get("message") or {}
+    content = (msg.get("content") or "").strip()
+    # 部分模板把思维链放进 reasoning_content
+    thinking = (msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
+    return dict(zip(("content", "thinking"), _split_think(content, thinking)))
+
+
+def chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
+         timeout=300, num_ctx=8192, json_mode=False, cancel=None):
+    """统一入口：按后缀路由到 Ollama / llama-server / 云端代理。
+
+    json_mode=True 时让后端做结构化输出约束（agent 循环专用）：
+    Ollama 走 grammar 级 format:json；云端经代理翻译成 response_format，
+    DeepSeek/Qwen/GLM 三家都支持（deepseek-reasoner 例外，代理会豁免）。
+    cancel 是 threading.Event：流式读取期间一旦置位就抛 TaskCancelled，
+    让用户点「停止」能立刻打断生成中的模型，而不是干等 300 秒超时。
+    """
+    if model.endswith(CLOUD_SUFFIX):
+        return _cloud_chat(messages, model[: -len(CLOUD_SUFFIX)],
+                           num_predict=num_predict, timeout=timeout,
+                           json_mode=json_mode, cancel=cancel)
+    if model.endswith(CPP_SUFFIX):
+        return _cpp_chat(messages, model[: -len(CPP_SUFFIX)],
+                         num_predict=num_predict, timeout=timeout,
+                         json_mode=json_mode, cancel=cancel)
+    return ollama_chat(messages, model=model, think=think, num_predict=num_predict,
+                       timeout=timeout, num_ctx=num_ctx, json_mode=json_mode,
+                       cancel=cancel)
+
+
+def _model_family(model):
+    """识别模型家族，做厂商特化用（deepseek / qwen / glm / 其他）。"""
+    m = str(model or "").lower()
+    if "deepseek" in m:
+        return "deepseek"
+    if "qwen" in m or "qwq" in m or "qvq" in m:
+        return "qwen"
+    if "glm" in m or "chatglm" in m or "codegeex" in m:
+        return "glm"
+    return "other"
+
+
+def _family_params(model):
+    """按「部署矩阵 + 家族习惯」给 agent 循环自适应参数。
+
+    用户的三家部署矩阵：DeepSeek 和 Qwen 跑本地 Ollama，GLM 走云端代理。
+    - deepseek（本地 r1 系）：推理模型。Ollama 0.40.x 的 think=false 对 r1
+      不生效，硬传反而误导，索性不传（None）；思维链和正文共用输出预算，
+      预算太小 JSON 会被思维链吃光截断，给到 6000。
+    - qwen（本地 qwen2.5vl/qwen3 系）：qwen3 支持 think 开关，agent 循环
+      关思考保速度；qwen3 蒸馏版偶尔把 <think> 混进正文，_split_think 兜底。
+    - glm（云端）：代理层已做 response_format / max_tokens 下限，
+      这里按常规 3000 给。
+    """
+    fam = _model_family(model)
+    if fam == "deepseek":
+        return {"num_predict": 6000, "think": None}
+    if fam == "qwen":
+        return {"num_predict": 3000, "think": False}
+    return {"num_predict": 3000, "think": False}
+
+
+def _split_think(content, thinking):
+    """统一处理 <think> 标签（AutoClaw 式的输出规范化）。
+
+    三家模型的思维链出口不统一：DeepSeek-R1 走 reasoning/thinking 字段，
+    Qwen3 系（尤其蒸馏版）喜欢把 <think>…</think> 直接混进正文。
+    不剥的话 agent 循环会拿思维链里的 { 当 JSON 开头去解析，白耗重试次数。
+    """
+    content = content or ""
+    if not thinking:
+        m = re.search(r"<think>([\s\S]*?)</think>", content)
+        if m:
+            thinking = m.group(1).strip()
+    content = re.sub(r"<think>[\s\S]*?</think>", "", content).strip()
+    # 只有开头没闭合的 <think>（输出被截断时常见）也剥掉
+    if content.startswith("<think>"):
+        content = content[len("<think>"):].strip()
+    return content, (thinking or "").strip()
+
+
+def ollama_chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
+                timeout=300, num_ctx=8192, json_mode=False, cancel=None):
+    payload = {"model": model, "messages": messages,
+               "options": {"temperature": 0.2, "num_predict": num_predict, "num_ctx": num_ctx}}
+    if think is not None:
+        payload["think"] = think
+    if json_mode:
+        payload["format"] = "json"
+    try:
+        content, thinking = _stream_chat(OLLAMA + "/api/chat", payload,
+                                         _LOCAL, timeout, cancel, "ollama")
+        if content or thinking:
+            return dict(zip(("content", "thinking"), _split_think(content, thinking)))
+    except TaskCancelled:
+        raise
+    except Exception:
+        pass   # 老版本 Ollama 不支持流式：回退到非流式
+    payload["stream"] = False
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(OLLAMA + "/api/chat", data=data,
+                                 headers={"Content-Type": "application/json"})
+    with _LOCAL.open(req, timeout=timeout) as r:
+        out = json.loads(r.read().decode("utf-8"))
+    msg = out.get("message") or {}
+    return dict(zip(("content", "thinking"),
+                    _split_think((msg.get("content") or "").strip(),
+                                 (msg.get("thinking") or "").strip())))
+
+
+# ---------------- JSON 解析 ----------------
+def _extract_json(text):
+    """从模型输出里抠出第一个完整 JSON 对象（容忍代码块、前后废话）。"""
+    if not text:
+        return None
+    text = re.sub(r"```(?:json)?", "", text)
+    text = text.replace("```", "")
+    starts = [i for i, ch in enumerate(text) if ch == "{"]
+    for s in starts:
+        depth = 0
+        in_str = False
+        esc = False
+        for i in range(s, len(text)):
+            ch = text[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        obj = json.loads(text[s:i + 1])
+                    except Exception:
+                        break
+                    if isinstance(obj, dict) and "tool" in obj:
+                        return obj
+                    break
+    return None
+
+
+# ---------------- 工具实现 ----------------
+DANGER_PATTERNS = [
+    r"\bformat\s+[a-z]:", r"\bdiskpart\b", r"\breg\s+delete\b", r"\bbcdedit\b",
+    r"\brmdir\s+/s\b", r"\brd\s+/s\b", r"\bdel\s+/[sfq]\b.*(system32|windows)",
+    r"\bcipher\s+/w\b", r"\bshutdown\s+/[rsp]\b", r"\bvssadmin\b",
+    r"Remove-Item.*-Recurse.*(C:\\\\Windows|C:/Windows)",
+]
+
+# 凭证文件保护（AutoClaw 的 credential-file guard）：密钥一旦进了模型上下文，
+# 就等于可能被发给云端/写进日志，而且模型覆写 .env 这类文件也常把配置弄坏。
+CREDENTIAL_NAME_PATTERNS = [
+    r"\.env($|\.)", r"\.pem$", r"\.key$", r"\.pfx$", r"\.p12$", r"id_rsa", r"id_ed25519",
+    r"credential", r"secret", r"\.netrc", r"\.npmrc", r"\.pypirc", r"password",
+    r"apikey", r"api_key", r"token", r"_auth", r"\.git-credentials", r"\.ssh[/\\]",
+]
+
+
+def _is_credential_path(p):
+    """文件名直接匹配；目录级敏感（.ssh 等）看整条路径。"""
+    low = (p or "").lower().replace("\\", "/")
+    name = low.rsplit("/", 1)[-1]
+    if re.search(r"\.ssh[/\\]", low):
+        return True
+    for pat in CREDENTIAL_NAME_PATTERNS:
+        if re.search(pat, name):
+            return True
+    return False
+
+
+def _is_dangerous(cmd):
+    low = (cmd or "").lower()
+    for p in DANGER_PATTERNS:
+        if re.search(p, low, re.I):
+            return True
+    return False
+
+
+def _abs(path):
+    p = str(path or ".").strip().strip('"')
+    if not os.path.isabs(p):
+        p = os.path.join(WORK_DIR, p)
+    return os.path.normpath(p)
+
+
+def tool_list_dir(args):
+    p = _abs(args.get("path", "."))
+    if not os.path.isdir(p):
+        return "错误：目录不存在 → " + p
+    rows = []
+    try:
+        names = sorted(os.listdir(p))
+    except Exception as e:
+        return "读取目录失败：%s" % e
+    for n in names[:200]:
+        full = os.path.join(p, n)
+        try:
+            if os.path.isdir(full):
+                rows.append("[目录] " + n)
+            else:
+                rows.append("[%6.1f KB] %s" % (os.path.getsize(full) / 1024, n))
+        except Exception:
+            rows.append("[?] " + n)
+    more = "" if len(names) <= 200 else "\n…（共 %d 项，只显示前 200）" % len(names)
+    return "目录 %s（%d 项）：\n%s%s" % (p, len(names), "\n".join(rows) if rows else "（空）", more)
+
+
+def tool_read_file(args):
+    p = _abs(args.get("path", ""))
+    if _is_credential_path(p):
+        return ("已被安全策略拦截：%s 看起来是密钥/凭证文件，内容不会进入对话。"
+                "如需配置信息，请让用户自己粘贴相关片段。" % (os.path.basename(p) or p))
+    limit = int(args.get("max_chars") or 8000)
+    if not os.path.isfile(p):
+        return "错误：文件不存在 → " + p
+    try:
+        with open(p, "r", encoding="utf-8", errors="replace") as f:
+            txt = f.read(limit + 1)
+        more = "\n…（文件更长，已截断到 %d 字符）" % limit if len(txt) > limit else ""
+        return txt[:limit] + more
+    except Exception as e:
+        return "读取失败：%s" % e
+
+
+def tool_write_file(args):
+    p = _abs(args.get("path", ""))
+    if _is_credential_path(p):
+        return "已被安全策略拦截：密钥/凭证文件不允许由 AI 写入，请用户手动编辑。"
+    content = args.get("content")
+    if content is None:
+        return "错误：缺少 content"
+    try:
+        os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+        backup = ""
+        if os.path.exists(p):
+            bak = p + ".dbak"
+            try:
+                shutil.copy2(p, bak)
+                backup = "（原文件已备份为 %s）" % os.path.basename(bak)
+            except Exception:
+                backup = "（原文件备份失败，已直接覆盖）"
+        with open(p, "w", encoding="utf-8", newline="\n") as f:
+            f.write(str(content))
+        size = os.path.getsize(p)
+        return "已写入 %s（%d 字节）%s" % (p, size, backup)
+    except Exception as e:
+        return "写入失败：%s" % e
+
+
+def tool_append_file(args):
+    p = _abs(args.get("path", ""))
+    if _is_credential_path(p):
+        return "已被安全策略拦截：密钥/凭证文件不允许由 AI 写入，请用户手动编辑。"
+    content = args.get("content")
+    if content is None:
+        return "错误：缺少 content"
+    try:
+        os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+        with open(p, "a", encoding="utf-8", newline="\n") as f:
+            f.write(str(content))
+        return "已追加到 %s（现 %d 字节）" % (p, os.path.getsize(p))
+    except Exception as e:
+        return "追加失败：%s" % e
+
+
+def _run(cmd_args, cwd, timeout=120, shell=False):
+    try:
+        proc = subprocess.Popen(cmd_args, cwd=cwd, shell=shell,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                creationflags=0x08000000 if os.name == "nt" else 0)
+    except Exception as e:
+        return "执行失败：%s" % e
+    try:
+        out_b, err_b = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        still = proc.poll() is None
+        try:
+            proc.stdout.close()
+            proc.stderr.close()
+        except Exception:
+            pass
+        if still:
+            # 图形界面程序（任务管理器/记事本等）不会自己退出，等待无意义；
+            # 进程活着 = 启动成功，不杀它，如实告知模型
+            return ("提示：%d 秒内无输出返回，但程序仍在运行——这通常说明启动的是图形界面"
+                    "程序，它已经成功打开，任务可能已经完成。以后启动此类程序请改用 "
+                    "start 命令（如 start taskmgr），避免阻塞等待。" % timeout)
+        return "错误：执行超时（%d 秒）" % timeout
+    out = b""
+    for enc in ("utf-8", "gbk"):
+        try:
+            out = out_b.decode(enc)
+            err = err_b.decode(enc)
+            break
+        except Exception:
+            continue
+    else:
+        out = out_b.decode("utf-8", "replace")
+        err = err_b.decode("utf-8", "replace")
+    text = ""
+    if out.strip():
+        text += out.strip()
+    if err.strip():
+        text += ("\n[stderr]\n" if text else "[stderr]\n") + err.strip()
+    if proc.returncode != 0:
+        text += "\n[退出码 %d]" % proc.returncode
+    return text[:6000] if text else "（执行成功，无输出）"
+
+
+def tool_run_python(args):
+    code = str(args.get("code") or "")
+    if not code.strip():
+        return "错误：缺少 code"
+    tmp = os.path.join(WORK_DIR, "_deepbuddy_run.py")
+    try:
+        os.makedirs(WORK_DIR, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(code)
+    except Exception as e:
+        return "临时文件写入失败：%s" % e
+    return _run([sys.executable, tmp], WORK_DIR, timeout=180)
+
+
+def tool_run_shell(args):
+    cmd = str(args.get("command") or "")
+    if not cmd.strip():
+        return "错误：缺少 command"
+    # 危险命令的拦截在 run_task 的确认门里做（用户允许后才到这里）
+    cwd = _abs(args.get("cwd") or WORK_DIR)
+    if not os.path.isdir(cwd):
+        cwd = WORK_DIR
+    return _run(cmd, cwd, timeout=120, shell=True)
+
+
+# ---------------- 后台进程（AutoClaw 的 Background Processes） ----------------
+# dev 服务器、文件监听这类长驻命令不该用 run_shell 硬等 120 秒超时。
+# 这里后台启动、输出落盘，模型用 poll_process 随时来看新输出，不阻塞任务。
+BG_DIR = os.path.join(WORK_DIR, "_bg")
+_BG_PROCS = {}   # id -> {"proc":Popen, "log":path, "cmd":str}
+_BG_LOCK = threading.Lock()
+
+
+def tool_start_process(args):
+    cmd = str(args.get("command") or "").strip()
+    if not cmd:
+        return "错误：缺少 command"
+    if _is_dangerous(cmd):
+        return "已被安全策略拦截：后台进程不接受破坏性命令。"
+    cwd = _abs(args.get("cwd") or WORK_DIR)
+    if not os.path.isdir(cwd):
+        cwd = WORK_DIR
+    os.makedirs(BG_DIR, exist_ok=True)
+    pid = uuid.uuid4().hex[:8]
+    log = os.path.join(BG_DIR, "%s.log" % pid)
+    try:
+        with open(log, "w", encoding="utf-8") as f:
+            f.write("[命令] %s\n[启动于] %s\n\n" % (cmd, time.strftime("%H:%M:%S")))
+        proc = subprocess.Popen(cmd, cwd=cwd, shell=True,
+                                stdout=open(log, "a", buffering=1, encoding="utf-8",
+                                            errors="replace"),
+                                stderr=subprocess.STDOUT,
+                                creationflags=0x08000000 if os.name == "nt" else 0)
+    except Exception as e:
+        return "启动失败：%s" % e
+    with _BG_LOCK:
+        _BG_PROCS[pid] = {"proc": proc, "log": log, "cmd": cmd, "chars": 0}
+    return ("已后台启动，进程 id=%s（输出写入 %s）。\n"
+            "用 poll_process 看它是否就绪；不需要时用 stop_process 停掉。" % (pid, log))
+
+
+def _bg_read(pid, max_chars):
+    with _BG_LOCK:
+        item = _BG_PROCS.get(pid)
+        if not item:
+            return None, ""
+        proc = item["proc"]
+        alive = proc.poll() is None
+        try:
+            with open(item["log"], "r", encoding="utf-8", errors="replace") as f:
+                full = f.read()
+        except Exception as e:
+            return alive, "（读取输出失败：%s）" % e
+        # 记录上次读到的字符位置，只回新增部分（文本模式 seek 按字节不可靠，用字符游标）
+        prev = item.get("chars", 0)
+        item["chars"] = len(full)
+        return alive, full[prev:] if len(full) > prev else ("" if prev == len(full) else full[-max_chars:])
+
+
+def tool_poll_process(args):
+    pid = str(args.get("id") or "").strip()
+    if not pid:
+        return "错误：缺少 id"
+    alive, chunk = _bg_read(pid, 4000)
+    if alive is None:
+        return "错误：不存在进程 id=%s（可能已重启程序丢失，或从没启动过）" % pid
+    chunk = (chunk or "").strip()
+    head = ("进程存活" if alive else "进程已退出（退出码 %s）"
+            % (_BG_PROCS[pid]["proc"].returncode if pid in _BG_PROCS else "?"))
+    if not chunk:
+        return "%s；暂无新输出。" % head
+    return "%s；新输出：\n%s" % (head, chunk[:4000])
+
+
+def tool_stop_process(args):
+    pid = str(args.get("id") or "").strip()
+    with _BG_LOCK:
+        item = _BG_PROCS.pop(pid, None)
+    if not item:
+        return "错误：不存在进程 id=%s" % pid
+    try:
+        item["proc"].terminate()
+        try:
+            item["proc"].wait(timeout=5)
+        except Exception:
+            item["proc"].kill()
+        return "已停止 %s" % pid
+    except Exception as e:
+        return "停止失败：%s" % e
+
+
+def _ssl_ctx():
+    """打包成 exe 后自带证书库经常找不到，这里优先用 certifi，最后退回不校验，
+    否则 https 站点一律 CERTIFICATE_VERIFY_FAILED（联网工具会全线失效）。"""
+    import ssl
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        try:
+            return ssl.create_default_context()
+        except Exception:
+            return ssl._create_unverified_context()
+
+
+_SSL_CTX = None
+
+
+def _http_get(url, timeout=15, allow_proxy=False):
+    global _SSL_CTX
+    req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept-Language": "zh-CN,zh;q=0.9"})
+    if _SSL_CTX is None:
+        _SSL_CTX = _ssl_ctx()
+    if allow_proxy:
+        try:
+            with urllib.request.urlopen(req, timeout=6, context=_SSL_CTX) as r:   # 系统代理（Clash）优先
+                return r.read(2 * 1024 * 1024).decode("utf-8", "ignore")
+        except Exception:
+            pass
+    with _direct_opener().open(req, timeout=timeout) as r:
+        return r.read(2 * 1024 * 1024).decode("utf-8", "ignore")
+
+
+def tool_web_search(args):
+    q = str(args.get("query") or "").strip()
+    if not q:
+        return "错误：缺少 query"
+    qq = urllib.parse.quote(q)
+    engines = [
+        ("duckduckgo", "https://html.duckduckgo.com/html/?q=" + qq,
+         r'<a[^>]+class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>.*?<a[^>]+class="result__snippet"[^>]*>(.*?)</a>'),
+        ("bing", "https://www.bing.com/search?q=" + qq + "&setlang=zh-CN",
+         r"<h2[^>]*>\s*<a[^>]+href=\"([^\"]+)\"[^>]*>(.*?)</a>(.*?)(?=<h2|</li>)"),
+        ("baidu", "https://www.baidu.com/s?wd=" + qq,
+         r"<h3[^>]*>\s*<a[^>]+href=\"([^\"]+)\"[^>]*>(.*?)</a>(.*?)(?=<h3|</body>)"),
+    ]
+    for name, url, pat in engines:
+        try:
+            html = _http_get(url, timeout=12, allow_proxy=(name == "duckduckgo"))
+            if name == "baidu" and ("百度安全验证" in html or len(html) < 4000):
+                continue
+            blocks = re.findall(pat, html, re.S)[:6]
+            rows = []
+            for href, title, rest in blocks:
+                title = re.sub(r"<[^>]+>", "", title).strip()
+                snip = re.sub(r"<[^>]+>", "", rest)
+                snip = re.sub(r"\s+", " ", snip).strip()[:220]
+                if title:
+                    rows.append("- %s\n  %s\n  %s" % (title, snip, href))
+            if len(rows) >= 2:
+                return "引擎：%s｜关键词：%s\n%s" % (name, q, "\n".join(rows))
+        except Exception:
+            continue
+    return "搜索失败：所有引擎都没取到结果（可能是网络或代理问题）"
+
+
+def tool_fetch_url(args):
+    url = str(args.get("url") or "").strip()
+    if not url.startswith("http"):
+        return "错误：url 必须是 http/https 开头"
+    try:
+        html = _http_get(url, timeout=15, allow_proxy=True)
+    except Exception as e:
+        return "抓取失败：%s" % e
+    html = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", html)
+    text = re.sub(r"<[^>]+>", " ", html)
+    text = re.sub(r"&nbsp;?", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:5000] if text else "（页面没有可读文本）"
+
+
+# ---------------- Word 文档生成（write_docx） ----------------
+def _xml_escape(s):
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def _docx_collect(args):
+    """把模型的参数规整成 [(kind, text), …]；kind: h=小标题 p=段落 b=要点"""
+    title = str(args.get("title") or "").strip()
+    blocks = []
+    secs = args.get("sections")
+    if isinstance(secs, list):
+        for s in secs:
+            if not isinstance(s, dict):
+                continue
+            h = str(s.get("heading") or "").strip()
+            if h:
+                blocks.append(("h", h))
+            for t in (s.get("paras") or []):
+                if str(t).strip():
+                    blocks.append(("p", str(t)))
+            for t in (s.get("bullets") or []):
+                if str(t).strip():
+                    blocks.append(("b", str(t)))
+    paras = args.get("paras")
+    if isinstance(paras, list):
+        for t in paras:
+            if str(t).strip():
+                blocks.append(("p", str(t)))
+    elif isinstance(paras, str) and paras.strip():
+        blocks.append(("p", paras.strip()))
+    content = args.get("content")
+    if isinstance(content, str) and content.strip():
+        for t in re.split(r"\n\s*\n|\r\n\s*\r\n", content.strip()):
+            if t.strip():
+                blocks.append(("p", t.strip()))
+    return title, blocks
+
+
+def _docx_python_docx(path, title, blocks):
+    from docx import Document
+    from docx.shared import Pt
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml.ns import qn
+
+    doc = Document()
+    normal = doc.styles["Normal"]
+    normal.font.name = "等线"
+    normal.font.size = Pt(12)
+    normal.element.rPr.rFonts.set(qn("w:eastAsia"), "等线")
+    if title:
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_after = Pt(12)
+        r = p.add_run(title)
+        r.bold = True
+        r.font.size = Pt(18)
+        r.font.name = "黑体"
+        r.element.rPr.rFonts.set(qn("w:eastAsia"), "黑体")
+    for kind, text in blocks:
+        if kind == "h":
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(10)
+            p.paragraph_format.space_after = Pt(6)
+            r = p.add_run(text)
+            r.bold = True
+            r.font.size = Pt(14)
+            r.font.name = "黑体"
+            r.element.rPr.rFonts.set(qn("w:eastAsia"), "黑体")
+        elif kind == "b":
+            p = doc.add_paragraph(style="List Bullet")
+            p.add_run(text)
+        else:
+            p = doc.add_paragraph()
+            p.paragraph_format.first_line_indent = Pt(24)
+            p.paragraph_format.line_spacing = 1.5
+            p.add_run(text)
+    doc.save(path)
+
+
+def _docx_minimal(path, title, blocks):
+    """python-docx 不可用时的兜底：标准库手写一份最小合法的 .docx。"""
+    W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+
+    def para(text, bold=False, size=24, center=False, bullet=False, indent=False):
+        pr = ""
+        if center or indent or bullet:
+            jc = '<w:jc w:val="center"/>' if center else ""
+            ind = '<w:ind w:firstLineChars="200"/>' if indent else ""
+            ind = '<w:ind w:left="420" w:hanging="210"/>' if bullet else ind
+            pr = "<w:pPr>%s%s%s</w:pPr>" % (jc, ind,
+                                            '<w:spacing w:after="120"/>' if (center or bold) else "")
+        rpr = ('<w:rPr>%s<w:sz w:val="%d"/><w:szCs w:val="%d"/></w:rPr>'
+               % ("<w:b/>" if bold else "", size, size))
+        return "<w:p>%s<w:r>%s<w:t>%s</w:t></w:r></w:p>" % (pr, rpr, _xml_escape(text))
+
+    parts = []
+    if title:
+        parts.append(para(title, bold=True, size=36, center=True))
+    for kind, text in blocks:
+        if kind == "h":
+            parts.append(para(text, bold=True, size=28))
+        elif kind == "b":
+            parts.append(para("• " + text, bullet=True))
+        else:
+            parts.append(para(text, indent=True))
+    document = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<w:document %s><w:body>%s'
+                '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+                '<w:pgMar w:top="1440" w:right="1800" w:bottom="1440" w:left="1800"/></w:sectPr>'
+                '</w:body></w:document>' % (W, "".join(parts)))
+    import zipfile
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                   '<Default Extension="xml" ContentType="application/xml"/>'
+                   '<Override PartName="/word/document.xml" ContentType='
+                   '"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                   "</Types>")
+        z.writestr("_rels/.rels",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type='
+                   '"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+                   'Target="word/document.xml"/></Relationships>')
+        z.writestr("word/document.xml", document)
+
+
+def tool_write_docx(args):
+    p = _abs(args.get("path", ""))
+    if not p or p.endswith("\\") or p.endswith("/"):
+        return "错误：缺少 path（要生成 .docx 文件的完整路径）"
+    if not p.lower().endswith(".docx"):
+        p += ".docx"
+    title, blocks = _docx_collect(args)
+    if not blocks and not title:
+        return ("错误：缺少内容。请提供 title + paras（简单文档）或 sections（分章文档），"
+                "也可以只给 content 纯文本。")
+    try:
+        os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
+        backup = ""
+        if os.path.exists(p):
+            bak = p + ".dbak"
+            try:
+                shutil.copy2(p, bak)
+                backup = "（原文件已备份为 %s）" % os.path.basename(bak)
+            except Exception:
+                pass
+        try:
+            _docx_python_docx(p, title, blocks)
+            engine = "python-docx"
+        except ImportError:
+            _docx_minimal(p, title, blocks)
+            engine = "内置引擎"
+        # 验证确实是合法的 docx 包
+        import zipfile
+        with zipfile.ZipFile(p) as z:
+            if z.testzip() is not None or "word/document.xml" not in z.namelist():
+                raise RuntimeError("生成的文件不是有效的 docx 结构")
+        n_h = sum(1 for k, _ in blocks if k == "h")
+        n_b = sum(1 for k, _ in blocks if k == "b")
+        n_p = len(blocks) - n_h - n_b
+        return ("已生成 Word 文档 %s（%d 字节；标题 %d 个、段落 %d 段、要点 %d 条；引擎 %s）%s"
+                % (p, os.path.getsize(p), n_h, n_p, n_b, engine, backup))
+    except Exception as e:
+        return "生成 Word 文档失败：%s" % e
+
+
+TOOLS = {
+    "list_dir": tool_list_dir,
+    "read_file": tool_read_file,
+    "write_file": tool_write_file,
+    "append_file": tool_append_file,
+    "write_docx": tool_write_docx,
+    "run_python": tool_run_python,
+    "run_shell": tool_run_shell,
+    "start_process": tool_start_process,
+    "poll_process": tool_poll_process,
+    "stop_process": tool_stop_process,
+    "web_search": tool_web_search,
+    "fetch_url": tool_fetch_url,
+}
+
+# 时间线上展示的参数摘要
+def _brief(tool, args):
+    a = args or {}
+    if tool in ("read_file", "write_file", "append_file", "list_dir", "write_docx"):
+        return a.get("path", "")
+    if tool in ("run_shell", "start_process"):
+        return a.get("command", "")
+    if tool in ("poll_process", "stop_process"):
+        return a.get("id", "")
+    if tool == "run_python":
+        return (a.get("code", "") or "")[:120].replace("\n", " ")
+    if tool == "web_search":
+        return a.get("query", "")
+    if tool == "fetch_url":
+        return a.get("url", "")
+    return json.dumps(a, ensure_ascii=False)[:120]
+
+
+# ---------------- Agent 主循环 ----------------
+def _trim(messages):
+    """控制上下文：工具结果已经截断，这里再限制总轮数。"""
+    if len(messages) <= 22:
+        return messages
+    head = messages[:2]
+    tail = messages[-18:]
+    return head + [{"role": "user", "content": "（更早的中间步骤已省略，继续当前任务）"}] + tail
+
+
+# ---------------- 附件 ----------------
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
+TEXT_EXT = {".txt", ".md", ".markdown", ".json", ".csv", ".log", ".ini", ".cfg", ".conf",
+            ".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".htm", ".css", ".scss", ".xml",
+            ".yml", ".yaml", ".toml", ".sql", ".sh", ".bat", ".ps1", ".vbs", ".c", ".h",
+            ".cpp", ".hpp", ".cs", ".java", ".go", ".rs", ".rb", ".php", ".swift", ".kt", ".docx"}
+MAX_ATTACH_BYTES = 20 * 1024 * 1024   # 单个附件上限 20MB
+MAX_TEXT_CHARS = 20000                # 文本附件最多内联 2 万字符
+MAX_IMAGE_PX = 1024                   # 图片先缩到最长边 1024 再喂模型，省显存也更快
+
+
+def _file_kind(path):
+    ext = os.path.splitext(str(path).lower())[1]
+    if ext in IMAGE_EXT:
+        return "image"
+    if ext in TEXT_EXT:
+        return "text"
+    return "file"
+
+
+def _hsize(n):
+    try:
+        n = float(n or 0)
+    except Exception:
+        return "?"
+    for u in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return ("%.0f %s" % (n, u)) if u == "B" else ("%.1f %s" % (n, u))
+        n /= 1024.0
+    return "%.1f TB" % n
+
+
+def _attach_record(path):
+    """生成前端用的附件描述：{name,path,size,kind}"""
+    try:
+        p = os.path.abspath(str(path))
+        if not os.path.isfile(p):
+            return None
+        return {"name": os.path.basename(p), "path": p,
+                "size": os.path.getsize(p), "kind": _file_kind(p)}
+    except Exception:
+        return None
+
+
+def _image_b64(path, max_px=MAX_IMAGE_PX):
+    """读图 → 缩到 max_px → JPEG base64。没装 PIL 就原样发（体积大但也能用）。"""
+    with open(path, "rb") as f:
+        raw = f.read()
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(raw))
+        im.load()
+        if max(im.size) > max_px:
+            r = max_px / float(max(im.size))
+            im = im.resize((max(1, int(im.width * r)), max(1, int(im.height * r))), Image.LANCZOS)
+        if im.mode in ("RGBA", "LA", "P"):
+            im = im.convert("RGBA")
+            bg = Image.new("RGB", im.size, (255, 255, 255))
+            bg.paste(im, mask=im.split()[-1])
+            im = bg
+        elif im.mode != "RGB":
+            im = im.convert("RGB")
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=85)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        return base64.b64encode(raw).decode("ascii")
+
+
+def _docx_text(path, limit=MAX_TEXT_CHARS):
+    """不装 python-docx 也能抠正文：word/document.xml 去标签。"""
+    try:
+        import zipfile
+        with zipfile.ZipFile(path) as z:
+            xml = z.read("word/document.xml").decode("utf-8", "replace")
+        xml = re.sub(r"</w:p>", "\n", xml)
+        xml = re.sub(r"<[^>]+>", "", xml)
+        xml = re.sub(r"\n{3,}", "\n\n", xml).strip()
+        return xml[:limit]
+    except Exception:
+        return None
+
+
+def _read_attach_text(path, limit=MAX_TEXT_CHARS):
+    if str(path).lower().endswith(".docx"):
+        t = _docx_text(path, limit)
+        if t is not None:
+            return t
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            t = f.read(limit + 1)
+        return t[:limit] + ("\n…（已截断到 %d 字符）" % limit if len(t) > limit else "")
+    except Exception as e:
+        return "（读取失败：%s）" % e
+
+
+def _model_sees_images(model):
+    m = str(model or "").lower()
+    if m.endswith(CPP_SUFFIX):
+        return True   # llama-server 上是 Bonsai-2（视觉）
+    if m.endswith(CLOUD_SUFFIX):
+        # 云端模型的能力问兼容代理（它知道清单里标的 vision/thinking）
+        return _cloud_vision(m[: -len(CLOUD_SUFFIX)])
+    return bool(re.search(r"vl\b|vl:|vision|llava|minicpm|gemma3", m))
+
+
+def _cloud_vision(model):
+    """云端模型支不支持看图 —— 问兼容代理的 /api/show（按模型返回能力）。"""
+    try:
+        req = urllib.request.Request(
+            CLOUD_PROXY + "/api/show",
+            json.dumps({"model": model}).encode("utf-8"),
+            {"Content-Type": "application/json"})
+        with _LOCAL.open(req, timeout=3) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        caps = data.get("capabilities") or []
+        return "vision" in caps
+    except Exception:
+        return False
+
+
+def _compose_user_turn(user_text, atts, model):
+    """把附件编进第一条 user 消息。
+    返回 (message, names)：message 可能是纯文本，也可能是带图片 part 的数组
+    （llama-server 走 OpenAI 的 image_url 格式；Ollama 走 message.images 字段）。"""
+    atts = [a for a in (atts or []) if isinstance(a, dict) and a.get("path") and os.path.isfile(a["path"])]
+    if not atts:
+        return {"role": "user", "content": user_text or ""}, []
+    notes = []
+    imgs = []
+    vision = _model_sees_images(model)
+    for a in atts:
+        p = a["path"]
+        name = a.get("name") or os.path.basename(p)
+        kind = a.get("kind") or _file_kind(p)
+        if kind == "image":
+            if vision:
+                try:
+                    imgs.append(_image_b64(p))
+                except Exception as e:
+                    notes.append("- 图片 %s（%s）读取失败：%s" % (name, p, e))
+            else:
+                notes.append("- 图片 %s（路径 %s）：当前模型看不了图。请用 finish 告诉用户换 "
+                             "qwen2.5vl:7b 之类的视觉模型再看这张图。" % (name, p))
+        elif kind == "text":
+            notes.append("- 文本文件 %s（路径 %s）内容：\n<<<\n%s\n>>>" % (name, p, _read_attach_text(p)))
+        else:
+            notes.append("- 其它文件 %s（路径 %s，大小 %s）：内容未内联，需要就用 read_file / run_python 自己读。"
+                         % (name, p, _hsize(a.get("size") or os.path.getsize(p))))
+    head = (user_text or "").strip()
+    body = "\n".join(notes)
+    text = (head + "\n\n【附件】\n" + body).strip() if head else ("【附件】\n" + body)
+    names = [a.get("name") or os.path.basename(a["path"]) for a in atts]
+    if imgs and model.endswith(CPP_SUFFIX):
+        content = [{"type": "text", "text": text}]
+        content += [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b}} for b in imgs]
+        return {"role": "user", "content": content}, names
+    msg = {"role": "user", "content": text}
+    if imgs:
+        # 云端也走 Ollama 的 images 字段：兼容代理对外就是 Ollama 协议，
+        # 它收到 images 后自己转成厂商要的 image_url 格式。
+        msg["images"] = imgs
+    return msg, names
+
+
+def _copy_plan(plan):
+    """事件里带一份快照，避免后续原地改动污染已发出的事件历史。"""
+    if not plan:
+        return None
+    return {"steps": [dict(s) for s in plan.get("steps") or []]}
+
+
+def _set_plan(tid, steps):
+    """建立/替换任务清单（WorkBuddy 的 task list），并广播给前端。"""
+    clean = []
+    for s in (steps or [])[:8]:
+        s = str(s).strip()
+        if s:
+            clean.append({"text": s, "status": "todo"})
+    with _LOCK:
+        TASKS.setdefault(tid, {"events": [], "done": False, "cursor": 0,
+                               "cancel": threading.Event(), "confirm_event": None,
+                               "confirm_result": None, "mode": "agent", "plan": None,
+                               "files": [], "title": "", "started": ""})["plan"] = {"steps": clean}
+        plan = _copy_plan(TASKS[tid]["plan"])
+    _emit(tid, "plan", plan=plan)
+    return plan
+
+
+def _check_step(tid, index, status):
+    """更新清单第 index 步（1 起）的状态，返回 (ok, 提示文本)。"""
+    try:
+        index = int(index)
+    except Exception:
+        return False, "错误：index 必须是数字"
+    if status not in ("todo", "doing", "done"):
+        status = "done"
+    with _LOCK:
+        plan = TASKS.get(tid, {}).get("plan")
+        if not plan or not (1 <= index <= len(plan["steps"])):
+            return False, "错误：清单不存在或步骤号超出范围（先用 plan 建立清单）"
+        plan["steps"][index - 1]["status"] = status
+        snapshot = _copy_plan(plan)
+    _emit(tid, "plan", plan=snapshot)
+    return True, "已更新：第 %d 步 → %s" % (index, status)
+
+
+def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
+    cancel = TASKS[tid]["cancel"]
+    with _LOCK:
+        TASKS[tid]["mode"] = mode if mode in _MODE_PROMPTS or mode == "agent" else "agent"
+        TASKS[tid]["expert"] = expert if expert in EXPERTS else "general"
+        TASKS[tid]["title"] = (user_text or "").strip().replace("\n", " ")[:24] or "附件任务"
+    _save_session(tid)
+    deadline = time.time() + TASK_TIMEOUT
+    turn, names = _compose_user_turn(user_text, atts, model)
+    ex = EXPERTS.get(TASKS[tid]["expert"], EXPERTS["general"])
+    messages = [{"role": "system",
+                 "content": SYSTEM_PROMPT + ex["prompt"] + _MODE_PROMPTS.get(mode, "") + _system_context()},
+                turn]
+    _emit(tid, "user", text=user_text, files=names)
+    bad = 0
+    try:
+        for step in range(1, MAX_STEPS + 1):
+            if cancel.is_set():
+                _emit(tid, "cancel", text="已停止")
+                break
+            if time.time() > deadline:
+                _emit(tid, "error", text="任务已运行超过 %d 分钟，为防止无人值守时空转，已暂停。"
+                      "可以发「继续」接着做。" % (TASK_TIMEOUT // 60))
+                break
+            _emit(tid, "status", text="第 %d/%d 步：思考中…" % (step, MAX_STEPS))
+            fp = _family_params(model)
+            try:
+                # AutoClaw 的 API retries：瞬时错误（超时/连接重置/偶发限流）
+                # 退避 3 秒重试一次再报错，别让任务死在网络抖动上。
+                # cancel 透传给 chat：流式读取期间用户点停止就能立刻打断。
+                try:
+                    resp = chat(_trim(messages), model=model, think=fp["think"],
+                                num_predict=fp["num_predict"], json_mode=(bad == 0),
+                                cancel=cancel)
+                except TaskCancelled:
+                    raise
+                except Exception:
+                    if cancel.wait(3):   # 用可中断等待代替 time.sleep(3)
+                        raise TaskCancelled()
+                    resp = chat(_trim(messages), model=model, think=fp["think"],
+                                num_predict=fp["num_predict"], json_mode=False,
+                                cancel=cancel)
+            except TaskCancelled:
+                _emit(tid, "cancel", text="已停止")
+                break
+            except Exception as e:
+                if model.endswith(CLOUD_SUFFIX):
+                    backend = ("云端兼容代理 %s（在大肥鱼AI 里开启「云端模型 ☁」并保存）"
+                               % CLOUD_PROXY)
+                elif model.endswith(CPP_SUFFIX):
+                    backend = LLAMA_CPP
+                else:
+                    backend = OLLAMA
+                _emit(tid, "error", text="模型调用失败：%s\n（检查后端是否在运行：%s）" % (e, backend))
+                break
+            # 思考型模型（r1）有时把 JSON 写在 thinking 里、content 反被截断，两边都试
+            obj = _extract_json(resp["content"]) or _extract_json(resp["thinking"])
+            if obj is None:
+                bad += 1
+                raw = (resp["content"] or resp["thinking"] or "")[:500]
+                if bad <= 2:
+                    _emit(tid, "status", text="输出不是合法 JSON，提醒模型纠正（第 %d 次）…" % bad)
+                    messages.append({"role": "assistant", "content": raw})
+                    messages.append({"role": "user", "content":
+                        "格式错误：你上一条输出不是单个 JSON 对象。请严格只输出一个 JSON，"
+                        '形如 {"thought":"一句想法","tool":"工具名","args":{...}}，'
+                        "不要输出任何解释、前后缀或代码块标记。"})
+                    continue
+                _emit(tid, "error", text="模型连续 3 次没有输出合法 JSON，任务中止。原始输出：\n" + raw)
+                break
+            bad = 0
+            thought = str(obj.get("thought") or "")
+            tool = str(obj.get("tool") or "")
+            args = obj.get("args") if isinstance(obj.get("args"), dict) else {}
+            if thought:
+                _emit(tid, "thought", text=thought)
+            if tool == "finish":
+                _emit(tid, "final", text=str((args or {}).get("answer") or "").strip() or "（模型没有给出答复）")
+                break
+
+            # ---- 会话级协议工具（WorkBuddy 的计划/清单） ----
+            if tool in ("propose_plan", "plan"):
+                steps = args.get("steps") or []
+                if mode == "plan" and tool == "propose_plan":
+                    summary = str(args.get("summary") or "").strip() or "执行计划"
+                    _emit(tid, "plan_propose", summary=summary,
+                          steps=[str(s) for s in steps][:8])
+                    got = _wait_confirm(tid)
+                    if got is None:
+                        _emit(tid, "status", text="计划 %d 秒无人回应，视为搁置。" % CONFIRM_TIMEOUT)
+                        got = False
+                    approved = bool(got)
+                    _emit(tid, "tool", tool=tool, args=summary, ok=approved)
+                    if approved:
+                        _set_plan(tid, steps)
+                        result = ("用户已批准这份计划。现在开始按步骤执行，每完成一步用 check 更新进度，"
+                                  "全部完成后用 finish 汇报。")
+                    else:
+                        result = ("用户没有批准这份计划。请根据反馈调整，重新用 propose_plan 提交，"
+                                  "或用 finish 如实说明。")
+                else:
+                    # agent 模式下 plan/propose_plan 都直接建清单，不走审批
+                    plan = _set_plan(tid, steps)
+                    _emit(tid, "tool", tool="plan", args="%d 步" % len(plan["steps"]), ok=True)
+                    result = "已建立 %d 步任务清单（聊天区显示进度）。执行中每完成一步用 check 更新。" % len(plan["steps"])
+                _emit(tid, "result", tool=tool, text=result, truncated=False)
+                messages.append({"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)})
+                messages.append({"role": "user", "content": "【工具 %s 的执行结果】\n%s" % (tool, result)})
+                continue
+            if tool == "check":
+                ok, result = _check_step(tid, args.get("index"), str(args.get("status") or "done"))
+                _emit(tid, "tool", tool=tool,
+                      args="step %s → %s" % (args.get("index"), args.get("status")), ok=ok)
+                _emit(tid, "result", tool=tool, text=result, truncated=False)
+                messages.append({"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)})
+                messages.append({"role": "user", "content": "【工具 %s 的执行结果】\n%s" % (tool, result)})
+                continue
+
+            fn = TOOLS.get(tool)
+            if fn is None:
+                result = "错误：不存在工具「%s」，可用工具：%s" % (tool, "、".join(TOOLS) + "、finish")
+                _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
+            elif mode == "ask" and tool not in READ_ONLY_TOOLS:
+                # Ask 模式只读白名单：写类/执行类工具一律拦下，让模型改走只读路线
+                result = ("当前是咨询模式（Ask），不允许执行 %s。请改用只读工具"
+                          "（list_dir / read_file / web_search / fetch_url）获取信息，"
+                          "或用 finish 直接回答。" % tool)
+                _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
+            else:
+                # 破坏性命令确认门（AutoClaw 的 destructive-command gate）：
+                # 不再由程序静默拦截，改成请用户点「允许」——用户确认过的才是真需要。
+                if tool == "run_shell" and _is_dangerous(str(args.get("command") or "")):
+                    ok = _ask_confirm(tid, "模型想执行可能破坏系统的命令：\n\n%s\n\n允许执行吗？"
+                                      % str(args.get("command")))
+                    if not ok:
+                        result = ("用户拒绝执行这条命令。请换安全的做法，"
+                                  "或用 finish 如实告知用户需要他自己手动执行。")
+                        _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
+                        _emit(tid, "result", tool=tool, text=result, truncated=False)
+                        messages.append({"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)})
+                        messages.append({"role": "user", "content": "【工具 %s 的执行结果】\n%s" % (tool, result)})
+                        continue
+                    _emit(tid, "status", text="用户已允许执行。")
+                _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=True)
+                try:
+                    result = fn(args)
+                except Exception as e:
+                    result = "工具执行异常：%s" % e
+            result = str(result)
+            _emit(tid, "result", tool=tool, text=result[:4000], truncated=len(result) > 4000)
+            # 产物追踪（WorkBuddy 的 present_files 本地版）：写出的文件推给前端做卡片
+            if tool in ("write_file", "append_file", "write_docx") and "失败" not in result[:24] \
+                    and "拦截" not in result[:24]:
+                p = _abs(args.get("path", ""))
+                if os.path.isfile(p):
+                    with _LOCK:
+                        TASKS[tid].setdefault("files", []).append(p)
+                    _emit(tid, "artifact", path=p, name=os.path.basename(p))
+            messages.append({"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)})
+            messages.append({"role": "user", "content": "【工具 %s 的执行结果】\n%s" % (tool, result[:4000])})
+        else:
+            _emit(tid, "error", text="已达到最大步数（%d 步），任务暂停。可以发「继续」接着做。" % MAX_STEPS)
+    except TaskCancelled:
+        _emit(tid, "cancel", text="已停止")
+    except Exception as e:
+        _emit(tid, "error", text="内部错误：%s" % e)
+    finally:
+        with _LOCK:
+            TASKS[tid]["done"] = True
+        _save_session(tid)
+
+
+# ---------------- 前端接口 ----------------
+def _load_cfg():
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+            return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_cfg(patch):
+    try:
+        cfg = _load_cfg()
+        cfg.update(patch or {})
+        tmp = CONFIG_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, CONFIG_PATH)
+        return True
+    except Exception:
+        return False
+
+
+def system_prefers_dark():
+    """读 Windows 的「应用默认主题」，用于 auto（跟随系统）判断。"""
+    try:
+        import winreg
+        k = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        )
+        v, _ = winreg.QueryValueEx(k, "AppsUseLightTheme")
+        return int(v) == 0
+    except Exception:
+        return False
+
+
+def resolve_bg_color():
+    """窗口初始背景色：跟 UI 主题保持一致，避免深色模式下先闪一帧白屏。"""
+    mode = str(_load_cfg().get("theme", "auto") or "auto").lower()
+    dark = system_prefers_dark() if mode == "auto" else (mode == "dark")
+    return "#14171c" if dark else "#f6f7f9"
+
+
+WINDOW_TITLE = "DeepBuddy · 本地 AI 代理"
+_WINDOW = None  # 由 main() 赋值，用于把标题栏也切成深色
+
+
+def _hwnd():
+    """拿窗口句柄：优先用 pywebview 的原生 Form，拿不到再退回按标题找。"""
+    try:
+        if _WINDOW is not None and getattr(_WINDOW, "native", None) is not None:
+            h = int(_WINDOW.native.Handle)
+            if h:
+                return h
+    except Exception:
+        pass
+    try:
+        import ctypes
+        return ctypes.windll.user32.FindWindowW(None, WINDOW_TITLE) or 0
+    except Exception:
+        return 0
+
+
+def set_titlebar_dark(dark):
+    """Win10 20H1+/Win11：DWM 沉浸式标题栏，让原生标题条跟着深浅色走。"""
+    hwnd = _hwnd()
+    if not hwnd:
+        return False
+    try:
+        import ctypes
+        val = ctypes.c_int(1 if dark else 0)
+        # 属性 20 = DWMWA_USE_IMMERSIVE_DARK_MODE（较新系统），19 是老版本下的同一开关
+        for attr in (20, 19):
+            if ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    hwnd, attr, ctypes.byref(val), ctypes.sizeof(val)) == 0:
+                break
+        else:
+            return False
+        # NOSIZE|NOMOVE|NOZORDER|NOACTIVATE|FRAMECHANGED：促发一次重绘
+        ctypes.windll.user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0037)
+        return True
+    except Exception:
+        return False
+
+
+class Api:
+    def list_models(self):
+        models = ollama_models()
+        # 云端模型（智谱免费模型等）也进下拉框。
+        # 大肥鱼AI 的兼容代理在跑、且云端已开启时才有；
+        # 没有就照旧只显示本地模型，不影响 DeepBuddy 单独使用。
+        cloud = cloud_models()
+        models = models + cloud
+        # llama-server 在线时把三元模型作为推荐默认（速度快、显存占用低），
+        # 服务没开就自动回退到 Ollama 的默认模型，保证开箱可用。
+        cpp = [m for m in models if m.endswith(CPP_SUFFIX)]
+        default = DEFAULT_MODEL
+        if cpp:
+            pref = [m for m in cpp if "bonsai" in m.lower()]
+            default = (pref or cpp)[0]
+        elif models and DEFAULT_MODEL not in models:
+            default = models[0]
+        return {"models": models, "default": default, "cloud": cloud}
+
+    def start(self, text, model, atts=None, mode="agent", expert="general"):
+        text = (text or "").strip()
+        if isinstance(atts, dict):
+            atts = [atts]
+        atts = [a for a in (atts or []) if isinstance(a, dict) and a.get("path")]
+        if not text and not atts:
+            return {"error": "内容为空"}
+        if mode not in ("agent", "plan", "ask"):
+            mode = "agent"
+        if expert not in EXPERTS:
+            expert = "general"
+        tid = _new_task()
+        threading.Thread(target=run_task,
+                         args=(tid, text, model or DEFAULT_MODEL, atts, mode, expert),
+                         daemon=True).start()
+        return {"task_id": tid}
+
+    # ---------- 专家目录（WorkBuddy 式专家中心） ----------
+    def experts(self):
+        out = []
+        for eid, e in EXPERTS.items():
+            out.append({"id": eid, "name": e["name"], "icon": e["icon"],
+                        "cat": e["cat"], "desc": e["desc"]})
+        return out
+
+    # ---------- 会话历史（WorkBuddy 的最近会话） ----------
+    def sessions(self):
+        out = []
+        try:
+            if os.path.isdir(SESSIONS_DIR):
+                for fn in os.listdir(SESSIONS_DIR):
+                    if not fn.endswith(".json"):
+                        continue
+                    try:
+                        with open(os.path.join(SESSIONS_DIR, fn), "r", encoding="utf-8") as f:
+                            d = json.load(f)
+                        out.append({"id": d.get("id"), "title": d.get("title") or "（无标题）",
+                                    "started": d.get("started", ""), "mode": d.get("mode", "agent"),
+                                    "expert": d.get("expert", "general"),
+                                    "n": len(d.get("events") or [])})
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+        out.sort(key=lambda x: x.get("started") or "", reverse=True)
+        return out[:30]
+
+    def load_session(self, sid):
+        sid = str(sid or "")
+        if not re.fullmatch(r"[0-9a-f]{12}", sid):
+            return None
+        try:
+            with open(os.path.join(SESSIONS_DIR, "%s.json" % sid), "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return None
+
+    def delete_session(self, sid):
+        sid = str(sid or "")
+        if not re.fullmatch(r"[0-9a-f]{12}", sid):
+            return False
+        try:
+            os.remove(os.path.join(SESSIONS_DIR, "%s.json" % sid))
+            return True
+        except Exception:
+            return False
+
+    # ---------- 附件 ----------
+    def pick_files(self):
+        """回形针按钮：弹系统文件选择框，返回附件记录列表（取消返回 []）。"""
+        files = None
+        try:
+            win = _WINDOW or (webview.windows[0] if webview.windows else None)
+            if win is not None:
+                files = win.create_file_dialog(
+                    webview.OPEN_DIALOG, directory=WORK_DIR, allow_multiple=True,
+                    file_types=("所有文件 (*.*)",))
+        except Exception as e:
+            _LOG.write("pick_files failed: %r\n" % (e,))
+            files = None
+        out = []
+        for p in (files or []):
+            r = _attach_record(p)
+            if r:
+                out.append(r)
+        return out
+
+    def save_dropped(self, name, data_url):
+        """拖拽/粘贴进来的文件：浏览器不给真实路径，前端读成 dataURL 传回来，
+        这里落盘到 workspace/_attachments，之后一律按真实路径处理。"""
+        try:
+            b64 = (data_url or "").split(",", 1)[1] if "," in (data_url or "") else ""
+            raw = base64.b64decode(b64)
+        except Exception as e:
+            return {"error": "解码失败：%s" % e}
+        if not raw:
+            return {"error": "空文件"}
+        if len(raw) > MAX_ATTACH_BYTES:
+            return {"error": "%s 超过 %dMB，太大不予接收" % (name, MAX_ATTACH_BYTES // 1024 // 1024)}
+        try:
+            os.makedirs(ATTACH_DIR, exist_ok=True)
+            fn = re.sub(r'[\\/:*?"<>|\r\n\t]', "_", os.path.basename(str(name or "file"))).strip()[:120] or "file"
+            p = os.path.join(ATTACH_DIR, fn)
+            i = 1
+            while os.path.exists(p):
+                stem, ext = os.path.splitext(fn)
+                p = os.path.join(ATTACH_DIR, "%s_%d%s" % (stem, i, ext))
+                i += 1
+            with open(p, "wb") as f:
+                f.write(raw)
+        except Exception as e:
+            return {"error": "保存失败：%s" % e}
+        r = _attach_record(p)
+        if r:
+            r["saved"] = True
+        return r or {"error": "保存失败"}
+
+    def thumb(self, path):
+        """给前端的小缩略图（data URL），只对图片有意义。"""
+        try:
+            if _file_kind(path) != "image":
+                return ""
+            return "data:image/jpeg;base64," + _image_b64(path, max_px=160)
+        except Exception:
+            return ""
+
+    def poll(self, tid):
+        with _LOCK:
+            t = TASKS.get(tid)
+            if not t:
+                return {"events": [], "done": True}
+            events = t["events"][t["cursor"]:]
+            t["cursor"] = len(t["events"])
+            return {"events": events, "done": t["done"]}
+
+    def cancel(self, tid):
+        with _LOCK:
+            t = TASKS.get(tid)
+            if not t:
+                return True
+            already = t["cancel"].is_set()
+            t["cancel"].set()
+            # 危险命令正在等确认时也要放行，否则任务线程会挂到超时
+            if t.get("confirm_event"):
+                t["confirm_result"] = False
+                t["confirm_event"].set()
+            # 立即发一条 cancel 事件，前端下一轮 poll（250ms）就能复位 UI，
+            # 不必等模型调用返回。任务线程结束时还会再发一条，前端做幂等处理。
+            if not already and not t["done"]:
+                _emit(tid, "cancel", text="已停止")
+        return True
+
+    def confirm(self, tid, allow):
+        """前端对危险命令确认弹条的回应。"""
+        with _LOCK:
+            t = TASKS.get(tid)
+            if not t or not t.get("confirm_event"):
+                return {"ok": False}
+            t["confirm_result"] = bool(allow)
+            t["confirm_event"].set()
+        return {"ok": True}
+
+    def open_path(self, path):
+        p = _abs(path or WORK_DIR)
+        if os.path.exists(p):
+            os.startfile(p) if os.path.isdir(p) else os.startfile(os.path.dirname(p))
+            return True
+        return False
+
+    def work_dir(self):
+        return WORK_DIR
+
+    def open_work_dir(self):
+        os.startfile(WORK_DIR)
+        return True
+
+    def get_pref(self, key=None):
+        cfg = _load_cfg()
+        return cfg.get(key) if key else cfg
+
+    def set_pref(self, key=None, value=None):
+        if not key:
+            return False
+        return _save_cfg({key: value})
+
+    def set_titlebar(self, dark=False):
+        return set_titlebar_dark(bool(dark))
+
+    def ollama_alive(self):
+        return bool(ollama_models())
+
+
+def main():
+    global _WINDOW
+    os.makedirs(WORK_DIR, exist_ok=True)
+    os.makedirs(ATTACH_DIR, exist_ok=True)
+    # 独立 WebView2 用户数据目录：默认目录被崩溃残留的 msedgewebview2 进程锁住时，
+    # 窗口会整片全黑（大肥鱼AI 上踩过一次）。路径用纯英文，避免编码问题。
+    profile = os.path.join(APP_DIR, "wv2_profile")
+    os.makedirs(profile, exist_ok=True)
+    api = Api()
+    # 冻结模式下 ui.html 从 PyInstaller 解包目录读取
+    if getattr(sys, "frozen", False):
+        ui_path = os.path.join(sys._MEIPASS, "ui.html")
+    else:
+        ui_path = os.path.join(APP_DIR, "ui.html")
+    _WINDOW = webview.create_window(
+        WINDOW_TITLE,
+        url=ui_path,
+        js_api=api, width=1180, height=760, min_size=(900, 600),
+        background_color=resolve_bg_color(),
+    )
+
+    def _sync_titlebar():
+        # 窗口句柄要等 GUI 起来才有，重试一小会儿
+        mode = str(_load_cfg().get("theme", "auto") or "auto").lower()
+        dark = system_prefers_dark() if mode == "auto" else (mode == "dark")
+        for _ in range(30):
+            if set_titlebar_dark(dark):
+                return
+            time.sleep(0.1)
+
+    webview.start(func=_sync_titlebar, debug=False, storage_path=profile)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    finally:
+        # 程序退出时收掉自己拉起的后台进程，别让 dev 服务器孤儿化残留在系统里
+        with _BG_LOCK:
+            items = list(_BG_PROCS.values())
+        for it in items:
+            try:
+                it["proc"].terminate()
+            except Exception:
+                pass
