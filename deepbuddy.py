@@ -197,6 +197,13 @@ _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like
 
 SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的本地 AI 代理。你可以调用工具真实地操作这台电脑来完成任务。
 
+【产品关系（用户问到必须如实回答）】
+你和大肥鱼AI是同一个开发者 Childe 做的同系列本地 AI 产品，不是无关项目、不是别家公司，也不是竞争关系。
+- 大肥鱼AI：住在电脑里的鲸鱼娘桌宠，主打陪聊、表情包、心情和长期记忆；官网 https://ai.dabaifan.cn/ ，源码 https://gitee.com/liu-xingyuec/dafeiyu-ai-local 。
+- 你（DeepBuddy）：主打真动手干活的本地 Agent，能读文件、跑命令、写代码、出文档，有 Agent/Plan/Ask 三种模式和专家中心；官网 https://ai.dabaifan.cn/deepbuddy.html ，源码 https://gitee.com/liu-xingyuec/deepbuddy 。
+- 两者都坚持本地优先、数据不出本机，都能用本地 Ollama 模型；你还可以借大肥鱼AI 自带的云端兼容代理（11435）。
+- 用户问「你是大肥鱼AI吗 / 你们是一家的吗 / 是系列产品吗」时，要明确答「是同系列产品」，再简要说明分工差异。**绝不能否认这层关系。**
+
 【输出规则（必须严格遵守）】
 1. 每轮只输出一个 JSON 对象，不要输出 JSON 之外的任何解释、寒暄、Markdown 代码块。
 2. 格式：{"thought":"一句简短想法","tool":"工具名","args":{...}}
@@ -218,10 +225,19 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
               绝不要只回复操作步骤，也不要把内容存成 txt 交差。
 - run_python  {"code":"python 代码"}              执行 Python 代码，返回 stdout/stderr
 - run_shell   {"command":"命令","cwd":"可选"}      执行命令行（cmd）
-  注意：打开图形界面程序（任务管理器、记事本、浏览器等）必须用 start，如 start taskmgr、start notepad，
-  直接写程序名会一直等待程序关闭直到超时
+  【打开图形界面 / 文件夹（重要）】
+  · 打开「此电脑」：run_shell {"command":"explorer shell:MyComputerFolder"}
+  · 打开某个文件夹：run_shell {"command":"explorer D:\\路径"}（路径含空格要加引号）
+  · 打开记事本/任务管理器等程序：run_shell {"command":"start notepad"}、{"command":"start taskmgr"}
+  · 打开网址：run_shell {"command":"start https://..."}
+  规则：`start` 后面【必须】跟程序名或网址，单独一个 `start` 只会弹出一个多余的 cmd 黑框，
+  是错误用法；打开文件夹/此电脑一律用 `explorer`，不要用 start。
+  这些图形程序用 start / explorer 启动会立即返回，不会卡住；
+  直接写程序名（不带 start）才会一直等它关闭直到超时。
   破坏性命令（格式化/删系统目录/改引导等）会先请用户在界面上确认，用户拒绝就不要再试
 - start_process {"command":"命令","cwd":"可选"}   后台启动长驻命令（dev 服务器/监听进程等），立即返回进程 id
+  只用于「没有窗口、需要一直跑」的服务（如 python server.py、npm run dev）；
+  打开窗口、文件夹、程序一律用上面的 run_shell + explorer/start，不要用 start_process。
 - poll_process {"id":"进程 id","max_chars":4000}  查看后台进程的新输出与是否存活
 - stop_process {"id":"进程 id"}                   结束后台进程
 - web_search  {"query":"关键词"}                   联网搜索
@@ -872,10 +888,24 @@ def tool_run_python(args):
     return _run([sys.executable, tmp], WORK_DIR, timeout=180)
 
 
+_GUI_HINT = ("正确用法：打开「此电脑」用 explorer shell:MyComputerFolder；"
+             "打开文件夹用 explorer D:\\路径；打开程序用 start notepad / start taskmgr（start 后必须跟程序名）；"
+             "打开网址用 start https://...。请改用 run_shell 工具执行。")
+
+
+def _bare_start(cmd):
+    """识别光秃秃的 `start` / `start ""` —— 它只会弹出一个多余的 cmd 黑框，
+    模型本意几乎总是「打开某个窗口/文件夹」。拦下来并给出正确用法。"""
+    c = (cmd or "").strip().lower().rstrip("& ")
+    return c == "start" or c.startswith('start ""') and c.strip('" ') == "start"
+
+
 def tool_run_shell(args):
     cmd = str(args.get("command") or "")
     if not cmd.strip():
         return "错误：缺少 command"
+    if _bare_start(cmd):
+        return "用法错误：单独执行 `start` 只会弹出一个多余的 cmd 窗口，没有打开任何东西。" + _GUI_HINT
     # 危险命令的拦截在 run_task 的确认门里做（用户允许后才到这里）
     cwd = _abs(args.get("cwd") or WORK_DIR)
     if not os.path.isdir(cwd):
@@ -895,6 +925,9 @@ def tool_start_process(args):
     cmd = str(args.get("command") or "").strip()
     if not cmd:
         return "错误：缺少 command"
+    if _bare_start(cmd):
+        return ("用法错误：单独执行 `start` 只会弹出一个多余的 cmd 黑框，且不该用后台进程工具打开窗口。"
+                + _GUI_HINT)
     if _is_dangerous(cmd):
         return "已被安全策略拦截：后台进程不接受破坏性命令。"
     cwd = _abs(args.get("cwd") or WORK_DIR)

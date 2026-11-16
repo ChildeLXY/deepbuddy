@@ -225,3 +225,33 @@ DeepSeek-R1 走 thinking 字段没问题；**Qwen3 系（尤其蒸馏版）会�
   `TaskCancelled`；`Api.cancel()` 即时回传 cancel 事件
 - exe 重打包，解包 code object 校验 `TaskCancelled` / `_stream_chat` / `cancel.wait` 等标记到位
 - 备份：`_backup_stopfix_20261115/`；旧 exe 挪到 `dist/DeepBuddy_prev2.exe`
+
+---
+
+## 10. 「打开此电脑」弹出 cmd 黑框修复（2026-11-16）
+
+### 现象
+用户说「帮我打开此电脑 / 文件资源管理器」，DeepBuddy 却弹出一个 cmd.exe 黑框，
+还报告「已成功后台启动」。
+
+### 根因
+后台日志显示模型生成的命令是光秃秃一个 `start`（`[命令] start`）。
+系统提示词原写「打开图形界面程序必须用 start」，模型误解为只写 `start` 即可，
+丢了程序名；而 cmd 里单独执行 `start` 的语义正是「再开一个 cmd 窗口」，
+于是弹出黑框。模型还错用了 start_process（后台进程）而非 run_shell。
+
+### 修复
+- 重写 SYSTEM_PROMPT 的图形程序说明：明确给出正确命令——
+  「此电脑」用 `explorer shell:MyComputerFolder`、文件夹用 `explorer D:/路径`、
+  程序用 `start notepad`（start 后必须跟程序名）、网址用 `start https://...`；
+  并强调 start_process 只用于无窗口的长驻服务。
+- 工具层兜底：新增 `_bare_start()` 检测裸 `start` / `start ""`，
+  `tool_run_shell` / `tool_start_process` 命中时不再执行，直接返回正确用法，
+  从根上杜绝黑框（即使模型仍生成错命令也不会弹窗）。
+
+### 验证
+- `py_compile` 通过；检测逻辑单测：start / start "" / start & 均命中，
+  start notepad / explorer ... / python server.py 均放行
+- 工具层拦截返回正确用法 -> OK
+- exe 重打包，解包 code object 校验 `_bare_start` / `_GUI_HINT` / 关键文案到位
+- 备份：`_backup_opengui_20261116/`；旧 exe 挪到 `dist/DeepBuddy_prev3.exe`
