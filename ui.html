@@ -16,7 +16,7 @@
     --err-bg:#fef3f2; --err-border:#fbd5d1; --err-text:#a3251b;
     --code:#f6f8fb; --code-border:rgba(16,24,40,.07);
     --shadow:0 6px 24px rgba(16,24,40,.07); --shadow-sm:0 1px 2px rgba(16,24,40,.05);
-    --wm-op:0.045; --wm-filter:none; --wm-blend:normal;
+    --wm-op:0.14; --wm-filter:none; --wm-blend:normal;
     --glow:rgba(47,111,237,.10);
     --mono:ui-monospace,SFMono-Regular,Consolas,"Cascadia Mono",monospace;
   }
@@ -32,7 +32,7 @@
     --err-bg:rgba(255,107,107,.10); --err-border:rgba(255,107,107,.28); --err-text:#ffb3b3;
     --code:#0f1319; --code-border:rgba(255,255,255,.06);
     --shadow:0 10px 34px rgba(0,0,0,.38); --shadow-sm:0 1px 2px rgba(0,0,0,.3);
-    --wm-op:0.05; --wm-filter:brightness(1.5) saturate(.8) contrast(1.05); --wm-blend:screen;
+    --wm-op:0.16; --wm-filter:none; --wm-blend:normal;
     --glow:rgba(91,141,239,.14);
   }
   @media (prefers-color-scheme: dark){
@@ -47,7 +47,7 @@
       --err-bg:rgba(255,107,107,.10); --err-border:rgba(255,107,107,.28); --err-text:#ffb3b3;
       --code:#0f1319; --code-border:rgba(255,255,255,.06);
       --shadow:0 10px 34px rgba(0,0,0,.38); --shadow-sm:0 1px 2px rgba(0,0,0,.3);
-      --wm-op:0.05; --wm-filter:brightness(1.5) saturate(.8) contrast(1.05); --wm-blend:screen;
+      --wm-op:0.16; --wm-filter:none; --wm-blend:normal;
       --glow:rgba(91,141,239,.14);
     }
   }
@@ -507,7 +507,7 @@
 
   <!-- ============ 中栏 ============ -->
   <section class="chat">
-    <img class="wm" src="avatar_body.png" alt="">
+    <img class="wm" src="avatar_wm.png" alt="">
     <div class="chat-head">
       <div class="chat-title" id="chatTitle">对话</div>
       <div class="chat-sub" id="chatSub">说一句话，它自己动手</div>

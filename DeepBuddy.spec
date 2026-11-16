@@ -5,7 +5,7 @@ a = Analysis(
     ['deepbuddy.py'],
     pathex=[],
     binaries=[],
-    datas=[('ui.html', '.'), ('avatar_body.png', '.'), ('avatar_head.png', '.'), ('avatar_face.png', '.')],
+    datas=[('ui.html', '.'), ('avatar_body.png', '.'), ('avatar_head.png', '.'), ('avatar_face.png', '.'), ('avatar_wm.png', '.')],
     hiddenimports=['webview.platforms.winforms', 'clr_loader', 'pythonnet', 'certifi', 'PIL', 'docx', 'lxml'],
     hookspath=[],
     hooksconfig={},
