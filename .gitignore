@@ -43,3 +43,6 @@ _backup_*/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# ---------- 6. WebView2 运行时浏览器 profile（缓存/Cookie，68MB 不入库）----------
+wv2_profile/

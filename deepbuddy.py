@@ -23,6 +23,11 @@ import urllib.request
 import webbrowser
 import platform
 
+_HERE_DIR = os.path.dirname(os.path.abspath(__file__))
+if _HERE_DIR not in sys.path:
+    sys.path.insert(0, _HERE_DIR)
+import cmd_guard  # 语义安全门（同目录，无第三方依赖）
+
 import webview
 
 # 冻结成 exe 后，工作目录 = exe 所在目录；日志与 workspace 都跟 exe 走
@@ -66,8 +71,11 @@ DFY_DIR = os.environ.get("DFY_DIR") or r"D:\大肥鱼AI"
 DFY_CLOUD_CONFIG = os.path.join(DFY_DIR, "cloud_config.json")
 # 默认用非思考型指令模型：deepseek-r1 是推理模型，Ollama 0.40.x 里 think=false 不生效，
 # 思维链会吃光输出额度导致 JSON 被截断，且每步要 40~60s，不适合多步 agent 循环。
-DEFAULT_MODEL = "qwen2.5vl:7b"
+DEFAULT_MODEL = "qwen3.6:35b"
 MAX_STEPS = 15
+# 单步模型调用的重试次数（指数退避 2/4/8 秒）。0.40.x 云端限流 429 常见，
+# 只重试一次会让高峰期长任务直接死掉。
+MAX_API_RETRY = 3
 # 任务总超时（AutoClaw 的 wall-clock timeout：没人盯着时任务不能无限挂着）
 TASK_TIMEOUT = 1200
 # 危险命令需要用户在界面上点「允许」的等待时限，超时视为拒绝
@@ -212,6 +220,9 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
 5. 绝不臆造文件内容、命令输出或搜索结果。不确定就先 list_dir 或 read_file 查看，再动手。
 6. 路径可以是 Windows 绝对路径（如 D:\\资料\\a.txt），也可以是相对当前工作目录的相对路径。
 7. 工具报错时先看错误信息再改法，同一种失败调用不要重复超过两次；实在做不成就用 finish 如实说明。
+8. JSON 必须完整闭合。宁可少写一点内容，也不要把输出写到被长度上限截断——截断的 JSON 一律作废，你这步就白跑了。
+9. 写长文档要「分次写」：先用 write_docx 只写骨架（title + 开头 1~2 节，每节不超过 3 段、每段不超过 80 字），再用 append_docx 分 2~4 次把剩余章节补上。一次调用里 sections 不超过 4 个、总字数量控制在 500 字以内。
+10. paras 和 bullets 里只能放字符串，禁止放对象或 {"paras":[]} 这类键值对；段落就是一段话，要点就是一句话。
 
 【可用工具】
 - list_dir    {"path":"目录"}                     列出目录内容（含大小）
@@ -223,6 +234,9 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
               也可以传 {"content":"整段纯文本"}（按空行分段）。
               用户要求写 Word 文档/报告/方案/通知等 .docx 时，必须用本工具真实生成文件，
               绝不要只回复操作步骤，也不要把内容存成 txt 交差。
+              长文档先用它写骨架（1~2 节），余下章节用 append_docx 续写。
+- append_docx {"path":"已存在的.docx","sections":[{"heading":"章标题","paras":["段落",…],"bullets":["要点",…]}]}
+              往已有文档尾部追加章节；分节写长文档时用它，参数形状同 write_docx（不用重复传 title）。
 - run_python  {"code":"python 代码"}              执行 Python 代码，返回 stdout/stderr
 - run_shell   {"command":"命令","cwd":"可选"}      执行命令行（cmd）
   【打开图形界面 / 文件夹（重要）】
@@ -668,12 +682,163 @@ def ollama_chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
 
 
 # ---------------- JSON 解析 ----------------
+def _dedupe_pairs(pairs):
+    """同一对象里出现重复键时不要「后者覆盖」——模型写坏结构时常这样。
+
+    典型坏法：{"paras":["正文"], "bullets":["要点"], "paras":[], "bullets":[]}，
+    标准 json 会把真正的正文丢掉。这里把重复的数组拼起来、空的让位给非空的。
+    """
+    out = {}
+    for k, v in pairs:
+        if k not in out:
+            out[k] = v
+            continue
+        old = out[k]
+        if isinstance(old, list) and isinstance(v, list):
+            out[k] = old + v
+        elif v in (None, "", [], {}) and old not in (None, "", [], {}):
+            pass                      # 新的空值，保留旧的
+        elif old in (None, "", [], {}) and v not in (None, "", [], {}):
+            out[k] = v
+        else:
+            out[k] = v                # 都非空：按正常 JSON 语义后者覆盖
+    return out
+
+
+def _loads_lenient(s):
+    return json.loads(s, object_pairs_hook=_dedupe_pairs)
+
+
+def _repair_json(fragment):
+    """把「写到一半被长度截断」的 JSON 尽量补成能解析的样子。
+
+    本地模型写长文档时最常见的两种崩法：
+      1. 字符串还没闭合就到上限了     → 补 "
+      2. 数组/对象开着就没了           → 按栈顺序补齐 } / ]
+      3. 尾巴上挂着一个残缺的键        → 如 {"a":1,"par  丢掉最后一段
+    """
+    s = fragment.strip()
+    # 尾巴上的残缺键：',"par' / ',"paras":[' 之类 —— 先砍到最后一个完整的 , 或 { [ 之前
+    s = re.sub(r',\s*"[^"]*"\s*:\s*$', "", s)      # 悬空的 "key":
+    s = re.sub(r',\s*"[^"]*$', "", s)              # 悬空的 ,"key（没冒号）
+    s = re.sub(r',\s*$', "", s)                    # 悬空的逗号
+    # 扫描一次，记录容器栈与字符串状态
+    stack = []
+    in_str = False
+    esc = False
+    for ch in s:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]":
+            if stack:
+                stack.pop()
+    if in_str:
+        s += '"'
+    s += "".join(reversed(stack))
+    try:
+        return _loads_lenient(s)
+    except Exception:
+        pass
+    # 尾逗号：{"a":1,} / [1,2,]，模型很爱写。字符串里出现 ",}" 的概率极低
+    s2 = re.sub(r',\s*([}\]])', r"\1", s)
+    try:
+        return _loads_lenient(s2)
+    except Exception:
+        return None
+
+
+def _scan_tool_call(text):
+    """直接从原文里抓「第一个 tool + 紧随其后的 args」，绕开整体结构错误。
+
+    本地模型有一种很坑的写法：把工具调用和 finish 塞进同一个对象，
+    {"tool":"write_docx","args":{...},"tool":"finish","args":{"answer":"已创建"}}。
+    按标准 JSON「后者覆盖」，finish 会把真正的工具调用顶掉，于是文档根本没生成，
+    模型却报告成功。这里只认第一个 tool。
+    """
+    m = re.search(r'"tool"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)"', text) or \
+        re.search(r'"name"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)"', text)
+    if not m:
+        return None
+    tool = m.group(1)
+    rest = text[m.end():]
+    ma = re.search(r'"(?:args|arguments)"\s*:\s*', rest)
+    if not ma:
+        return {"tool": tool, "args": {}}
+    frag = rest[ma.end():].lstrip()
+    if frag.startswith("{"):
+        # 括号配平地抠出 args 对象（允许截断后修复）
+        depth = 0
+        in_str = False
+        esc = False
+        end = None
+        for i, ch in enumerate(frag):
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end = i + 1
+                    break
+        raw_args = frag[:end] if end else frag
+        try:
+            args = _loads_lenient(raw_args)
+        except Exception:
+            args = _repair_json(raw_args)
+        if args is None:
+            args = {}
+    elif frag.startswith('"'):
+        mm = re.match(r'"((?:[^"\\]|\\.)*)"', frag)
+        s = mm.group(1) if mm else ""
+        try:
+            args = _loads_lenient(s.encode().decode("unicode_escape"))
+        except Exception:
+            args = {}
+    else:
+        args = {}
+    if not isinstance(args, dict):
+        args = {}
+    mt = re.search(r'"thought"\s*:\s*"((?:[^"\\]|\\.)*)"', text)
+    thought = ""
+    if mt:
+        try:
+            thought = _loads_lenient('"%s"' % mt.group(1))
+        except Exception:
+            thought = mt.group(1)
+    out = {"tool": tool, "args": args, "thought": thought}
+    if text.count("{") > text.count("}") or text.count("[") > text.count("]"):
+        out["_truncated"] = True
+    return out
+
+
 def _extract_json(text):
-    """从模型输出里抠出第一个完整 JSON 对象（容忍代码块、前后废话）。"""
+    """从模型输出里抠出第一个可用 JSON 对象（容忍代码块、前后废话、尾截断）。"""
     if not text:
         return None
     text = re.sub(r"```(?:json)?", "", text)
     text = text.replace("```", "")
+    direct = _scan_tool_call(text)
+    if direct and direct.get("tool"):
+        return direct
     starts = [i for i, ch in enumerate(text) if ch == "{"]
     for s in starts:
         depth = 0
@@ -697,50 +862,93 @@ def _extract_json(text):
                 depth -= 1
                 if depth == 0:
                     try:
-                        obj = json.loads(text[s:i + 1])
+                        obj = _loads_lenient(text[s:i + 1])
                     except Exception:
-                        break
-                    if isinstance(obj, dict) and "tool" in obj:
-                        return obj
+                        # 闭合了但内容不合法（典型：尾逗号）——也过一遍修复
+                        obj = _repair_json(text[s:i + 1])
+                    fixed = _normalize_tool_obj(obj)
+                    if fixed:
+                        return fixed
                     break
+        # 闭合不了的（被截断）：从最后一个 { 起做一次修复
+        if depth > 0:
+            obj = _repair_json(text[s:])
+            fixed = _normalize_tool_obj(obj)
+            if fixed:
+                fixed.setdefault("_truncated", True)
+                return fixed
     return None
 
 
+def _normalize_tool_obj(obj):
+    """统一各家模型对「工具调用」的写法差异，认不出来的返回 None。
+
+    认这些形状：{"tool":...,"args":{...}} / {"name":...,"arguments":...}
+    / {"function":{"name":...,"arguments":"{...}"}}；没有 tool 的不算工具调用。
+    """
+    if not isinstance(obj, dict):
+        return None
+    if not obj.get("tool"):
+        if obj.get("name"):
+            obj["tool"] = obj.get("name")
+        elif isinstance(obj.get("function"), dict) and obj["function"].get("name"):
+            obj["tool"] = obj["function"]["name"]
+    if not obj.get("tool"):
+        return None
+    args = obj.get("args")
+    if args is None:
+        args = obj.get("arguments")
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except Exception:
+            args = {}
+    obj["args"] = args if isinstance(args, dict) else {}
+    return obj
+
+
+
 # ---------------- 工具实现 ----------------
-DANGER_PATTERNS = [
-    r"\bformat\s+[a-z]:", r"\bdiskpart\b", r"\breg\s+delete\b", r"\bbcdedit\b",
-    r"\brmdir\s+/s\b", r"\brd\s+/s\b", r"\bdel\s+/[sfq]\b.*(system32|windows)",
-    r"\bcipher\s+/w\b", r"\bshutdown\s+/[rsp]\b", r"\bvssadmin\b",
-    r"Remove-Item.*-Recurse.*(C:\\\\Windows|C:/Windows)",
-]
-
-# 凭证文件保护（AutoClaw 的 credential-file guard）：密钥一旦进了模型上下文，
-# 就等于可能被发给云端/写进日志，而且模型覆写 .env 这类文件也常把配置弄坏。
-CREDENTIAL_NAME_PATTERNS = [
-    r"\.env($|\.)", r"\.pem$", r"\.key$", r"\.pfx$", r"\.p12$", r"id_rsa", r"id_ed25519",
-    r"credential", r"secret", r"\.netrc", r"\.npmrc", r"\.pypirc", r"password",
-    r"apikey", r"api_key", r"token", r"_auth", r"\.git-credentials", r"\.ssh[/\\]",
-]
+# 危险命令判定已下沉到 cmd_guard（语义分析：分段、去引号、解释器通道统一过闸）。
+# 原先这里是一组固定正则，10 个常见变体可全部绕过；保留空表仅作历史兼容引用。
+DANGER_PATTERNS = []
+CREDENTIAL_NAME_PATTERNS = []
 
 
-def _is_credential_path(p):
-    """文件名直接匹配；目录级敏感（.ssh 等）看整条路径。"""
-    low = (p or "").lower().replace("\\", "/")
-    name = low.rsplit("/", 1)[-1]
-    if re.search(r"\.ssh[/\\]", low):
-        return True
-    for pat in CREDENTIAL_NAME_PATTERNS:
-        if re.search(pat, name):
-            return True
-    return False
+def _guard(cmd):
+    """→ {"level": safe|confirm|danger, "reasons": [...]}"""
+    return cmd_guard.analyze(cmd)
 
 
 def _is_dangerous(cmd):
-    low = (cmd or "").lower()
-    for p in DANGER_PATTERNS:
-        if re.search(p, low, re.I):
-            return True
-    return False
+    return _guard(cmd)["level"] != "safe"
+
+
+def _is_credential_path(p):
+    return cmd_guard.is_credential_path(p)
+
+
+_CODE_TOOLS = {"run_python": "python", "run_node": "node", "run_js": "node"}
+
+
+def _tool_guard(tool, args):
+    """按工具类型走对应通道判定，返回 (level, reasons)。"""
+    args = args or {}
+    if tool in ("run_shell", "start_process"):
+        r = cmd_guard.analyze(str(args.get("command") or ""))
+        return r["level"], r["reasons"]
+    lang = _CODE_TOOLS.get(tool)
+    if lang:
+        r = cmd_guard.analyze_code(
+            str(args.get("code") or args.get("script") or ""), lang)
+        return r["level"], r["reasons"]
+    return "safe", []
+
+
+def _guard_reason(level, reasons):
+    tag = "危险命令，已阻止执行" if level == "danger" else "需要人工确认"
+    why = "；".join(reasons[:2]) if reasons else "命中高危特征"
+    return tag + "：" + why
 
 
 def _abs(path):
@@ -752,6 +960,9 @@ def _abs(path):
 
 def tool_list_dir(args):
     p = _abs(args.get("path", "."))
+    if _is_credential_path(p):
+        return ("已被安全策略拦截：%s 位于敏感凭证目录，不列出内容"
+                "（避免密钥文件名进入模型上下文）。" % p)
     if not os.path.isdir(p):
         return "错误：目录不存在 → " + p
     rows = []
@@ -878,6 +1089,9 @@ def tool_run_python(args):
     code = str(args.get("code") or "")
     if not code.strip():
         return "错误：缺少 code"
+    g = cmd_guard.analyze_code(code, "python")
+    if g["level"] == "danger":
+        return "已被安全策略拦截：" + _guard_reason(g["level"], g["reasons"])
     tmp = os.path.join(WORK_DIR, "_deepbuddy_run.py")
     try:
         os.makedirs(WORK_DIR, exist_ok=True)
@@ -928,8 +1142,10 @@ def tool_start_process(args):
     if _bare_start(cmd):
         return ("用法错误：单独执行 `start` 只会弹出一个多余的 cmd 黑框，且不该用后台进程工具打开窗口。"
                 + _GUI_HINT)
-    if _is_dangerous(cmd):
-        return "已被安全策略拦截：后台进程不接受破坏性命令。"
+    g = _guard(cmd)
+    if g["level"] != "safe":
+        return "已被安全策略拦截：后台进程不接受破坏性命令（" + \
+               ("；".join(g["reasons"][:2]) or "命中高危特征") + "）。"
     cwd = _abs(args.get("cwd") or WORK_DIR)
     if not os.path.isdir(cwd):
         cwd = WORK_DIR
@@ -1088,29 +1304,64 @@ def _xml_escape(s):
             .replace(">", "&gt;").replace('"', "&quot;"))
 
 
+def _as_text(item):
+    """把模型可能塞进 arrays 里的各种东西统一成字符串。
+
+    本地模型经常把 paras/bullets 写成 [{"text":"..."}] 甚至混进 {"paras":[]} 这类
+    键值对；直接 str(dict) 会往文档里打印一堆 Python 字典，所以这里认 key。
+    """
+    if isinstance(item, str):
+        return item.strip()
+    if isinstance(item, (int, float)):
+        return str(item)
+    if isinstance(item, dict):
+        for k in ("text", "content", "para", "value", "t", "item", "point"):
+            if isinstance(item.get(k), str) and item[k].strip():
+                return item[k].strip()
+        return ""
+    if isinstance(item, list):
+        return " ".join(_as_text(x) for x in item if _as_text(x))
+    return ""
+
+
 def _docx_collect(args):
     """把模型的参数规整成 [(kind, text), …]；kind: h=小标题 p=段落 b=要点"""
     title = str(args.get("title") or "").strip()
     blocks = []
     secs = args.get("sections")
+    if isinstance(secs, dict):
+        secs = [secs]
     if isinstance(secs, list):
         for s in secs:
+            if isinstance(s, str):
+                if s.strip():
+                    blocks.append(("h", s.strip()))
+                continue
             if not isinstance(s, dict):
                 continue
-            h = str(s.get("heading") or "").strip()
+            h = _as_text(s.get("heading") or s.get("title") or s.get("h"))
             if h:
                 blocks.append(("h", h))
-            for t in (s.get("paras") or []):
-                if str(t).strip():
-                    blocks.append(("p", str(t)))
-            for t in (s.get("bullets") or []):
-                if str(t).strip():
-                    blocks.append(("b", str(t)))
+            for t in (s.get("paras") or s.get("paragraphs") or []):
+                txt = _as_text(t)
+                if txt:
+                    blocks.append(("p", txt))
+            for t in (s.get("bullets") or s.get("points") or []):
+                txt = _as_text(t)
+                if txt:
+                    blocks.append(("b", txt))
+            # 有的模型把正文直接写在 section["content"] 里
+            c = _as_text(s.get("content"))
+            if c:
+                for t in re.split(r"\n\s*\n", c):
+                    if t.strip():
+                        blocks.append(("p", t.strip()))
     paras = args.get("paras")
     if isinstance(paras, list):
         for t in paras:
-            if str(t).strip():
-                blocks.append(("p", str(t)))
+            txt = _as_text(t)
+            if txt:
+                blocks.append(("p", txt))
     elif isinstance(paras, str) and paras.strip():
         blocks.append(("p", paras.strip()))
     content = args.get("content")
@@ -1212,6 +1463,82 @@ def _docx_minimal(path, title, blocks):
         z.writestr("word/document.xml", document)
 
 
+def _docx_append_python_docx(path, title, blocks):
+    """往已有 .docx 尾部追加段落（长文档分节写时用），不动原有内容。"""
+    from docx import Document
+    from docx.shared import Pt
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml.ns import qn
+
+    doc = Document(path)
+    if title:
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        r = p.add_run(title)
+        r.bold = True
+        r.font.size = Pt(16)
+    for kind, text in blocks:
+        if kind == "h":
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(10)
+            r = p.add_run(text)
+            r.bold = True
+            r.font.size = Pt(14)
+            r.font.name = "黑体"
+            r.element.rPr.rFonts.set(qn("w:eastAsia"), "黑体")
+        elif kind == "b":
+            doc.add_paragraph(text, style="List Bullet")
+        else:
+            p = doc.add_paragraph()
+            p.paragraph_format.first_line_indent = Pt(24)
+            p.paragraph_format.line_spacing = 1.5
+            p.add_run(text)
+    doc.save(path)
+
+
+def _docx_minimal_append(path, title, blocks):
+    """内置引擎的追加：直接在 word/document.xml 的 sectPr 之前插段落再重打包。"""
+    import zipfile
+    with zipfile.ZipFile(path) as z:
+        items = [(n, z.read(n)) for n in z.namelist()]
+        doc_xml = z.read("word/document.xml").decode("utf-8")
+
+    def para(text, bold=False, size=24, center=False, bullet=False, indent=False):
+        pr = ""
+        if center or indent or bullet:
+            jc = '<w:jc w:val="center"/>' if center else ""
+            ind = '<w:ind w:firstLineChars="200"/>' if indent else ""
+            ind = '<w:ind w:left="420" w:hanging="210"/>' if bullet else ind
+            pr = "<w:pPr>%s%s%s</w:pPr>" % (jc, ind,
+                                            '<w:spacing w:after="120"/>' if (center or bold) else "")
+        rpr = ('<w:rPr>%s<w:sz w:val="%d"/><w:szCs w:val="%d"/></w:rPr>'
+               % ("<w:b/>" if bold else "", size, size))
+        return "<w:p>%s<w:r>%s<w:t>%s</w:t></w:r></w:p>" % (pr, rpr, _xml_escape(text))
+
+    parts = []
+    if title:
+        parts.append(para(title, bold=True, size=32, center=True))
+    for kind, text in blocks:
+        if kind == "h":
+            parts.append(para(text, bold=True, size=28))
+        elif kind == "b":
+            parts.append(para("• " + text, bullet=True))
+        else:
+            parts.append(para(text, indent=True))
+    marker = "<w:sectPr"
+    if marker in doc_xml:
+        head, tail = doc_xml.split(marker, 1)
+        doc_xml = head + "".join(parts) + marker + tail
+    else:
+        doc_xml = doc_xml.replace("</w:body>", "".join(parts) + "</w:body>")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, data in items:
+            if n == "word/document.xml":
+                z.writestr(n, doc_xml.encode("utf-8"))
+            else:
+                z.writestr(n, data)
+
+
 def tool_write_docx(args):
     p = _abs(args.get("path", ""))
     if not p or p.endswith("\\") or p.endswith("/"):
@@ -1219,25 +1546,35 @@ def tool_write_docx(args):
     if not p.lower().endswith(".docx"):
         p += ".docx"
     title, blocks = _docx_collect(args)
-    if not blocks and not title:
+    append = bool(args.get("append") or args.get("mode") == "append")
+    if append and not os.path.exists(p):
+        append = False          # 目标还不存在，直接新建，别报错打断模型
+    if not blocks and not title and not append:
         return ("错误：缺少内容。请提供 title + paras（简单文档）或 sections（分章文档），"
                 "也可以只给 content 纯文本。")
     try:
         os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
         backup = ""
-        if os.path.exists(p):
+        if os.path.exists(p) and not append:
             bak = p + ".dbak"
             try:
                 shutil.copy2(p, bak)
                 backup = "（原文件已备份为 %s）" % os.path.basename(bak)
             except Exception:
                 pass
-        try:
-            _docx_python_docx(p, title, blocks)
-            engine = "python-docx"
-        except ImportError:
-            _docx_minimal(p, title, blocks)
-            engine = "内置引擎"
+        engine = "python-docx"
+        if append:
+            try:
+                _docx_append_python_docx(p, title, blocks)
+            except ImportError:
+                _docx_minimal_append(p, title, blocks)
+                engine = "内置引擎"
+        else:
+            try:
+                _docx_python_docx(p, title, blocks)
+            except ImportError:
+                _docx_minimal(p, title, blocks)
+                engine = "内置引擎"
         # 验证确实是合法的 docx 包
         import zipfile
         with zipfile.ZipFile(p) as z:
@@ -1246,10 +1583,18 @@ def tool_write_docx(args):
         n_h = sum(1 for k, _ in blocks if k == "h")
         n_b = sum(1 for k, _ in blocks if k == "b")
         n_p = len(blocks) - n_h - n_b
-        return ("已生成 Word 文档 %s（%d 字节；标题 %d 个、段落 %d 段、要点 %d 条；引擎 %s）%s"
-                % (p, os.path.getsize(p), n_h, n_p, n_b, engine, backup))
+        verb = "已追加到 Word 文档" if append else "已生成 Word 文档"
+        return ("%s %s（现 %d 字节；本次标题 %d 个、段落 %d 段、要点 %d 条；引擎 %s）%s"
+                % (verb, p, os.path.getsize(p), n_h, n_p, n_b, engine, backup))
     except Exception as e:
         return "生成 Word 文档失败：%s" % e
+
+
+def tool_append_docx(args):
+    """write_docx 的分节续写入口：同参数 + 强制 append。"""
+    args = dict(args or {})
+    args["append"] = True
+    return tool_write_docx(args)
 
 
 TOOLS = {
@@ -1258,6 +1603,7 @@ TOOLS = {
     "write_file": tool_write_file,
     "append_file": tool_append_file,
     "write_docx": tool_write_docx,
+    "append_docx": tool_append_docx,
     "run_python": tool_run_python,
     "run_shell": tool_run_shell,
     "start_process": tool_start_process,
@@ -1270,7 +1616,7 @@ TOOLS = {
 # 时间线上展示的参数摘要
 def _brief(tool, args):
     a = args or {}
-    if tool in ("read_file", "write_file", "append_file", "list_dir", "write_docx"):
+    if tool in ("read_file", "write_file", "append_file", "list_dir", "write_docx", "append_docx"):
         return a.get("path", "")
     if tool in ("run_shell", "start_process"):
         return a.get("command", "")
@@ -1502,6 +1848,18 @@ def _check_step(tid, index, status):
     return True, "已更新：第 %d 步 → %s" % (index, status)
 
 
+def _fake_finish_path(answer, produced):
+    """finish 里「宣称已生成」但实际没有产出的路径；没这类症状返回 None。"""
+    if produced:
+        return None
+    if not re.search(r"已(生成|创建|写入|保存|完成)", answer or ""):
+        return None
+    for x in re.findall(r"[A-Za-z]:[\\/][^\s，。；;\"'）)]+", answer or ""):
+        if not os.path.exists(x):
+            return x
+    return None
+
+
 def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
     cancel = TASKS[tid]["cancel"]
     with _LOCK:
@@ -1517,6 +1875,7 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
                 turn]
     _emit(tid, "user", text=user_text, files=names)
     bad = 0
+    fake_finish = 0
     try:
         for step in range(1, MAX_STEPS + 1):
             if cancel.is_set():
@@ -1529,21 +1888,30 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
             _emit(tid, "status", text="第 %d/%d 步：思考中…" % (step, MAX_STEPS))
             fp = _family_params(model)
             try:
-                # AutoClaw 的 API retries：瞬时错误（超时/连接重置/偶发限流）
-                # 退避 3 秒重试一次再报错，别让任务死在网络抖动上。
-                # cancel 透传给 chat：流式读取期间用户点停止就能立刻打断。
-                try:
-                    resp = chat(_trim(messages), model=model, think=fp["think"],
-                                num_predict=fp["num_predict"], json_mode=(bad == 0),
-                                cancel=cancel)
-                except TaskCancelled:
-                    raise
-                except Exception:
-                    if cancel.wait(3):   # 用可中断等待代替 time.sleep(3)
-                        raise TaskCancelled()
-                    resp = chat(_trim(messages), model=model, think=fp["think"],
-                                num_predict=fp["num_predict"], json_mode=False,
-                                cancel=cancel)
+                # AutoClaw 的 API retries：瞬时错误（超时/连接重置/限流 429）指数退避重试。
+                # 原来只重试一次、固定 3 秒：遇到持续限流（云端 429 code 1305）第二次
+                # 仍然失败就直接终止，长任务基本无法在高峰期跑完。
+                resp = None
+                last_err = None
+                for attempt in range(1, MAX_API_RETRY + 1):
+                    try:
+                        resp = chat(_trim(messages), model=model, think=fp["think"],
+                                    num_predict=fp["num_predict"], json_mode=True,
+                                    cancel=cancel)
+                        break
+                    except TaskCancelled:
+                        raise
+                    except Exception as e:
+                        last_err = e
+                        if attempt >= MAX_API_RETRY:
+                            raise
+                        delay = 2 ** attempt      # 2s → 4s → 8s
+                        _emit(tid, "status", text="模型调用失败（第 %d/%d 次）：%s —— %d 秒后重试…"
+                              % (attempt, MAX_API_RETRY, str(e)[:80], delay))
+                        if cancel.wait(delay):   # 可中断等待，用户点停止立刻生效
+                            raise TaskCancelled()
+                if resp is None:
+                    raise last_err or RuntimeError("模型无响应")
             except TaskCancelled:
                 _emit(tid, "cancel", text="已停止")
                 break
@@ -1561,25 +1929,55 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
             obj = _extract_json(resp["content"]) or _extract_json(resp["thinking"])
             if obj is None:
                 bad += 1
-                raw = (resp["content"] or resp["thinking"] or "")[:500]
+                clean = (resp["content"] or resp["thinking"] or "").strip()
+                raw = clean[:500]
+                # 判断这次是不是「写太长被截断」：一段话写到一半、括号没闭合
+                cut_off = clean.count("{") > clean.count("}") or clean.count("[") > clean.count("]")
                 if bad <= 2:
-                    _emit(tid, "status", text="输出不是合法 JSON，提醒模型纠正（第 %d 次）…" % bad)
+                    if cut_off:
+                        _emit(tid, "status", text="上一条输出太长被截断了，让模型把内容拆小（第 %d 次）…" % bad)
+                    else:
+                        _emit(tid, "status", text="输出不是合法 JSON，提醒模型纠正（第 %d 次）…" % bad)
                     messages.append({"role": "assistant", "content": raw})
-                    messages.append({"role": "user", "content":
-                        "格式错误：你上一条输出不是单个 JSON 对象。请严格只输出一个 JSON，"
-                        '形如 {"thought":"一句想法","tool":"工具名","args":{...}}，'
-                        "不要输出任何解释、前后缀或代码块标记。"})
+                    if cut_off:
+                        messages.append({"role": "user", "content":
+                            "上一条输出被长度上限截断了（JSON 没闭合），这一步作废。请立刻改用小步写法：\n"
+                            "1) 如果是写文档，先只写骨架：write_docx 只带 title 和 1 个 section、最多 2 段，"
+                            "之后再用 append_docx 一章一章补；\n"
+                            "2) 其它工具同理，args 里的数组最多 3 项、每项不超过 60 字；\n"
+                            "3) 只输出一个完整闭合的 JSON，不要解释、不要代码块。"})
+                    else:
+                        messages.append({"role": "user", "content":
+                            "格式错误：你上一条输出不是单个 JSON 对象。请严格只输出一个 JSON，"
+                            '形如 {"thought":"一句想法","tool":"工具名","args":{...}}，'
+                            "不要输出任何解释、前后缀或代码块标记。paras/bullets 里只能放字符串。"})
                     continue
                 _emit(tid, "error", text="模型连续 3 次没有输出合法 JSON，任务中止。原始输出：\n" + raw)
                 break
             bad = 0
+            truncated_flag = bool(obj.pop("_truncated", False))
             thought = str(obj.get("thought") or "")
             tool = str(obj.get("tool") or "")
             args = obj.get("args") if isinstance(obj.get("args"), dict) else {}
             if thought:
                 _emit(tid, "thought", text=thought)
             if tool == "finish":
-                _emit(tid, "final", text=str((args or {}).get("answer") or "").strip() or "（模型没有给出答复）")
+                answer = str((args or {}).get("answer") or "").strip() or "（模型没有给出答复）"
+                # 防「谎报成功」：嘴上说已生成/已创建，但本次任务一个文件都没产出、
+                # 而它报的路径也不存在 → 让它真的动手，别让用户收到一个假地址。
+                if fake_finish < 1:
+                    fake = _fake_finish_path(answer, TASKS[tid].get("files") or [])
+                    if fake:
+                        fake_finish += 1
+                        _emit(tid, "status", text="模型说文档已生成，但文件并不存在，要求它真的执行一次…")
+                        messages.append({"role": "assistant", "content":
+                            json.dumps(obj, ensure_ascii=False)})
+                        messages.append({"role": "user", "content":
+                            "【系统校验】你说文件已经生成，但 %s 并不存在，本次任务也没有任何产出。\n"
+                            "不要报告没发生的事。现在真的调用 write_docx（或 append_docx）把文件写出来，"
+                            "拿到工具结果确认成功后再 finish。" % fake})
+                        continue
+                _emit(tid, "final", text=answer)
                 break
 
             # ---- 会话级协议工具（WorkBuddy 的计划/清单） ----
@@ -1632,17 +2030,32 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
                 _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
             else:
                 # 破坏性命令确认门（AutoClaw 的 destructive-command gate）：
-                # 不再由程序静默拦截，改成请用户点「允许」——用户确认过的才是真需要。
-                if tool == "run_shell" and _is_dangerous(str(args.get("command") or "")):
-                    ok = _ask_confirm(tid, "模型想执行可能破坏系统的命令：\n\n%s\n\n允许执行吗？"
-                                      % str(args.get("command")))
+                # danger 直接硬拦（灾难性动作不该给「允许」按钮）；confirm 才问用户。
+                lv, why = _tool_guard(tool, args)
+                if lv == "danger":
+                    result = ("已被安全策略拦截：" + _guard_reason(lv, why) +
+                              "\n请换安全的做法，或用 finish 如实告知用户需要手动执行。")
+                    _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
+                    _emit(tid, "result", tool=tool, text=result, truncated=False)
+                    messages.append({"role": "assistant",
+                                     "content": json.dumps(obj, ensure_ascii=False)})
+                    messages.append({"role": "user",
+                                     "content": "【工具 %s 的执行结果】\n%s" % (tool, result)})
+                    continue
+                if lv == "confirm":
+                    ok = _ask_confirm(
+                        tid, "模型想执行以下动作，需要你确认：\n\n%s\n\n判定依据：%s\n\n允许执行吗？"
+                        % (str(args.get("command") or args.get("code") or "")[:400],
+                           "；".join(why[:3]) or "命中高危特征"))
                     if not ok:
-                        result = ("用户拒绝执行这条命令。请换安全的做法，"
+                        result = ("用户拒绝执行。请换安全的做法，"
                                   "或用 finish 如实告知用户需要他自己手动执行。")
                         _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
                         _emit(tid, "result", tool=tool, text=result, truncated=False)
-                        messages.append({"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)})
-                        messages.append({"role": "user", "content": "【工具 %s 的执行结果】\n%s" % (tool, result)})
+                        messages.append({"role": "assistant",
+                                         "content": json.dumps(obj, ensure_ascii=False)})
+                        messages.append({"role": "user",
+                                         "content": "【工具 %s 的执行结果】\n%s" % (tool, result)})
                         continue
                     _emit(tid, "status", text="用户已允许执行。")
                 _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=True)
@@ -1653,7 +2066,7 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
             result = str(result)
             _emit(tid, "result", tool=tool, text=result[:4000], truncated=len(result) > 4000)
             # 产物追踪（WorkBuddy 的 present_files 本地版）：写出的文件推给前端做卡片
-            if tool in ("write_file", "append_file", "write_docx") and "失败" not in result[:24] \
+            if tool in ("write_file", "append_file", "write_docx", "append_docx") and "失败" not in result[:24] \
                     and "拦截" not in result[:24]:
                 p = _abs(args.get("path", ""))
                 if os.path.isfile(p):
@@ -1661,7 +2074,11 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
                         TASKS[tid].setdefault("files", []).append(p)
                     _emit(tid, "artifact", path=p, name=os.path.basename(p))
             messages.append({"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)})
-            messages.append({"role": "user", "content": "【工具 %s 的执行结果】\n%s" % (tool, result[:4000])})
+            note = "【工具 %s 的执行结果】\n%s" % (tool, result[:4000])
+            if truncated_flag:
+                note += ("\n\n【系统提示】你上一条 JSON 写太长被截断了，已按能读到的部分执行。"
+                         "若还有章节没写完，直接用 append_docx 继续补，不要重写整个文档。")
+            messages.append({"role": "user", "content": note})
         else:
             _emit(tid, "error", text="已达到最大步数（%d 步），任务暂停。可以发「继续」接着做。" % MAX_STEPS)
     except TaskCancelled:

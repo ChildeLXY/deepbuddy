@@ -5,18 +5,31 @@ DeepBuddy · 工具注册表（架构 P2）
 把硬编码在 ``TOOLS`` 字典里的工具改造为可注册、可单独开关、可热插拔的工具插件；
 安全门（危险命令 + 凭证文件保护）抽成独立、可替换的 :class:`SecurityPolicy`。
 
+安全判定本身已下沉到 :mod:`cmd_guard`（语义分析，非字面正则黑名单）：
+shell 命令、解释器代码、文件路径三条通道共用同一套判定，避免旁路。
+
 向后兼容：:meth:`ToolRegistry.import_legacy` 可直接从现有 TOOLS 字典批量导入，
 旧 agent 循环零改动；新 agent 循环统一走 registry.call（自动过安全门）。
 """
 
-import re
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import cmd_guard  # noqa: E402
 
 __all__ = ["Tool", "ToolRegistry", "SecurityPolicy", "ToolBlocked", "READ_ONLY_DEFAULT"]
 
 READ_ONLY_DEFAULT = {"list_dir", "read_file", "web_search",
                      "fetch_url", "poll_process", "finish"}
 _SHELL_TOOLS = {"run_shell", "start_process"}
-_FILE_TOOLS = {"read_file", "write_file", "append_file", "write_docx"}
+_CODE_TOOLS = {"run_python": "python", "run_node": "node", "run_js": "node"}
+# list_dir 也纳入：列 .ssh/.aws 目录同样等于把凭证清单送进模型上下文
+_FILE_TOOLS = {"list_dir", "read_file", "write_file", "append_file",
+               "write_docx", "append_docx", "delete_file", "move_file"}
 
 
 class ToolBlocked(Exception):
@@ -25,41 +38,51 @@ class ToolBlocked(Exception):
 
 # ============================================================ 安全策略
 class SecurityPolicy(object):
-    DANGER_PATTERNS = [
-        r"\bformat\s+[a-z]:", r"\bdiskpart\b", r"\breg\s+delete\b", r"\bbcdedit\b",
-        r"\brmdir\s+/s\b", r"\brd\s+/s\b", r"\bdel\s+/[sfq]\b.*(system32|windows)",
-        r"\bcipher\s+/w\b", r"\bshutdown\s+/[rsp]\b", r"\bvssadmin\b",
-        r"Remove-Item.*-Recurse.*(C:\\\\Windows|C:/Windows)",
-    ]
-    CREDENTIAL_PATTERNS = [
-        r"\.env($|\.)", r"\.pem$", r"\.key$", r"\.pfx$", r"\.p12$",
-        r"id_rsa", r"id_ed25519", r"credential", r"secret", r"\.netrc",
-        r"\.npmrc", r"\.pypirc", r"password", r"apikey", r"api_key",
-        r"token", r"_auth", r"\.git-credentials", r"\.ssh[/\\]",
-    ]
+    """语义安全门。保留 is_dangerous / is_credential_path 的旧接口以兼容调用方。"""
+
+    #: 供外部只读参考（不再是判定依据）
+    DANGER_PATTERNS = []
+    CREDENTIAL_PATTERNS = []
 
     def is_dangerous(self, cmd):
-        low = (cmd or "").lower()
-        return any(re.search(p, low, re.I) for p in self.DANGER_PATTERNS)
+        return cmd_guard.analyze(cmd)["level"] != "safe"
 
     def is_credential_path(self, path):
-        low = (path or "").lower().replace("\\", "/")
-        name = low.rsplit("/", 1)[-1]
-        if re.search(r"\.ssh[/\\]", low):
-            return True
-        return any(re.search(p, name) for p in self.CREDENTIAL_PATTERNS)
+        return cmd_guard.is_credential_path(path)
+
+    def level(self, tool_name, args):
+        """返回 ``safe``/``confirm``/``danger``，供上层决定「拦」还是「问」。"""
+        args = args or {}
+        if tool_name in _SHELL_TOOLS:
+            return cmd_guard.analyze(args.get("command", ""))["level"]
+        lang = _CODE_TOOLS.get(tool_name)
+        if lang:
+            code = args.get("code") or args.get("script") or ""
+            return cmd_guard.analyze_code(code, lang)["level"]
+        return "safe"
+
+    def reasons(self, tool_name, args):
+        args = args or {}
+        if tool_name in _SHELL_TOOLS:
+            return cmd_guard.analyze(args.get("command", ""))["reasons"]
+        lang = _CODE_TOOLS.get(tool_name)
+        if lang:
+            return cmd_guard.analyze_code(args.get("code") or args.get("script") or "",
+                                          lang)["reasons"]
+        return []
 
     def check(self, tool_name, args):
         """返回拦截原因字符串；放行返回 None。"""
         args = args or {}
-        if tool_name in _SHELL_TOOLS:
-            cmd = args.get("command", "")
-            if self.is_dangerous(cmd):
-                return "安全策略拦截：检测到危险命令。"
+        lv = self.level(tool_name, args)
+        if lv != "safe":
+            why = "；".join(self.reasons(tool_name, args)[:3])
+            tag = "危险" if lv == "danger" else "需确认"
+            return "安全策略拦截（%s）：%s" % (tag, why or "命中危险命令特征")
         if tool_name in _FILE_TOOLS:
-            p = args.get("path", "")
-            if self.is_credential_path(p):
-                return "安全策略拦截：凭证/密钥文件受保护，禁止读写。"
+            p = args.get("path", "") or args.get("src", "") or args.get("dst", "")
+            if cmd_guard.is_credential_path(p):
+                return "安全策略拦截：凭证/密钥文件（或所在目录）受保护，禁止读写。"
         return None
 
 

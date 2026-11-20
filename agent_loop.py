@@ -79,9 +79,30 @@ class AgentLoop(object):
                 self._emit("cancel", text="已停止")
                 return {"status": "cancelled", "answer": ""}
 
-            resp = self.router.chat(
-                transport=self.transport, messages=messages,
-                model=self.cfg.model, temperature=self.cfg.temperature)
+            try:
+                resp = self.router.chat(
+                    transport=self.transport, messages=messages,
+                    model=self.cfg.model, temperature=self.cfg.temperature)
+            except Exception as e:
+                # 原来这里没有 try：router 抛一次异常（429/超时）就整条循环崩掉，
+                # 上层只看到 traceback，没有任何可重试路径。
+                last = e
+                for attempt in range(2):
+                    if cancel():
+                        self._emit("cancel", text="已停止")
+                        return {"status": "cancelled", "answer": ""}
+                    try:
+                        resp = self.router.chat(
+                            transport=self.transport, messages=messages,
+                            model=self.cfg.model, temperature=self.cfg.temperature)
+                        break
+                    except Exception as e2:
+                        last = e2
+                else:
+                    self._emit("error", text="模型调用失败：%s" % last)
+                    return {"status": "error", "answer": "", "error": str(last)}
+            if not isinstance(resp, dict):
+                resp = {"content": ""}
             obj = extract_json(resp.get("content"))
             if obj is None:
                 bad_json += 1
@@ -129,7 +150,12 @@ class AgentLoop(object):
             return "咨询模式（ask）只允许只读工具，请改用只读方式或 finish。"
 
         self._emit("tool", tool=tool, args=args, ok=True)
-        result = self.registry.call(tool, args)
+        try:
+            result = self.registry.call(tool, args)
+        except Exception as e:
+            # 工具自己抛异常不该炸掉整个循环：把它变成一条可读的工具结果，
+            # 模型下一步能看到失败原因并自行改路线。
+            result = "工具执行异常：%s" % e
         self._emit("result", tool=tool, text=str(result))
         return str(result)
 
