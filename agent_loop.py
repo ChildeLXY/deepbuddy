@@ -13,6 +13,8 @@ DeepBuddy · 统一 agent 循环（架构 P4）
 
 import json
 
+import ctx_budget  # 同目录：token 预算 + 工具对安全裁剪 + 结果剪枝
+
 __all__ = ["AgentLoop", "AgentConfig", "extract_json"]
 
 READ_ONLY = {"list_dir", "read_file", "web_search",
@@ -73,6 +75,7 @@ class AgentLoop(object):
         messages = [{"role": "system", "content": self._system()},
                     {"role": "user", "content": user_text}]
         bad_json = 0
+        reps = ctx_budget.RepeatTracker(threshold=2)
 
         for step in range(1, self.cfg.max_steps + 1):
             if cancel():
@@ -81,7 +84,8 @@ class AgentLoop(object):
 
             try:
                 resp = self.router.chat(
-                    transport=self.transport, messages=messages,
+                    transport=self.transport,
+                    messages=ctx_budget.trim_messages(messages, model=self.cfg.model),
                     model=self.cfg.model, temperature=self.cfg.temperature)
             except Exception as e:
                 # 原来这里没有 try：router 抛一次异常（429/超时）就整条循环崩掉，
@@ -93,7 +97,8 @@ class AgentLoop(object):
                         return {"status": "cancelled", "answer": ""}
                     try:
                         resp = self.router.chat(
-                            transport=self.transport, messages=messages,
+                            transport=self.transport,
+                            messages=ctx_budget.trim_messages(messages, model=self.cfg.model),
                             model=self.cfg.model, temperature=self.cfg.temperature)
                         break
                     except Exception as e2:
@@ -127,8 +132,12 @@ class AgentLoop(object):
             result = self._dispatch(tool, args)
             messages.append({"role": "assistant",
                              "content": json.dumps(obj, ensure_ascii=False)})
+            note_body, _ = ctx_budget.fit_tool_result(result)
+            hint = reps.feed(tool, args)
+            if hint:
+                note_body += "\n\n" + hint
             messages.append({"role": "user",
-                             "content": "【工具 %s 的执行结果】\n%s" % (tool, result)})
+                             "content": "【工具 %s 的执行结果】\n%s" % (tool, note_body)})
 
         self._emit("error", text="达到最大步数 %d，任务中止。" % self.cfg.max_steps)
         return {"status": "error", "answer": ""}

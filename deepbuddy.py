@@ -27,6 +27,8 @@ _HERE_DIR = os.path.dirname(os.path.abspath(__file__))
 if _HERE_DIR not in sys.path:
     sys.path.insert(0, _HERE_DIR)
 import cmd_guard  # 语义安全门（同目录，无第三方依赖）
+import ctx_budget  # 上下文预算层：token 计量 / 工具对安全裁剪 / 结果剪枝
+import sandbox_policy  # 执行边界三档（read-only / workspace-write / full-access）
 
 import webview
 
@@ -71,7 +73,7 @@ DFY_DIR = os.environ.get("DFY_DIR") or r"D:\大肥鱼AI"
 DFY_CLOUD_CONFIG = os.path.join(DFY_DIR, "cloud_config.json")
 # 默认用非思考型指令模型：deepseek-r1 是推理模型，Ollama 0.40.x 里 think=false 不生效，
 # 思维链会吃光输出额度导致 JSON 被截断，且每步要 40~60s，不适合多步 agent 循环。
-DEFAULT_MODEL = "qwen3.6:35b"
+DEFAULT_MODEL = r"D:\models\qwen36\Qwen3.6-35B-A3B-Q3_K_M.gguf#cpp"
 MAX_STEPS = 15
 # 单步模型调用的重试次数（指数退避 2/4/8 秒）。0.40.x 云端限流 429 常见，
 # 只重试一次会让高峰期长任务直接死掉。
@@ -951,6 +953,30 @@ def _guard_reason(level, reasons):
     return tag + "：" + why
 
 
+def _sandbox_gate(tid, tool, args, pol):
+    """执行边界的最后一道门（DSH sandbox-policy 的本地版）。
+
+    只管文件写类工具；shell/python 的权限不在这里改——命令侧仍由 cmd_guard
+    的语义闸负责，和 DSH「Windows 上额外目录授权只对文件工具生效」同一取舍。
+    返回 (是否拦下, 给模型看的说明)。
+    """
+    if tool not in sandbox_policy.WRITE_TOOLS:
+        return False, ""
+    level, why = sandbox_policy.check_write(_abs(args.get("path", "")), pol)
+    if level == "allow":
+        return False, ""
+    if level == "deny":
+        return True, ("已被执行边界拦截：" + why +
+                      "\n请改到工作区内完成，或用 finish 如实告知用户需要手动执行。")
+    ok = _ask_confirm(
+        tid, "模型想写到工作区外：\n\n%s\n\n判定依据：%s\n\n允许这次写入吗？"
+             % (args.get("path", ""), why))
+    if ok:
+        return False, ""
+    return True, ("用户拒绝在工作区外写入。请回到工作区 %s 内操作，"
+                  "或用 finish 如实说明。" % pol.get("root"))
+
+
 def _abs(path):
     p = str(path or ".").strip().strip('"')
     if not os.path.isabs(p):
@@ -966,11 +992,15 @@ def tool_list_dir(args):
     if not os.path.isdir(p):
         return "错误：目录不存在 → " + p
     rows = []
+    ret = ctx_budget.ItemRetainer(200)
     try:
         names = sorted(os.listdir(p))
     except Exception as e:
         return "读取目录失败：%s" % e
-    for n in names[:200]:
+    for n in names:
+        kept, _ = ret.push(n)
+        if not kept:
+            continue          # 只对会展示的条目做 stat，大目录不再逐个探大小
         full = os.path.join(p, n)
         try:
             if os.path.isdir(full):
@@ -979,7 +1009,11 @@ def tool_list_dir(args):
                 rows.append("[%6.1f KB] %s" % (os.path.getsize(full) / 1024, n))
         except Exception:
             rows.append("[?] " + n)
-    more = "" if len(names) <= 200 else "\n…（共 %d 项，只显示前 200）" % len(names)
+    fin = ret.finish()
+    more = ""
+    if fin["omitted"]:
+        more = ("\n（共 %d 项，已显示前 %d 项，省略 %d 项；需要更多请缩小目录范围）"
+                % (fin["seen"], fin["kept"], fin["omitted"]))
     return "目录 %s（%d 项）：\n%s%s" % (p, len(names), "\n".join(rows) if rows else "（空）", more)
 
 
@@ -992,10 +1026,22 @@ def tool_read_file(args):
     if not os.path.isfile(p):
         return "错误：文件不存在 → " + p
     try:
+        size = os.path.getsize(p)
+        if size > 8 * 1024 * 1024:
+            # 超大文件不整读进内存：读到 limit 就停，并说清楚这是「没读完」
+            with open(p, "r", encoding="utf-8", errors="replace") as f:
+                txt = f.read(limit)
+            return txt + ("\n\n（文件 %.1f MB，过大，本次只读取了前 %d 字符；"
+                          "需要后文请用 run_python 精确切片，或让用户分段提供）"
+                          % (size / 1048576, limit))
         with open(p, "r", encoding="utf-8", errors="replace") as f:
-            txt = f.read(limit + 1)
-        more = "\n…（文件更长，已截断到 %d 字符）" % limit if len(txt) > limit else ""
-        return txt[:limit] + more
+            txt = f.read()
+        r = ctx_budget.TextRetainer("head", limit).finish(txt)
+        if not r["truncated"]:
+            return txt
+        return (r["text"] + "\n\n" + ctx_budget.describe_omitted(r["omitted"], "字符") +
+                "；文件共 %d 字符，需要后文请指定更精确的范围（用 run_python 切片）"
+                % r["total"])
     except Exception as e:
         return "读取失败：%s" % e
 
@@ -1632,13 +1678,26 @@ def _brief(tool, args):
 
 
 # ---------------- Agent 主循环 ----------------
-def _trim(messages):
-    """控制上下文：工具结果已经截断，这里再限制总轮数。"""
-    if len(messages) <= 22:
-        return messages
-    head = messages[:2]
-    tail = messages[-18:]
-    return head + [{"role": "user", "content": "（更早的中间步骤已省略，继续当前任务）"}] + tail
+def _trim(messages, model=None):
+    """按 token 预算裁剪对话（移植 DSH 的 tool-pairing + token-meter）。
+
+    旧实现按「条数」切（>22 条取前 2 + 后 18），切点会落在一组
+    assistant 调用和它的工具结果之间，产生孤立 tool 消息：云端 400，
+    本地 chat template 静默降级，两种都很难查。
+    现在交给 ctx_budget：按模型窗口算 token 预算，切点只在成对边界。
+    """
+    return ctx_budget.trim_messages(messages, model=model)
+
+
+def _ctx_label(messages, model=None):
+    """状态行用的上下文占用标签。计量本身出问题也绝不能打断任务。"""
+    try:
+        used = ctx_budget.count_tokens(messages)
+        limit = ctx_budget.ctx_budget(model)
+        return "（上下文 %d%% · %d/%d tok）" % (
+            int(used * 100 / max(1, limit)), used, limit)
+    except Exception:
+        return ""
 
 
 # ---------------- 附件 ----------------
@@ -1870,9 +1929,14 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
     deadline = time.time() + TASK_TIMEOUT
     turn, names = _compose_user_turn(user_text, atts, model)
     ex = EXPERTS.get(TASKS[tid]["expert"], EXPERTS["general"])
+    _cfg_now = _load_cfg()
+    pol = sandbox_policy.resolve(_cfg_now.get("sandbox_mode"), WORK_DIR,
+                                 _cfg_now.get("sandbox_extra_roots") or [])
     messages = [{"role": "system",
-                 "content": SYSTEM_PROMPT + ex["prompt"] + _MODE_PROMPTS.get(mode, "") + _system_context()},
+                 "content": (SYSTEM_PROMPT + ex["prompt"] + _MODE_PROMPTS.get(mode, "")
+                             + _system_context() + sandbox_policy.render_context(pol))},
                 turn]
+    reps = ctx_budget.RepeatTracker(threshold=2)
     _emit(tid, "user", text=user_text, files=names)
     bad = 0
     fake_finish = 0
@@ -1885,7 +1949,8 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
                 _emit(tid, "error", text="任务已运行超过 %d 分钟，为防止无人值守时空转，已暂停。"
                       "可以发「继续」接着做。" % (TASK_TIMEOUT // 60))
                 break
-            _emit(tid, "status", text="第 %d/%d 步：思考中…" % (step, MAX_STEPS))
+            _emit(tid, "status", text="第 %d/%d 步：思考中…%s" % (
+                step, MAX_STEPS, _ctx_label(messages, model)))
             fp = _family_params(model)
             try:
                 # AutoClaw 的 API retries：瞬时错误（超时/连接重置/限流 429）指数退避重试。
@@ -1895,7 +1960,7 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
                 last_err = None
                 for attempt in range(1, MAX_API_RETRY + 1):
                     try:
-                        resp = chat(_trim(messages), model=model, think=fp["think"],
+                        resp = chat(_trim(messages, model=model), model=model, think=fp["think"],
                                     num_predict=fp["num_predict"], json_mode=True,
                                     cancel=cancel)
                         break
@@ -2058,6 +2123,15 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
                                          "content": "【工具 %s 的执行结果】\n%s" % (tool, result)})
                         continue
                     _emit(tid, "status", text="用户已允许执行。")
+                blocked, block_text = _sandbox_gate(tid, tool, args, pol)
+                if blocked:
+                    _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
+                    _emit(tid, "result", tool=tool, text=block_text, truncated=False)
+                    messages.append({"role": "assistant",
+                                     "content": json.dumps(obj, ensure_ascii=False)})
+                    messages.append({"role": "user",
+                                     "content": "【工具 %s 的执行结果】\n%s" % (tool, block_text)})
+                    continue
                 _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=True)
                 try:
                     result = fn(args)
@@ -2074,7 +2148,13 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
                         TASKS[tid].setdefault("files", []).append(p)
                     _emit(tid, "artifact", path=p, name=os.path.basename(p))
             messages.append({"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)})
-            note = "【工具 %s 的执行结果】\n%s" % (tool, result[:4000])
+            # 结果统一过剪枝闸（DSH pruner 默认 8192/4096/1024）：超长输出不再
+            # 被哑截断，而是「头 + 中间省略提示 + 尾」，模型知道少了多少、怎么取回。
+            note_body, _pruned = ctx_budget.fit_tool_result(result)
+            note = "【工具 %s 的执行结果】\n%s" % (tool, note_body)
+            hint = reps.feed(tool, args)
+            if hint:
+                note += "\n\n" + hint
             if truncated_flag:
                 note += ("\n\n【系统提示】你上一条 JSON 写太长被截断了，已按能读到的部分执行。"
                          "若还有章节没写完，直接用 append_docx 继续补，不要重写整个文档。")
