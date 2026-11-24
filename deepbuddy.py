@@ -29,6 +29,7 @@ if _HERE_DIR not in sys.path:
 import cmd_guard  # 语义安全门（同目录，无第三方依赖）
 import ctx_budget  # 上下文预算层：token 计量 / 工具对安全裁剪 / 结果剪枝
 import tool_args  # 参数层：别名归一 / 类型强转 / 缺参·未知参数报错
+import fc_protocol as fc  # 原生工具调用：schema 生成 + tool_calls 规范化
 import sandbox_policy  # 执行边界三档（read-only / workspace-write / full-access）
 
 import webview
@@ -95,6 +96,20 @@ _MODE_PROMPTS = {
             "\"steps\":[\"步骤1\",\"步骤2\",…]}}，然后停下等用户批准。\n"
             "批准后严格按计划执行，用 plan/check 维护进度；被否决时按反馈调整后重新提交，"
             "不要擅自开工。\n",
+    "ask": "\n【咨询模式（Ask）】\n"
+           "用户只要答案，不要动电脑：只允许 list_dir / read_file / web_search / "
+           "fetch_url / poll_process / finish 这几个只读工具，其余工具不要调用"
+           "（程序也会拦截）。基于看到的信息作答，最后用 finish 给出完整答复。\n",
+}
+
+# 原生工具调用（P0-2）下的同义提示词：把「输出 JSON」换成「调用工具」。
+# JSON 版提示词里写「输出 {"tool":...}」会让模型在 native 模式里继续吐 JSON 文本，
+# 两个协议混着走反而更不稳定，所以模式提示词也要分一套。
+_MODE_PROMPTS_FC = {
+    "plan": "\n【先审后做模式（Plan）】\n"
+            "用户开启了「先审后做」：动手之前必须先调用 propose_plan（summary + steps）"
+            "提交计划，然后停下等用户批准。批准后严格按计划执行，用 plan/check 维护进度；"
+            "被否决时按反馈调整后重新提交，不要擅自开工。\n",
     "ask": "\n【咨询模式（Ask）】\n"
            "用户只要答案，不要动电脑：只允许 list_dir / read_file / web_search / "
            "fetch_url / poll_process / finish 这几个只读工具，其余工具不要调用"
@@ -283,6 +298,49 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
 复杂任务动手前先用 plan 列出步骤清单（每完成一步用 check 打勾，全部完成再 finish）；
 简单任务（一两步就能完成）可以不用清单。"""
 
+# ---------------- 原生工具调用（P0-2）的 system prompt ----------------
+# 复用身份段 + 「受限内容 / 附件 / 工作原则」，只把「输出规则 + 可用工具」两段散文
+# 换掉：工具说明改由 schema 承载（llama.cpp/Ollama 都能直接吃），省下约 1100 token。
+_FC_RULES = """【工具调用规则（必须严格遵守）】
+1. 用工具调用机制干活：要读文件就调 read_file，要跑命令就调 run_shell，不要用文字描述步骤代替动手。
+2. 不要输出 JSON 文本。工具名和参数走调用结构；正文里只说给用户听的话。
+3. 同一轮可以并行调用多个工具（例如同时 list_dir + read_file + run_shell）；互不依赖就一起发，少走往返。
+4. 有依赖时必须等结果：先拿到 A 的输出，再决定 B 的参数。
+5. 结束任务必须调用 finish，answer 里写完整答复；不要在正文里说「已完成」就停。
+6. 绝不臆造文件内容、命令输出或搜索结果。不确定就先调用工具看清楚。
+7. 工具报错先看错误信息再改法，同一种失败不要重复超过两次；做不成就 finish 如实说明。
+8. 长文档要分次写：先用 write_docx 写骨架（title + 1~2 节），再用 append_docx 分 2~4 次补完；
+   单次 sections 不超过 4 个、总字数控制在 500 字以内。宁可多调几次，也不要一次写到被截断。
+9. paras 和 bullets 里只能放字符串，禁止放对象或 {"paras":[]} 这类键值对。
+
+"""
+
+SYSTEM_PROMPT_FC = (
+    SYSTEM_PROMPT.split("【输出规则")[0]
+    + _FC_RULES
+    + "【受限内容】"
+    + SYSTEM_PROMPT.split("【受限内容】")[1].split("【示例】")[0]
+    + "【附件】"
+    + SYSTEM_PROMPT.split("【附件】")[1]
+)
+
+
+def _pick_protocol(model, cfg=None):
+    """选工具调用协议：auto 按后端，native / json 可强制覆盖。
+
+    - llama-server（#cpp）与 Ollama 都实测支持 tools（2026-11-25 真机验证，
+      两者都能返回带 id 的 tool_calls）；
+    - 云端兼容代理还没验证过 tools 透传，先走 JSON，避免一开就报 400。
+    config.json 里写 agent_protocol = "native" / "json" 可强制（排查时很有用）。
+    """
+    forced = str((cfg or {}).get("agent_protocol")
+                 or os.environ.get("DB_PROTOCOL") or "auto").strip().lower()
+    if forced in ("native", "json"):
+        return forced
+    if str(model or "").lower().endswith(CLOUD_SUFFIX):
+        return "json"
+    return "native"
+
 
 def _system_context():
     """注入真实的系统与时间上下文（AutoClaw 的 Context Aware 思路）：
@@ -460,6 +518,29 @@ def _is_cancelled(cancel):
     return cancel is not None and getattr(cancel, "is_set", lambda: False)()
 
 
+def _acc_tool_call(slots, idx, tc):
+    """把一个流式 tool_call 片段并进累积槽（按 index 分组）。
+
+    两种后端形状都要吃：
+      - OpenAI/llama-server：delta.tool_calls[{index,id,function{name,arguments}}]，
+        arguments 按字符串切片发过来，必须逐片拼；
+      - Ollama/云端代理：message.tool_calls[{function{name,arguments:{...}}}]，
+        一次给完整对象，没有 index，这里按到达顺序补一个。
+    """
+    slot = slots.setdefault(idx, {"id": "", "type": "function",
+                                  "function": {"name": "", "arguments": ""}})
+    if tc.get("id"):
+        slot["id"] = str(tc["id"])
+    fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+    if fn.get("name"):
+        slot["function"]["name"] = str(fn["name"])
+    args = fn.get("arguments")
+    if isinstance(args, dict):
+        slot["function"]["arguments"] = json.dumps(args, ensure_ascii=False)
+    elif args:
+        slot["function"]["arguments"] += str(args)
+
+
 def _stream_chat(url, payload, opener, timeout, cancel, provider):
     """可中断的流式模型请求：逐段读取，每段之间检查 cancel。
 
@@ -471,10 +552,10 @@ def _stream_chat(url, payload, opener, timeout, cancel, provider):
     provider:
       'ollama'  — Ollama / 云端兼容代理，每行一个 JSON，message 里是增量片段
       'openai'  — OpenAI 兼容 SSE（llama-server），data: {...}，delta 里是增量
-    返回 (content, thinking)；流式若完全没吐内容（代理不支持 stream），
+    返回 (content, thinking, tool_calls)；流式若完全没吐内容（代理不支持 stream），
     调用方会回退到原来的非流式请求。
     """
-    content_parts, think_parts = [], []
+    content_parts, think_parts, slots = [], [], {}
     payload = dict(payload)
     payload["stream"] = True
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -503,6 +584,9 @@ def _stream_chat(url, payload, opener, timeout, cancel, provider):
                     content_parts.append(delta["content"])
                 if delta.get("reasoning_content") or delta.get("reasoning"):
                     think_parts.append(delta.get("reasoning_content") or delta.get("reasoning"))
+                for tc in (delta.get("tool_calls") or []):
+                    if isinstance(tc, dict):
+                        _acc_tool_call(slots, tc.get("index", len(slots)), tc)
             else:
                 try:
                     chunk = json.loads(line)
@@ -513,28 +597,41 @@ def _stream_chat(url, payload, opener, timeout, cancel, provider):
                     content_parts.append(m["content"])
                 if m.get("thinking"):
                     think_parts.append(m["thinking"])
+                for tc in (m.get("tool_calls") or []):
+                    if isinstance(tc, dict):
+                        _acc_tool_call(slots, tc.get("index", len(slots)), tc)
                 if chunk.get("done"):
                     break
-    return "".join(content_parts).strip(), "".join(think_parts).strip()
+    return ("".join(content_parts).strip(), "".join(think_parts).strip(),
+            [slots[k] for k in sorted(slots)])
 
 
-def _cloud_chat(messages, model, num_predict=3000, timeout=300, json_mode=False, cancel=None):
+
+def _cloud_chat(messages, model, num_predict=3000, timeout=300, json_mode=False,
+                cancel=None, tools=None):
     """走兼容代理调云端模型。
 
     代理对外是 Ollama 协议，所以请求体和 Ollama 一样（images 字段也认），
     代理自己会翻译成 OpenAI 的 image_url 格式再发给厂商。
     json_mode 经代理映射为 response_format json_object（reasoner 自动豁免）。
+    tools 一并透传（代理会翻成 OpenAI 的 tools）；带 tools 时不再加 format=json，
+    否则厂商侧的 schema 约束会和 JSON 模式打架。
     """
-    payload = {"model": model, "messages": messages,
+    msgs = fc.to_ollama_messages(messages)
+    payload = {"model": model, "messages": msgs,
                "options": {"temperature": 0.2, "num_predict": num_predict,
                            "num_ctx": 8192}}
-    if json_mode:
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+    elif json_mode:
         payload["format"] = "json"
     url = CLOUD_PROXY + "/api/chat"
     try:
-        content, thinking = _stream_chat(url, payload, _LOCAL, timeout, cancel, "ollama")
-        if content or thinking:
-            return dict(zip(("content", "thinking"), _split_think(content, thinking)))
+        content, thinking, calls = _stream_chat(url, payload, _LOCAL, timeout,
+                                                cancel, "ollama")
+        if content or thinking or calls:
+            return _resp(content, thinking, calls)
     except TaskCancelled:
         raise
     except Exception:
@@ -546,23 +643,28 @@ def _cloud_chat(messages, model, num_predict=3000, timeout=300, json_mode=False,
     with _LOCAL.open(req, timeout=timeout) as r:
         out = json.loads(r.read().decode("utf-8"))
     msg = out.get("message") or {}
-    return dict(zip(("content", "thinking"),
-                    _split_think((msg.get("content") or "").strip(),
-                                 (msg.get("thinking") or "").strip())))
+    return _resp((msg.get("content") or "").strip(),
+                 (msg.get("thinking") or "").strip(),
+                 msg.get("tool_calls") or [])
 
 
-def _cpp_chat(messages, model, num_predict=3000, timeout=300, json_mode=False, cancel=None):
+def _cpp_chat(messages, model, num_predict=3000, timeout=300, json_mode=False,
+              cancel=None, tools=None):
     """调 OpenAI 兼容端点（llama-server / llama.cpp）"""
     payload = {"model": model, "messages": messages,
                "temperature": 0.2, "max_tokens": num_predict,
                "chat_template_kwargs": {"enable_thinking": False}}
-    if json_mode:
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+    elif json_mode:
         payload["response_format"] = {"type": "json_object"}
     url = LLAMA_CPP + "/v1/chat/completions"
     try:
-        content, thinking = _stream_chat(url, payload, _LOCAL, timeout, cancel, "openai")
-        if content or thinking:
-            return dict(zip(("content", "thinking"), _split_think(content, thinking)))
+        content, thinking, calls = _stream_chat(url, payload, _LOCAL, timeout,
+                                                cancel, "openai")
+        if content or thinking or calls:
+            return _resp(content, thinking, calls)
     except TaskCancelled:
         raise
     except Exception:
@@ -578,30 +680,37 @@ def _cpp_chat(messages, model, num_predict=3000, timeout=300, json_mode=False, c
     content = (msg.get("content") or "").strip()
     # 部分模板把思维链放进 reasoning_content
     thinking = (msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
-    return dict(zip(("content", "thinking"), _split_think(content, thinking)))
+    return _resp(content, thinking, msg.get("tool_calls") or [])
+
+
+def _resp(content, thinking, calls=None):
+    """统一响应形状。tool_calls 保留后端原样，由 fc_protocol 负责规范化。"""
+    c, th = _split_think(content or "", thinking or "")
+    return {"content": c, "thinking": th, "tool_calls": list(calls or [])}
 
 
 def chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
-         timeout=300, num_ctx=8192, json_mode=False, cancel=None):
+         timeout=300, num_ctx=8192, json_mode=False, cancel=None, tools=None):
     """统一入口：按后缀路由到 Ollama / llama-server / 云端代理。
 
     json_mode=True 时让后端做结构化输出约束（agent 循环专用）：
     Ollama 走 grammar 级 format:json；云端经代理翻译成 response_format，
     DeepSeek/Qwen/GLM 三家都支持（deepseek-reasoner 例外，代理会豁免）。
+    tools 非空时走原生工具调用（与 json_mode 互斥，tools 优先）。
     cancel 是 threading.Event：流式读取期间一旦置位就抛 TaskCancelled，
     让用户点「停止」能立刻打断生成中的模型，而不是干等 300 秒超时。
     """
     if model.endswith(CLOUD_SUFFIX):
         return _cloud_chat(messages, model[: -len(CLOUD_SUFFIX)],
                            num_predict=num_predict, timeout=timeout,
-                           json_mode=json_mode, cancel=cancel)
+                           json_mode=json_mode, cancel=cancel, tools=tools)
     if model.endswith(CPP_SUFFIX):
         return _cpp_chat(messages, model[: -len(CPP_SUFFIX)],
                          num_predict=num_predict, timeout=timeout,
-                         json_mode=json_mode, cancel=cancel)
+                         json_mode=json_mode, cancel=cancel, tools=tools)
     return ollama_chat(messages, model=model, think=think, num_predict=num_predict,
                        timeout=timeout, num_ctx=num_ctx, json_mode=json_mode,
-                       cancel=cancel)
+                       cancel=cancel, tools=tools)
 
 
 def _model_family(model):
@@ -656,18 +765,22 @@ def _split_think(content, thinking):
 
 
 def ollama_chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
-                timeout=300, num_ctx=8192, json_mode=False, cancel=None):
-    payload = {"model": model, "messages": messages,
+                timeout=300, num_ctx=8192, json_mode=False, cancel=None, tools=None):
+    msgs = fc.to_ollama_messages(messages)
+    payload = {"model": model, "messages": msgs,
                "options": {"temperature": 0.2, "num_predict": num_predict, "num_ctx": num_ctx}}
     if think is not None:
         payload["think"] = think
-    if json_mode:
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+    elif json_mode:
         payload["format"] = "json"
     try:
-        content, thinking = _stream_chat(OLLAMA + "/api/chat", payload,
-                                         _LOCAL, timeout, cancel, "ollama")
-        if content or thinking:
-            return dict(zip(("content", "thinking"), _split_think(content, thinking)))
+        content, thinking, calls = _stream_chat(OLLAMA + "/api/chat", payload,
+                                                _LOCAL, timeout, cancel, "ollama")
+        if content or thinking or calls:
+            return _resp(content, thinking, calls)
     except TaskCancelled:
         raise
     except Exception:
@@ -679,9 +792,9 @@ def ollama_chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
     with _LOCAL.open(req, timeout=timeout) as r:
         out = json.loads(r.read().decode("utf-8"))
     msg = out.get("message") or {}
-    return dict(zip(("content", "thinking"),
-                    _split_think((msg.get("content") or "").strip(),
-                                 (msg.get("thinking") or "").strip())))
+    return _resp((msg.get("content") or "").strip(),
+                 (msg.get("thinking") or "").strip(),
+                 msg.get("tool_calls") or [])
 
 
 # ---------------- JSON 解析 ----------------
@@ -1920,6 +2033,296 @@ def _fake_finish_path(answer, produced):
     return None
 
 
+def _exec_protocol(tid, tool, args, mode):
+    """会话级协议动作（plan / propose_plan / check），两条循环共用。
+
+    返回给模型看的结果文本；不是协议动作时返回 None。
+    只负责发 tool 事件，不负责发 result —— 与 _exec_tool 同口径，由调用方统一发。
+    """
+    args = args if isinstance(args, dict) else {}
+    if tool in ("propose_plan", "plan"):
+        steps = [str(s) for s in (args.get("steps") or [])][:8]
+        if mode == "plan" and tool == "propose_plan":
+            summary = str(args.get("summary") or "").strip() or "执行计划"
+            _emit(tid, "plan_propose", summary=summary, steps=steps)
+            got = _wait_confirm(tid)
+            if got is None:
+                _emit(tid, "status", text="计划 %d 秒无人回应，视为搁置。" % CONFIRM_TIMEOUT)
+                got = False
+            approved = bool(got)
+            _emit(tid, "tool", tool=tool, args=summary, ok=approved)
+            if approved:
+                _set_plan(tid, steps)
+                return ("用户已批准这份计划。现在开始按步骤执行，每完成一步用 check 更新进度，"
+                        "全部完成后用 finish 汇报。")
+            return ("用户没有批准这份计划。请根据反馈调整，重新用 propose_plan 提交，"
+                    "或用 finish 如实说明。")
+        # agent 模式下 plan/propose_plan 都直接建清单，不走审批
+        plan = _set_plan(tid, steps)
+        _emit(tid, "tool", tool="plan", args="%d 步" % len(plan["steps"]), ok=True)
+        return "已建立 %d 步任务清单（聊天区显示进度）。执行中每完成一步用 check 更新。" % len(plan["steps"])
+    if tool == "check":
+        ok, result = _check_step(tid, args.get("index"), str(args.get("status") or "done"))
+        _emit(tid, "tool", tool=tool,
+              args="step %s → %s" % (args.get("index"), args.get("status")), ok=ok)
+        return result
+    return None
+
+
+def _exec_tool(tid, tool, args, mode, pol):
+    """真实工具的完整执行链，两条循环共用：
+
+    存在性 → ask 只读白名单 → 参数层（别名/类型/缺参）→ 破坏性命令确认门
+    → 沙箱执行边界 → 执行 → 产物追踪。
+
+    返回给模型看的文本（含失败原因）。只发 tool / artifact / status 事件，
+    result 事件由调用方统一发，保证 JSON 与原生两条路径的事件流一致。
+    """
+    raw_args = args if isinstance(args, dict) else {}
+    fn = TOOLS.get(tool)
+    if fn is None:
+        _emit(tid, "tool", tool=tool, args=_brief(tool, raw_args), ok=False)
+        return "错误：不存在工具「%s」，可用工具：%s" % (tool, "、".join(TOOLS) + "、finish")
+    if mode == "ask" and tool not in READ_ONLY_TOOLS:
+        # Ask 模式只读白名单：写类/执行类工具一律拦下，让模型改走只读路线
+        _emit(tid, "tool", tool=tool, args=_brief(tool, raw_args), ok=False)
+        return ("当前是咨询模式（Ask），不允许执行 %s。请改用只读工具"
+                "（list_dir / read_file / web_search / fetch_url）获取信息，"
+                "或用 finish 直接回答。" % tool)
+
+    # 参数层（P0-1）：别名归一（file_path/dir/cmd/script…）+ 类型强转 + 缺参/未知参数报错。
+    # 必须排在安全门之前——否则 {"cmd":"format c:"} 这种别名写法会绕过 cmd_guard
+    #（它只认 command），闸等于没关。
+    args, arg_err = tool_args.normalize(tool, raw_args)
+    if arg_err:
+        _emit(tid, "tool", tool=tool, args=_brief(tool, raw_args), ok=False)
+        return arg_err
+
+    # 破坏性命令确认门：danger 直接硬拦（灾难性动作不该给「允许」按钮）；confirm 才问用户。
+    lv, why = _tool_guard(tool, args)
+    if lv == "danger":
+        _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
+        return ("已被安全策略拦截：" + _guard_reason(lv, why) +
+                "\n请换安全的做法，或用 finish 如实告知用户需要手动执行。")
+    if lv == "confirm":
+        ok = _ask_confirm(
+            tid, "模型想执行以下动作，需要你确认：\n\n%s\n\n判定依据：%s\n\n允许执行吗？"
+            % (str(args.get("command") or args.get("code") or "")[:400],
+               "；".join(why[:3]) or "命中高危特征"))
+        if not ok:
+            _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
+            return ("用户拒绝执行。请换安全的做法，"
+                    "或用 finish 如实告知用户需要他自己手动执行。")
+        _emit(tid, "status", text="用户已允许执行。")
+
+    blocked, block_text = _sandbox_gate(tid, tool, args, pol)
+    if blocked:
+        _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
+        return block_text
+
+    _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=True)
+    try:
+        result = fn(args)
+    except Exception as e:
+        # 工具自己抛异常不该炸掉整个循环：变成可读的工具结果，模型下一步自行改路线
+        result = "工具执行异常：%s" % e
+    result = str(result)
+
+    # 产物追踪（WorkBuddy 的 present_files 本地版）：写出的文件推给前端做卡片
+    if tool in ("write_file", "append_file", "write_docx", "append_docx") \
+            and "失败" not in result[:24] and "拦截" not in result[:24]:
+        p = _abs(args.get("path", ""))
+        if os.path.isfile(p):
+            with _LOCK:
+                TASKS[tid].setdefault("files", []).append(p)
+            _emit(tid, "artifact", path=p, name=os.path.basename(p))
+    return result
+
+
+def _backend_hint(model, err):
+    """模型调用失败时把「该检查哪个后端」写清楚，别让人对着 traceback 猜。"""
+    if str(model).endswith(CLOUD_SUFFIX):
+        backend = ("云端兼容代理 %s（在大肥鱼AI 里开启「云端模型 ☁」并保存）"
+                   % CLOUD_PROXY)
+    elif str(model).endswith(CPP_SUFFIX):
+        backend = LLAMA_CPP
+    else:
+        backend = OLLAMA
+    return "模型调用失败：%s\n（检查后端是否在运行：%s）" % (err, backend)
+
+
+def _chat_tools(tid, messages, model, cancel, tools):
+    """原生工具调用的一次请求（与 JSON 路径同口径的指数退避重试）。"""
+    fp = _family_params(model)
+    last = None
+    for attempt in range(1, MAX_API_RETRY + 1):
+        try:
+            return chat(messages, model=model, think=fp["think"],
+                        num_predict=fp["num_predict"], tools=tools, cancel=cancel)
+        except TaskCancelled:
+            raise
+        except Exception as e:
+            last = e
+            if attempt >= MAX_API_RETRY:
+                raise
+            delay = 2 ** attempt      # 2s → 4s → 8s
+            _emit(tid, "status", text="模型调用失败（第 %d/%d 次）：%s —— %d 秒后重试…"
+                  % (attempt, MAX_API_RETRY, str(e)[:80], delay))
+            if cancel.wait(delay):   # 可中断等待，用户点停止立刻生效
+                raise TaskCancelled()
+    raise last or RuntimeError("模型无响应")
+
+
+def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
+    """原生工具调用主循环（P0-2）。
+
+    与 JSON 循环的差别只有三处：
+      1. 请求带 tools（schema 由 fc_protocol 从 tool_args 契约生成）；
+      2. 一轮可以回来多个 tool_calls，逐个执行后按 tool_call_id 回灌 role:tool；
+      3. 结果直接是结构化的工具消息，不再塞进 user 文本。
+    其余（预算裁剪、步数上限、超时、确认门、沙箱、重复提醒、防伪 finish）全部复用。
+    """
+    schema = fc.schema_for(mode)
+    reserve = ctx_budget.count_tokens(
+        [{"role": "system", "content": json.dumps(schema, ensure_ascii=False)}])
+    reps = ctx_budget.RepeatTracker(threshold=2)
+    bad = 0
+    fake_finish = 0
+
+    for step in range(1, MAX_STEPS + 1):
+        if cancel.is_set():
+            _emit(tid, "cancel", text="已停止")
+            return
+        if time.time() > deadline:
+            _emit(tid, "error", text="任务已运行超过 %d 分钟，为防止无人值守时空转，已暂停。"
+                  "可以发「继续」接着做。" % (TASK_TIMEOUT // 60))
+            return
+        _emit(tid, "status", text="第 %d/%d 步：思考中…%s" % (
+            step, MAX_STEPS, _ctx_label(messages, model)))
+        # schema 也占 prompt，先从预算里扣掉，否则裁完仍可能撞窗口
+        budget = max(2000, ctx_budget.ctx_budget(model) - reserve)
+        try:
+            resp = _chat_tools(tid,
+                               ctx_budget.trim_messages(messages, budget_tokens=budget,
+                                                        model=model),
+                               model, cancel, schema)
+        except TaskCancelled:
+            _emit(tid, "cancel", text="已停止")
+            return
+        except Exception as e:
+            tip = ""
+            low = str(e).lower()
+            if "tool" in low or "400" in low or "unknown field" in low:
+                tip = ("\n（这个后端可能不支持 tools：把 config.json 的 "
+                       "agent_protocol 改成 \"json\" 可回退旧协议）")
+            _emit(tid, "error", text=_backend_hint(model, e) + tip)
+            return
+
+        content = resp.get("content") or ""
+        thinking = resp.get("thinking") or ""
+        calls = fc.normalize_calls({"tool_calls": resp.get("tool_calls") or []})
+
+        # 没发工具调用：可能是模型绕过 tools 又写了 JSON，也可能直接给了答复
+        if not calls:
+            obj = _extract_json(content) or _extract_json(thinking)
+            if obj and isinstance(obj.get("tool"), str):
+                tool = str(obj["tool"])
+                args = obj.get("args") if isinstance(obj.get("args"), dict) else {}
+                if obj.get("thought"):
+                    _emit(tid, "thought", text=str(obj["thought"]))
+                if tool == "finish":
+                    answer = str((args or {}).get("answer") or "").strip() or "（模型没有给出答复）"
+                    if fake_finish < 1:
+                        fake = _fake_finish_path(answer, TASKS[tid].get("files") or [])
+                        if fake:
+                            fake_finish += 1
+                            _emit(tid, "status",
+                                  text="模型说文档已生成，但文件并不存在，要求它真的执行一次…")
+                            messages.append({"role": "assistant", "content": content or json.dumps(obj, ensure_ascii=False)})
+                            messages.append({"role": "user", "content":
+                                "【系统校验】你说文件已经生成，但 %s 并不存在，本次任务也没有任何产出。\n"
+                                "现在真的调用 write_docx（或 append_docx）把文件写出来，"
+                                "拿到工具结果确认成功后再 finish。" % fake})
+                            continue
+                    _emit(tid, "final", text=answer)
+                    return
+                # 单步 JSON 回退：历史用文本形状（assistant 文本 + user 结果），
+                # 这样即使后端不认 tool_calls，拼出来的对话依然合法
+                messages.append({"role": "assistant",
+                                 "content": content or json.dumps(obj, ensure_ascii=False)})
+                result = _exec_protocol(tid, tool, args, mode)
+                if result is None:
+                    result = _exec_tool(tid, tool, args, mode, pol)
+                result = str(result)
+                _emit(tid, "result", tool=tool, text=result[:4000],
+                      truncated=len(result) > 4000)
+                note, _ = ctx_budget.fit_tool_result(result)
+                hint = reps.feed(tool, args)
+                if hint:
+                    note += "\n\n" + hint
+                messages.append({"role": "user",
+                                 "content": "【工具 %s 的执行结果】\n%s" % (tool, note)})
+                continue
+            if content.strip():
+                _emit(tid, "final", text=content.strip())
+                return
+            bad += 1
+            if bad >= 3:
+                _emit(tid, "error", text="连续 3 次既没有工具调用也没有答复，任务中止。")
+                return
+            messages.append({"role": "user", "content":
+                "继续：还需要信息就调用工具；已经做完就调用 finish 给出完整答复。"})
+            continue
+
+        bad = 0
+        if content.strip():
+            _emit(tid, "thought", text=content.strip()[:500])
+        messages.append(fc.assistant_turn(content, calls, thinking))
+
+        fin = None
+        for c in calls:
+            name, cid = c["name"], c["id"]
+            if name == "finish":
+                fin = str((c["args"] or {}).get("answer") or "").strip() or "（模型没有给出答复）"
+                _emit(tid, "tool", tool="finish", args="收尾", ok=True)
+                _emit(tid, "result", tool="finish", text="任务已结束", truncated=False)
+                messages.append(fc.tool_turn(cid, "finish", "任务已结束"))
+                continue
+            if c.get("parse_error"):
+                # 参数 JSON 坏了：把原因原样告诉模型，它下一步会自己改对
+                result = "【参数错误】%s %s" % (name, c["parse_error"])
+                _emit(tid, "tool", tool=name, args="", ok=False)
+            else:
+                result = _exec_protocol(tid, name, c["args"], mode)
+                if result is None:
+                    result = _exec_tool(tid, name, c["args"], mode, pol)
+            result = str(result)
+            _emit(tid, "result", tool=name, text=result[:4000],
+                  truncated=len(result) > 4000)
+            body, _ = ctx_budget.fit_tool_result(result)
+            hint = reps.feed(name, c["args"] if isinstance(c["args"], dict) else {})
+            if hint:
+                body += "\n\n" + hint
+            messages.append(fc.tool_turn(cid, name, body))
+
+        if fin is not None:
+            if fake_finish < 1:
+                fake = _fake_finish_path(fin, TASKS[tid].get("files") or [])
+                if fake:
+                    fake_finish += 1
+                    _emit(tid, "status",
+                          text="模型说文档已生成，但文件并不存在，要求它真的执行一次…")
+                    messages.append({"role": "user", "content":
+                        "【系统校验】你说文件已经生成，但 %s 并不存在，本次任务也没有任何产出。\n"
+                        "现在真的调用 write_docx（或 append_docx）把文件写出来，"
+                        "拿到工具结果确认成功后再 finish。" % fake})
+                    continue
+            _emit(tid, "final", text=fin)
+            return
+
+    _emit(tid, "error", text="已达到最大步数（%d 步），任务暂停。可以发「继续」接着做。" % MAX_STEPS)
+
+
 def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
     cancel = TASKS[tid]["cancel"]
     with _LOCK:
@@ -1933,8 +2336,12 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
     _cfg_now = _load_cfg()
     pol = sandbox_policy.resolve(_cfg_now.get("sandbox_mode"), WORK_DIR,
                                  _cfg_now.get("sandbox_extra_roots") or [])
+    # 工具调用协议：native 用 tools + role:tool；json 是原有自造协议（云端代理未知，走 JSON）
+    proto = _pick_protocol(model, _cfg_now)
+    base_prompt = SYSTEM_PROMPT_FC if proto == "native" else SYSTEM_PROMPT
+    mode_prompt = (_MODE_PROMPTS_FC if proto == "native" else _MODE_PROMPTS).get(mode, "")
     messages = [{"role": "system",
-                 "content": (SYSTEM_PROMPT + ex["prompt"] + _MODE_PROMPTS.get(mode, "")
+                 "content": (base_prompt + ex["prompt"] + mode_prompt
                              + _system_context() + sandbox_policy.render_context(pol))},
                 turn]
     reps = ctx_budget.RepeatTracker(threshold=2)
@@ -1942,6 +2349,9 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
     bad = 0
     fake_finish = 0
     try:
+        if proto == "native":
+            _run_native_loop(tid, messages, model, mode, pol, cancel, deadline)
+            return
         for step in range(1, MAX_STEPS + 1):
             if cancel.is_set():
                 _emit(tid, "cancel", text="已停止")
@@ -2046,122 +2456,12 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
                 _emit(tid, "final", text=answer)
                 break
 
-            # ---- 会话级协议工具（WorkBuddy 的计划/清单） ----
-            if tool in ("propose_plan", "plan"):
-                steps = args.get("steps") or []
-                if mode == "plan" and tool == "propose_plan":
-                    summary = str(args.get("summary") or "").strip() or "执行计划"
-                    _emit(tid, "plan_propose", summary=summary,
-                          steps=[str(s) for s in steps][:8])
-                    got = _wait_confirm(tid)
-                    if got is None:
-                        _emit(tid, "status", text="计划 %d 秒无人回应，视为搁置。" % CONFIRM_TIMEOUT)
-                        got = False
-                    approved = bool(got)
-                    _emit(tid, "tool", tool=tool, args=summary, ok=approved)
-                    if approved:
-                        _set_plan(tid, steps)
-                        result = ("用户已批准这份计划。现在开始按步骤执行，每完成一步用 check 更新进度，"
-                                  "全部完成后用 finish 汇报。")
-                    else:
-                        result = ("用户没有批准这份计划。请根据反馈调整，重新用 propose_plan 提交，"
-                                  "或用 finish 如实说明。")
-                else:
-                    # agent 模式下 plan/propose_plan 都直接建清单，不走审批
-                    plan = _set_plan(tid, steps)
-                    _emit(tid, "tool", tool="plan", args="%d 步" % len(plan["steps"]), ok=True)
-                    result = "已建立 %d 步任务清单（聊天区显示进度）。执行中每完成一步用 check 更新。" % len(plan["steps"])
-                _emit(tid, "result", tool=tool, text=result, truncated=False)
-                messages.append({"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)})
-                messages.append({"role": "user", "content": "【工具 %s 的执行结果】\n%s" % (tool, result)})
-                continue
-            if tool == "check":
-                ok, result = _check_step(tid, args.get("index"), str(args.get("status") or "done"))
-                _emit(tid, "tool", tool=tool,
-                      args="step %s → %s" % (args.get("index"), args.get("status")), ok=ok)
-                _emit(tid, "result", tool=tool, text=result, truncated=False)
-                messages.append({"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)})
-                messages.append({"role": "user", "content": "【工具 %s 的执行结果】\n%s" % (tool, result)})
-                continue
-
-            fn = TOOLS.get(tool)
-            if fn is None:
-                result = "错误：不存在工具「%s」，可用工具：%s" % (tool, "、".join(TOOLS) + "、finish")
-                _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
-            elif mode == "ask" and tool not in READ_ONLY_TOOLS:
-                # Ask 模式只读白名单：写类/执行类工具一律拦下，让模型改走只读路线
-                result = ("当前是咨询模式（Ask），不允许执行 %s。请改用只读工具"
-                          "（list_dir / read_file / web_search / fetch_url）获取信息，"
-                          "或用 finish 直接回答。" % tool)
-                _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
-            else:
-                # 参数层（P0-1）：别名归一（file_path/dir/cmd/script…）+ 类型强转
-                # + 缺参/未知参数报错。必须排在安全门之前——否则 {"cmd":"format c:"}
-                # 这种别名写法会绕过 cmd_guard（它只认 command），闸等于没关。
-                raw_args = args
-                args, arg_err = tool_args.normalize(tool, args)
-                if arg_err:
-                    result = arg_err
-                    _emit(tid, "tool", tool=tool, args=_brief(tool, raw_args), ok=False)
-                    _emit(tid, "result", tool=tool, text=result, truncated=False)
-                    messages.append({"role": "assistant",
-                                     "content": json.dumps(obj, ensure_ascii=False)})
-                    messages.append({"role": "user",
-                                     "content": "【工具 %s 的执行结果】\n%s" % (tool, result)})
-                    continue
-                # 破坏性命令确认门（AutoClaw 的 destructive-command gate）：
-                # danger 直接硬拦（灾难性动作不该给「允许」按钮）；confirm 才问用户。
-                lv, why = _tool_guard(tool, args)
-                if lv == "danger":
-                    result = ("已被安全策略拦截：" + _guard_reason(lv, why) +
-                              "\n请换安全的做法，或用 finish 如实告知用户需要手动执行。")
-                    _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
-                    _emit(tid, "result", tool=tool, text=result, truncated=False)
-                    messages.append({"role": "assistant",
-                                     "content": json.dumps(obj, ensure_ascii=False)})
-                    messages.append({"role": "user",
-                                     "content": "【工具 %s 的执行结果】\n%s" % (tool, result)})
-                    continue
-                if lv == "confirm":
-                    ok = _ask_confirm(
-                        tid, "模型想执行以下动作，需要你确认：\n\n%s\n\n判定依据：%s\n\n允许执行吗？"
-                        % (str(args.get("command") or args.get("code") or "")[:400],
-                           "；".join(why[:3]) or "命中高危特征"))
-                    if not ok:
-                        result = ("用户拒绝执行。请换安全的做法，"
-                                  "或用 finish 如实告知用户需要他自己手动执行。")
-                        _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
-                        _emit(tid, "result", tool=tool, text=result, truncated=False)
-                        messages.append({"role": "assistant",
-                                         "content": json.dumps(obj, ensure_ascii=False)})
-                        messages.append({"role": "user",
-                                         "content": "【工具 %s 的执行结果】\n%s" % (tool, result)})
-                        continue
-                    _emit(tid, "status", text="用户已允许执行。")
-                blocked, block_text = _sandbox_gate(tid, tool, args, pol)
-                if blocked:
-                    _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
-                    _emit(tid, "result", tool=tool, text=block_text, truncated=False)
-                    messages.append({"role": "assistant",
-                                     "content": json.dumps(obj, ensure_ascii=False)})
-                    messages.append({"role": "user",
-                                     "content": "【工具 %s 的执行结果】\n%s" % (tool, block_text)})
-                    continue
-                _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=True)
-                try:
-                    result = fn(args)
-                except Exception as e:
-                    result = "工具执行异常：%s" % e
+            # ---- 协议动作与真实工具统一走共用执行器 ----
+            result = _exec_protocol(tid, tool, args, mode)
+            if result is None:
+                result = _exec_tool(tid, tool, args, mode, pol)
             result = str(result)
             _emit(tid, "result", tool=tool, text=result[:4000], truncated=len(result) > 4000)
-            # 产物追踪（WorkBuddy 的 present_files 本地版）：写出的文件推给前端做卡片
-            if tool in ("write_file", "append_file", "write_docx", "append_docx") and "失败" not in result[:24] \
-                    and "拦截" not in result[:24]:
-                p = _abs(args.get("path", ""))
-                if os.path.isfile(p):
-                    with _LOCK:
-                        TASKS[tid].setdefault("files", []).append(p)
-                    _emit(tid, "artifact", path=p, name=os.path.basename(p))
             messages.append({"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)})
             # 结果统一过剪枝闸（DSH pruner 默认 8192/4096/1024）：超长输出不再
             # 被哑截断，而是「头 + 中间省略提示 + 尾」，模型知道少了多少、怎么取回。

@@ -59,10 +59,20 @@ def estimate_text(text):
 
 
 def count_tokens(messages):
-    """整段对话的估算 token 数（含每条消息的结构开销）。"""
+    """整段对话的估算 token 数（含每条消息的结构开销）。
+
+    P0-2 之后对话有两种形状：JSON 协议的（工具结果塞在 user 消息文本里）
+    和原生工具调用的（assistant.tool_calls + role:tool）。后者参数在结构字段里
+    而不是 content 里，不计就会低估 → 裁晚了直接撞窗口。
+    """
     total = 0
     for m in messages or []:
         total += MSG_OVERHEAD + estimate_text(m.get("content"))
+        calls = m.get("tool_calls")
+        if calls:
+            total += estimate_text(json.dumps(calls, ensure_ascii=False))
+        if m.get("reasoning_content"):
+            total += estimate_text(m.get("reasoning_content"))
     return total
 
 
@@ -84,8 +94,12 @@ def _content(m):
 
 
 def is_tool_result(m):
-    """工具结果在 DeepBuddy 里是 user 角色、以「【工具 」开头的消息。"""
-    return (m or {}).get("role") == "user" and _content(m).startswith("【工具 ")
+    """工具结果：JSON 协议是 user 角色 + 「【工具 」开头；
+    原生工具调用（P0-2）是标准 role:tool。两种都要认，否则配对会算错。"""
+    m = m or {}
+    if m.get("role") == "tool":
+        return True
+    return m.get("role") == "user" and _content(m).startswith("【工具 ")
 
 
 def is_system_notice(m):
@@ -94,9 +108,15 @@ def is_system_notice(m):
 
 
 def is_tool_call(m):
-    """assistant 消息里带 "tool" 字段即视为一次工具调用。"""
-    if (m or {}).get("role") != "assistant":
+    """assistant 消息是不是一次工具调用。
+
+    原生协议看 tool_calls 结构字段；JSON 协议看 content 里有没有 "tool" 键。
+    """
+    m = m or {}
+    if m.get("role") != "assistant":
         return False
+    if m.get("tool_calls"):
+        return True
     return '"tool"' in _content(m)
 
 

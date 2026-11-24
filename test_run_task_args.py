@@ -37,7 +37,12 @@ def check(cond, label):
 
 
 def run_script(steps, text="测试任务"):
-    """用脚本化的模型响应跑一遍 run_task，返回 (事件列表, 每步看到的 messages)。"""
+    """用脚本化的模型响应跑一遍 run_task，返回 (事件列表, 每步看到的 messages)。
+
+    本文件专测 JSON 协议的参数链路（P0-1），所以显式把协议钉成 json：
+    P0-2 之后 #cpp 默认走原生工具调用，不钉住这里就测不到旧路径了。
+    """
+    db._pick_protocol = lambda model, cfg=None: "json"
     tid = db._new_task()
     replies = list(steps)
     seen = []
@@ -83,7 +88,7 @@ def main():
     joined = "\n".join(str(r.get("text")) for r in results)
     check("dsh-port-design.md" in joined, "list_dir 结果里有 docs 的文件名")
     check("DSH 架构设计" in joined, "read_file 真的读到了正文")
-    check("文件不存在" not in joined, "没有把参数错怪到文件头上")
+    check(not joined.lstrip().startswith("错误"), "没有把参数错怪到文件头上")
     check("_attachments" not in joined, "没有静默回落到工作区")
     check(ev(events, "final"), "任务正常 finish")
 

@@ -155,3 +155,57 @@ DSH 真正值钱的不是它的 335 个包，是**它把「上下文预算」「
 
 **回滚**：`deepbuddy.py.bak-toolargs-20261125`、`agent_loop.py.bak-toolargs-20261125`（新增文件直接删）。
 
+---
+
+## 七、P0-2 落地：原生工具调用与并行 tool_calls（2026-11-25）
+
+### 为什么换
+
+原来是一套自造 JSON：`{"thought":..,"tool":..,"args":..}`，一轮只能调一个工具，结果塞进 `role:user` 的文本。**这个前提已经过期**——本机 llama-server（Qwen3.6-35B-A3B）实测：
+
+| 探测 | 结果 |
+|---|---|
+| `tools` 参数 | 5.2s 返回标准 `tool_calls`，带 `id` |
+| 一次要求三件事 | 同轮返回 **3 个并行 tool_calls**，参数全对（list_dir / read_file / run_shell） |
+| Ollama 0.40.17 | `/api/chat` 同样认 `tools`，也返回带 `id` 的 `tool_calls` |
+
+也就是说「本地模型只能吐 JSON」不是能力限制，是历史选择。
+
+### 做了什么
+
+| 件 | 落点 | 行为 |
+|---|---|---|
+| schema 生成 | 新增 `fc_protocol.schema_of/schema_for` | 从 `tool_args.SPECS` 的**同一份契约**升成 JSON Schema，两边不会漂；ask 模式只发 6 个只读工具，plan 模式才带 propose_plan |
+| 协议分流 | `_pick_protocol()` | `#cpp` 与 Ollama 默认 native；云端代理未知，默认 json；`config.json` 的 `agent_protocol` 可强制 |
+| 主循环 | 新增 `_run_native_loop()`，与旧循环共用 `_exec_tool/_exec_protocol` | 一轮 N 个 tool_calls → 逐个执行 → 按 `tool_call_id` 回灌 `role:tool` |
+| 历史形状 | `fc_protocol.assistant_turn/tool_turn` | 内部统一 OpenAI 形状（`arguments` 是字符串），发 Ollama 前用 `to_ollama_messages` 转成对象 + `tool_name` |
+| 提示词瘦身 | `SYSTEM_PROMPT_FC` | 复用身份段与受限内容，删掉「输出 JSON 规则 + 工具散文说明」，由 schema 承载 |
+| 降级 | 三条 | ①模型绕过 tools 又写 JSON → 单步按文本形状处理；②后端报 tools 不支持 → 错误里直接给 `agent_protocol=json` 的回退指引；③云端默认就不走 native |
+| 上下文 | `ctx_budget` 认 `role:tool` 与 `tool_calls` | 配对裁剪不再把原生工具对拆散；`count_tokens` 计入 tool_calls 与 reasoning_content |
+
+### 实测（真机，不是估算）
+
+| 指标 | JSON 协议 | 原生协议 |
+|---|---|---|
+| 同一任务（列目录→读文件→汇报）总耗时 | 24.2s / 3 次调用 | **16.2–18.2s / 3 次调用** |
+| 多动作任务的往返 | 每个动作 1 次往返 | 并行时 1 次往返带 N 个动作 |
+| system prompt | 2,098 token | **932 token（−56%）** |
+| 占 Ollama 8k 预算 | 34% | **15%** |
+| 首轮 prompt（含工具定义） | 2,263 token | 1,096 token |
+
+（首轮 38.5s 是模型冷启动的一次性开销，复跑 3.2s，不是协议差异。）
+
+### 测试
+
+- `test_fc_protocol.py` 78 条：schema 与参数契约一一对应、三种 tool_calls 形状、坏 JSON、历史互转；
+- `test_run_task_native.py` 端到端（stub 模型跑真实 `run_task`）：一轮 3 个并行调用只花 2 次模型调用、`role:tool` 的 id 全对得上、并行里坏一个不影响另外两个、坏 JSON 不崩、防伪 finish、JSON 回退、协议选择、裁剪零孤立；
+- `test_run_task_args.py` 显式钉成 json 协议，保证旧路径仍被测到；
+- 全量 17 套件 exit=0。
+
+### 还没做
+
+- 并行调用目前是**串行执行**（同一轮的 N 个调用依次跑，避免写类工具并发互相踩）。收益已在「少往返」上兑现；真并发要等工具自带幂等标记再说。
+- 工具集本身仍缺 `edit_file` / `read_file` 分段 / `grep`，属 P0-3。
+
+**回滚**：`git revert`；或 `deepbuddy.py.bak-native-20261125`、`ctx_budget.py.bak-native-20261125`（新增 `fc_protocol.py` 直接删）。
+

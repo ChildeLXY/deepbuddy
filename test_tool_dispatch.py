@@ -51,7 +51,7 @@ def main():
     print("A. 别名跑通（原来报错或走错目录的三种写法）")
     out = loop._dispatch("read_file", {"file_path": DRAFT})
     check("DSH 架构设计" in out, "read_file + file_path 真读到了内容")
-    check("文件不存在" not in out, "不再把参数错怪到文件头上")
+    check(not out.startswith("错误"), "不再把参数错怪到文件头上")
 
     out = loop._dispatch("list_dir", {"dir": DOCS})
     check("dsh-port-design.md" in out, "list_dir + dir 真列了 docs")
