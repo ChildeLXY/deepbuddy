@@ -8,6 +8,8 @@ DeepBuddy —— 本地 AI 代理（Agent Harness）
 - 安全：危险命令黑名单拦截；每次动作都在右侧时间线留痕
 """
 import base64
+import fnmatch
+import glob
 import io
 import os
 import re
@@ -87,7 +89,8 @@ CONFIRM_TIMEOUT = 120
 
 # 工作模式（WorkBuddy 的 Agent / Plan / Ask 三态，与 AutoClaw 的无人值守机制融合）：
 #   agent = 直接干活（默认）；plan = 先出计划、用户批准后再动手；ask = 只读咨询，不碰电脑
-READ_ONLY_TOOLS = {"list_dir", "read_file", "web_search", "fetch_url", "poll_process", "finish"}
+READ_ONLY_TOOLS = {"list_dir", "read_file", "grep", "glob", "web_search",
+                   "fetch_url", "poll_process", "finish"}
 
 _MODE_PROMPTS = {
     "plan": "\n【先审后做模式（Plan）】\n"
@@ -136,7 +139,7 @@ EXPERTS = {
         "prompt": "\n【专家身份：前端工程师】\n"
         "你此刻以前端工程师身份工作：擅长 HTML/CSS/JavaScript 与主流框架（React/Vue），重视结构语义、"
         "响应式布局、可访问性与交互细节。产出要能在浏览器里真正打开看效果（用 start_process 起本地服务，"
-        "或生成静态文件后 open_path）。避免写出无法运行或样式错乱的碎片代码。\n"},
+        "或生成静态文件后用 finish 把路径告诉用户）。避免写出无法运行或样式错乱的碎片代码。\n"},
     "backend": {"name": "后端工程师", "icon": "🗄️", "cat": "研发", "desc": "API、数据库与服务端逻辑",
         "prompt": "\n【专家身份：后端工程师】\n"
         "你此刻以后端工程师身份工作：擅长 API 设计、数据库建模、服务端逻辑与并发/性能。动手前先看清数据表"
@@ -173,7 +176,7 @@ EXPERTS = {
     "ux_designer": {"name": "UI/UX 设计师", "icon": "✨", "cat": "产品", "desc": "信息架构、可用性与原型",
         "prompt": "\n【专家身份：UI/UX 设计师】\n"
         "你此刻以 UI/UX 设计师身份工作：重视信息架构、可用性、视觉层次与一致的交互语言。可用 HTML/CSS "
-        "产出可点原型（生成静态文件后 open_path 给用户看），并给出基于可用性原则的改进建议，而非凭感觉。\n"},
+        "产出可点原型（生成静态文件后在 finish 里给出路径，前端会出卡片），并给出基于可用性原则的改进建议，而非凭感觉。\n"},
     "tech_writer": {"name": "技术文档工程师", "icon": "📝", "cat": "内容", "desc": "把复杂技术讲清楚",
         "prompt": "\n【专家身份：技术文档工程师】\n"
         "你此刻以技术文档工程师身份工作：把复杂技术讲清楚，输出结构严谨、术语准确、示例充分的文档/教程。"
@@ -245,8 +248,17 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
 【可用工具】
 - list_dir    {"path":"目录"}                     列出目录内容（含大小）
 - read_file   {"path":"文件","max_chars":8000}     读取文本内容
+- 行区间读    {"path":"文件","offset":101,"limit":80}  从第 101 行读 80 行（长日志/长源码用这个）
 - write_file  {"path":"文件","content":"完整内容"}   覆盖写入（旧文件自动备份为 .dbak）
 - append_file {"path":"文件","content":"追加内容"}   在末尾追加
+- edit_file   {"path":"文件","old_string":"原文","new_string":"新文本","replace_all":false}
+              精确替换一段文本：改一行/改一个函数就用它，不要用 write_file 重写整个文件。
+              old_string 必须与文件里的原文逐字符一致（含缩进），且在文件里唯一；
+              出现多次会报错并给出行号，此时补上前一行让它唯一，或传 replace_all=true。
+              找不到原文时先 read_file 看一眼真实内容，别猜。
+- grep        {"pattern":"def run_task","path":"目录","glob":"*.py","max_results":50}
+              按内容搜索，返回「文件:行号: 命中行」；glob 可限定文件类型，支持逗号分隔。
+- glob        {"pattern":"**/*.py","path":"目录"}   按文件名找文件（支持 ** 递归，按时间倒序）
 - write_docx  {"path":"文件.docx","title":"标题","sections":[{"heading":"章标题","paras":["段落",…],"bullets":["要点",…]}]}
               生成 Word 文档（.docx）。简单文档可只传 {"path":…,"title":…,"paras":["段落",…]}；
               也可以传 {"content":"整段纯文本"}（按空行分段）。
@@ -295,6 +307,8 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
 
 【工作原则】
 一步一步来，一次只做一件事；先获取信息再修改；能验证的就验证（写完文件读回来确认）。
+改已有文件里的一个片段时用 edit_file，不要用 write_file 把整篇重发（会撞输出长度上限）；
+只有新建文件或整篇重写才用 write_file。
 复杂任务动手前先用 plan 列出步骤清单（每完成一步用 check 打勾，全部完成再 finish）；
 简单任务（一两步就能完成）可以不用清单。"""
 
@@ -312,6 +326,8 @@ _FC_RULES = """【工具调用规则（必须严格遵守）】
 8. 长文档要分次写：先用 write_docx 写骨架（title + 1~2 节），再用 append_docx 分 2~4 次补完；
    单次 sections 不超过 4 个、总字数控制在 500 字以内。宁可多调几次，也不要一次写到被截断。
 9. paras 和 bullets 里只能放字符串，禁止放对象或 {"paras":[]} 这类键值对。
+10. 改已有文件里的一个片段，用 edit_file（精确替换）；只有新建文件或整篇重写才用 write_file。
+    改完用 read_file 读回那几行确认，再说「改好了」。
 
 """
 
@@ -1044,7 +1060,7 @@ def _is_credential_path(p):
     return cmd_guard.is_credential_path(p)
 
 
-_CODE_TOOLS = {"run_python": "python", "run_node": "node", "run_js": "node"}
+_CODE_TOOLS = {"run_python": "python"}
 
 
 def _tool_guard(tool, args):
@@ -1139,6 +1155,11 @@ def tool_read_file(args):
     limit = int(args.get("max_chars") or 8000)
     if not os.path.isfile(p):
         return "错误：文件不存在 → " + p
+    # 行区间读取（P0-3）：长日志/长源码不用再靠 run_python 切片
+    offset = int(args.get("offset") or 0)
+    line_limit = int(args.get("limit") or 0)
+    if offset > 0 or line_limit > 0:
+        return _read_line_range(p, offset or 1, line_limit or 400, limit)
     try:
         size = os.path.getsize(p)
         if size > 8 * 1024 * 1024:
@@ -1199,6 +1220,248 @@ def tool_append_file(args):
         return "已追加到 %s（现 %d 字节）" % (p, os.path.getsize(p))
     except Exception as e:
         return "追加失败：%s" % e
+
+
+def _read_line_range(p, offset, limit, max_chars):
+    """按行区间读文件（read_file 的 offset/limit 实现，P0-3）。
+
+    只扫到 offset+limit 就停，不整读大文件；行号从 1 起，返回里的区间头
+    告诉模型「这段在全文哪个位置」，方便它接着改。
+    """
+    offset = max(1, int(offset or 1))
+    limit = max(1, min(int(limit or 400), 2000))
+    body, last, hit_eof = [], 0, True
+    try:
+        with open(p, "r", encoding="utf-8", errors="replace") as f:
+            for i, line in enumerate(f, 1):
+                last = i
+                if i < offset:
+                    continue
+                if i >= offset + limit:
+                    hit_eof = False
+                    break
+                body.append(line.rstrip("\r\n"))
+    except Exception as e:
+        return "读取失败：%s" % e
+    if not body:
+        return ("错误：offset=%d 超出文件末尾（文件共 %d 行）。"
+                "把 offset 调小，或不带 offset 从头读。" % (offset, last))
+    text = "\n".join(body)
+    end = offset + len(body) - 1
+    head = "（第 %d–%d 行%s）\n" % (offset, end, "" if hit_eof else "，后面还有内容")
+    if len(text) > max_chars:
+        r = ctx_budget.TextRetainer("head", max_chars).finish(text)
+        text = (r["text"] + "\n" + ctx_budget.describe_omitted(r["omitted"], "字符")
+                + "；这一段太长，用更小的 limit 再读")
+    return head + text
+
+
+def tool_edit_file(args):
+    """精确替换文件里的一段文本（P0-3 核心：改一行不用重写整个文件）。
+
+    三条硬约束，都是把「看起来改成了」挡在「悄悄改错」前面：
+      1. old_string 必须唯一——出现多次就报错并给出位置，让模型补上下文；
+      2. 找不到时先试换行归一（Windows 文件多为 CRLF，模型给的常是 LF）；
+      3. 写回前备份 .dbak，写回后按原编码 + 原换行风格落盘。
+    """
+    p = _abs(args.get("path", ""))
+    if _is_credential_path(p):
+        return "已被安全策略拦截：密钥/凭证文件不允许由 AI 修改，请用户手动编辑。"
+    if not os.path.isfile(p):
+        return "错误：文件不存在 → %s\n先用 list_dir / glob 确认路径，别猜。" % p
+    old = args.get("old_string")
+    new = args.get("new_string")
+    if old is None or str(old) == "":
+        return "【参数错误】edit_file 的 old_string 不能为空：它是「要被替换的原文」。"
+    if new is None:
+        return "【参数错误】edit_file 缺少 new_string（要删除这段就传空字符串 \"\"）。"
+    old, new = str(old), str(new)
+    all_flag = bool(args.get("replace_all"))
+
+    try:
+        with open(p, "rb") as f:
+            raw = f.read()
+        text = raw.decode("utf-8", "surrogateescape")
+    except Exception as e:
+        return "读取失败：%s" % e
+
+    used = old
+    cnt = text.count(used)
+    if cnt == 0 and "\r\n" in text and "\r" not in old:
+        alt = old.replace("\n", "\r\n")
+        if text.count(alt):
+            cnt, used = text.count(alt), alt
+    if cnt == 0:
+        return ("未找到 old_string，文件没有被改动。\n"
+                "old_string 必须与文件逐字符一致（空格、缩进、标点都要一样；"
+                "这个文件用的是 %s 换行）。\n"
+                "先用 read_file 看一眼真实内容，再把原文照抄进 old_string。"
+                % ("CRLF" if "\r\n" in text else "LF"))
+    if cnt > 1 and not all_flag:
+        lines = [text[:m.start()].count("\n") + 1
+                 for m in re.finditer(re.escape(used), text)][:8]
+        return ("old_string 在文件里出现了 %d 次（第 %s 行…），无法确定改哪一处，"
+                "文件没有被改动。\n"
+                "① 把 old_string 连同上下文（前一行或后一行）一起写进来，让它在文件里唯一；"
+                "② 确实要全改时才传 replace_all=true。"
+                % (cnt, "、".join(str(x) for x in lines)))
+
+    first = text.find(used)
+    line_no = text[:first].count("\n") + 1
+    # 模型给的新文本若是 LF，而文件是 CRLF，按文件风格补齐，避免混行尾
+    if "\r\n" in text and "\r" not in new:
+        new = new.replace("\n", "\r\n")
+    new_text = text.replace(used, new) if all_flag else text.replace(used, new, 1)
+
+    backup = ""
+    try:
+        shutil.copy2(p, p + ".dbak")
+        backup = "（原文件已备份为 %s）" % os.path.basename(p + ".dbak")
+    except Exception:
+        backup = "（备份失败，但内容已按下述结果写入）"
+    try:
+        with open(p, "wb") as f:
+            f.write(new_text.encode("utf-8", "surrogateescape"))
+    except Exception as e:
+        return "写入失败：%s（未改动磁盘内容）" % e
+    return ("已替换%s，起始第 %d 行；文件现 %d 字节%s"
+            % ("全部 %d 处" % cnt if all_flag else " 1 处", line_no,
+               os.path.getsize(p), backup))
+
+
+# grep / glob 的目录跳过表：这些目录进去只会把结果淹掉，还慢
+_SKIP_DIRS = {"__pycache__", ".git", ".svn", "node_modules", "bower_components",
+              ".venv", "venv", "env", "dist", "build", "out", ".idea", ".vs",
+              ".mypy_cache", ".pytest_cache", "site-packages", ".next", ".cache"}
+_MAX_FILE_BYTES = 2 * 1024 * 1024
+
+
+def _name_matches(name, pats):
+    if not pats:
+        return True
+    for x in pats:
+        x = x.replace("**/", "").lstrip("./")
+        if fnmatch.fnmatch(name, x):
+            return True
+    return False
+
+
+def _iter_files(root, glob_pat="", max_files=20000):
+    """遍历文本候选文件（跳过二进制与常见构建目录），带扫描上限。"""
+    pats = [x.strip() for x in str(glob_pat or "").split(",") if x.strip()]
+    seen = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames
+                       if d not in _SKIP_DIRS and not d.startswith(".")]
+        for fn in filenames:
+            if not _name_matches(fn, pats):
+                continue
+            seen += 1
+            if seen > max_files:
+                return
+            yield os.path.join(dirpath, fn)
+
+
+def tool_grep(args):
+    """按内容搜索：返回 绝对路径:行号: 命中行（P0-3）。
+
+    正则写坏就退化成纯文本匹配（本地模型经常把正则写残），
+    凭证文件跳过不读，二进制文件按 NUL 字节判掉。
+    """
+    pat = str(args.get("pattern") or "")
+    if not pat.strip():
+        return "【参数错误】grep 缺少 pattern（要搜的文本或正则）。"
+    root = _abs(args.get("path") or ".")
+    if not os.path.exists(root):
+        return "错误：路径不存在 → %s" % root
+    max_results = max(1, min(int(args.get("max_results") or 50), 200))
+    icase = bool(args.get("ignore_case"))
+    rx, literal = None, pat
+    try:
+        rx = re.compile(pat, re.I if icase else 0)
+    except Exception:
+        literal = pat.lower() if icase else pat     # 正则不合法：按纯文本搜
+
+    rows, files_scanned, hit_binary = [], 0, 0
+    truncated = False
+    files = ([root] if os.path.isfile(root)
+             else list(_iter_files(root, args.get("glob") or "")))
+    for fp in files:
+        if _is_credential_path(fp):
+            continue
+        try:
+            if os.path.getsize(fp) > _MAX_FILE_BYTES:
+                continue
+            with open(fp, "rb") as f:
+                head = f.read(1024)
+            if b"\x00" in head:
+                hit_binary += 1
+                continue
+            with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+                files_scanned += 1
+                for ln, line in enumerate(f, 1):
+                    s = line.rstrip("\r\n")
+                    ok = rx.search(s) if rx else (literal in (s.lower() if icase else s))
+                    if ok:
+                        rows.append("%s:%d: %s" % (fp, ln, s.strip()[:300]))
+                        if len(rows) >= max_results:
+                            truncated = True
+                            break
+        except Exception:
+            continue
+        if truncated:
+            break
+    if not rows:
+        return ("没有命中：在 %s 下扫了 %d 个文件，没找到 %r%s。\n"
+                "可以换关键词、把 glob 放宽（如 *.py）、或确认 path 是不是对的。"
+                % (root, files_scanned, pat,
+                   "（已跳过 %d 个二进制文件）" % hit_binary if hit_binary else ""))
+    head = "在 %s 下命中 %d 处（扫了 %d 个文件）：\n" % (root, len(rows), files_scanned)
+    tail = ("\n（已达 max_results=%d 上限，可能还有更多：把 pattern 写具体些或缩小 path）"
+            % max_results) if truncated else ""
+    return head + "\n".join(rows) + tail
+
+
+def tool_glob(args):
+    """按文件名通配符找文件（支持 ** 递归），按修改时间倒序（P0-3）。"""
+    pat = str(args.get("pattern") or "").strip()
+    if not pat:
+        return "【参数错误】glob 缺少 pattern（如 *.py 或 **/*.md）。"
+    root = _abs(args.get("path") or ".")
+    if not os.path.isdir(root):
+        return "错误：目录不存在 → %s" % root
+    if "\\" not in pat and "/" not in pat and not pat.startswith("**"):
+        pat = "**/" + pat
+    # 防止在盘根上用 ** 扫全盘（那会几分钟不返回）
+    if pat.startswith("**") and sandbox_policy.is_inside(root, root) and \
+            os.path.dirname(root) == "":
+        return ("拒绝执行：path 是盘根（%s），用 ** 递归会扫全盘。"
+                "把 path 指到具体工程目录再试。" % root)
+    try:
+        hits = glob.glob(os.path.join(glob.escape(root), pat), recursive=True)
+    except Exception as e:
+        return "查找失败：%s" % e
+    files = [h for h in hits if os.path.isfile(h)]
+    max_results = max(1, min(int(args.get("max_results") or 200), 500))
+    if not files:
+        return "没有匹配 %r 的文件（path=%s）。换个通配符试试，比如 *.py / **/*.md。" % (pat, root)
+    try:
+        files.sort(key=lambda x: os.path.getmtime(x), reverse=True)
+    except Exception:
+        pass
+    shown = files[:max_results]
+    rows = []
+    for fp in shown:
+        try:
+            rows.append("- %s（%.1f KB，%s）" % (
+                fp, os.path.getsize(fp) / 1024,
+                time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(fp))))
+            )
+        except Exception:
+            rows.append("- %s" % fp)
+    more = ("\n（共 %d 个，只列了最新的 %d 个；要更全就缩小 path 或写清 pattern）"
+            % (len(files), len(shown))) if len(files) > len(shown) else ""
+    return "匹配 %d 个文件（按修改时间倒序）：\n%s%s" % (len(files), "\n".join(rows), more)
 
 
 def _run(cmd_args, cwd, timeout=120, shell=False):
@@ -1762,6 +2025,9 @@ TOOLS = {
     "read_file": tool_read_file,
     "write_file": tool_write_file,
     "append_file": tool_append_file,
+    "edit_file": tool_edit_file,
+    "grep": tool_grep,
+    "glob": tool_glob,
     "write_docx": tool_write_docx,
     "append_docx": tool_append_docx,
     "run_python": tool_run_python,
@@ -1776,8 +2042,14 @@ TOOLS = {
 # 时间线上展示的参数摘要
 def _brief(tool, args):
     a = args or {}
-    if tool in ("read_file", "write_file", "append_file", "list_dir", "write_docx", "append_docx"):
-        return a.get("path", "")
+    if tool in ("read_file", "write_file", "append_file", "list_dir", "write_docx",
+                "append_docx", "edit_file"):
+        extra = ""
+        if tool == "read_file" and (a.get("offset") or a.get("limit")):
+            extra = " @%s+%s 行" % (a.get("offset") or 1, a.get("limit") or 400)
+        return str(a.get("path", "")) + extra
+    if tool in ("grep", "glob"):
+        return "%s  ·  %s" % (a.get("pattern", ""), a.get("path", ".") or ".")
     if tool in ("run_shell", "start_process"):
         return a.get("command", "")
     if tool in ("poll_process", "stop_process"):

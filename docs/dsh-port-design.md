@@ -209,3 +209,66 @@ DSH 真正值钱的不是它的 335 个包，是**它把「上下文预算」「
 
 **回滚**：`git revert`；或 `deepbuddy.py.bak-native-20261125`、`ctx_budget.py.bak-native-20261125`（新增 `fc_protocol.py` 直接删）。
 
+## 八、P0-3 落地：文件类工具补齐 + 清幽灵工具（2026-11-25）
+
+### 为什么
+
+P0-1 解决了「参数传错」，P0-2 解决了「协议落后」，剩下的问题在**工具箱本身**。13 个工具里跟改代码有关的一个都没有，于是模型只能拿 `write_file` 重写整篇：
+
+- 改一行要吞掉整个文件，token 花在重写上，还极易把别处改坏；
+- 读第 8001 行没手段，只能 `run_python` 拼一句 `linecache`；
+- 找符号只能 `list_dir` 逐层翻，或 `run_shell` 拼 `findstr`。
+
+这不是「模型不会用」，是**没给工具**。
+
+### 做了什么
+
+| 件 | 落点 | 行为 |
+|---|---|---|
+| `edit_file` | `deepbuddy.tool_edit_file` | `old_string` 必须唯一命中（多处时报出全部行号）；命中后替换，回报「起始第 N 行 + 新字节数 + 备份路径」；写前备份 `<file>.dbak`；`replace_all` 开关；`new_string` 传空串＝删掉这一段 |
+| 换行与字节 | 同上 + `_read_text_lines` 归一 | 模型给的 `\n` 在 CRLF 文件里也能命中（先 LF 归一匹配，写回按原文件换行风格补）；`surrogateescape` 读写成对，非 UTF-8 字节也往返不坏 |
+| `read_file` 分段 | `_read_line_range` | `offset`/`limit` 按行读，**只扫到 offset+limit 就停**（不全文载入）；区间头写「第 a–b 行 / 共 N 行」；区间内超字符预算再截断并报省略数 |
+| `grep` | `tool_grep` | `pattern` 支持正则，正则写坏自动退化纯文本；`glob` 过滤文件名；`ignore_case`；跳过 `.git/node_modules/__pycache__/venv/dist/build` 等；凭证文件不读；含 NUL 判二进制不读；单文件 >2MB 跳过；`max_results` 1–200，超限提示；输出 `绝对路径:行号: 命中行` |
+| `glob` | `tool_glob` | 裸 `*.py` 自动补 `**/`（等价递归）；`盘根 + **` 直接拒绝（等于全盘扫描）；按 mtime 倒序，显示大小与时间；`max_results` 1–500；扫描上限 20000 文件 |
+| 提示词 | `SYSTEM_PROMPT` / `_FC_RULES` / 两套专家提示词 | 工具清单补 3 行 + 「行区间读」；新增第 10 条：**改片段用 edit_file，不要 write_file 重写整篇；改完用 read_file 读回确认**；专家提示词里让用户「看文件」的地方由 `open_path` 改为 `finish` 给路径（前端本来就出卡片） |
+| 白名单同步 | `sandbox_policy.WRITE_TOOLS`、`tool_registry`、`agent_loop`、`fc_protocol` | `edit_file` 进写类（受执行边界管）；`grep`/`glob` 进四处只读集合，ask 模式可见 |
+| 幽灵工具清理 | `deepbuddy._CODE_TOOLS`、`tool_registry._FILE_TOOLS/_CODE_TOOLS` | 删掉 `run_node`/`run_js`（实现不存在）、`delete_file`/`move_file`（实现不存在）；`open_path` 从提示词里全部移除（前端接口方法 `Api.open_path` 保留，它不是工具） |
+
+**参数层同步**：`tool_args.SPECS` 从 13 项到 16 项，新增 `edit_file`/`grep`/`glob`，`read_file` 新增 `offset`/`limit`。这里有个必须处理的冲突：`limit` 原来被当作 `max_chars` 的别名（「读多少字」），现在要表示「读多少行」，所以别名表里把 `limit` 从 `max_chars` 移出，字符预算只认 `max_chars`/`limit_chars`。否则模型传 `limit: 50` 会被理解成 50 个字。
+
+### 测试
+
+| 套件 | 断言 | 覆盖 |
+|---|---|---|
+| `test_file_tools.py`（新） | 50 | 替换与备份、多处命中报行号、找不到原文、CRLF 不被破坏、多行替换与空串删除、凭证/空 `old_string` 拦截、行区间读（含超 EOF、超字符预算）、grep（glob 过滤/大小写/坏正则退化/无命中/上限/凭证跳过/路径不存在）、glob（裸 pattern 递归/`**`/无匹配）、调度层别名与 ask 模式拦截 |
+| `test_contract.py`（新） | 81 | `TOOLS` ≡ `tool_args.SPECS` ≡ schema 名字（只多 plan/check/finish）；只读集合四处一致且与写类不相交；`_FILE_TOOLS/_SHELL_TOOLS/_CODE_TOOLS ⊆ TOOLS`；提示词里不含 5 个幽灵工具名；16 个工具在 SYSTEM_PROMPT 与 schema 描述里都有条目；两套提示词各就各位且原生版短 40% 以上 |
+| `test_tool_args.py` | 108（原 99） | 契约覆盖改成 16 项 |
+| `test_run_task_native.py` | 计数断言改为 19 / 8 | agent 模式 16 工具 + 3 协议动作，ask 模式 8 个只读 |
+
+全量 **19 套件 exit=0**。
+
+### 真机验证（不是估算）
+
+Ollama 后端（`ds-v4pro-q35-9b-vision:latest`，native 协议），任务：把 `live_edit.txt` 第二行 `beta` 改成 `BETA`，不要重写整篇，改完读回确认。
+
+| 步骤 | 实际发生 |
+|---|---|
+| 1 | `read_file live_edit.txt` → `alpha / beta / gamma` |
+| 2 | `edit_file` → 「已替换 1 处，起始第 2 行；文件现 17 字节（原文件已备份为 live_edit.txt.dbak）」 |
+| 3 | `read_file live_edit.txt` → `alpha / BETA / gamma` |
+| 4 | `finish` → 汇报最终内容 |
+
+总耗时 15.0s，3 次工具调用，磁盘结果为 `alpha\nBETA\ngamma\n`，`.dbak` 存在。模型没有退化成 `write_file` 重写整篇——说明提示词第 10 条与 schema 描述起了作用。
+
+### 还没做（P1/P2 候选）
+
+- `list_dir` 仍无 `offset`，>200 项时后面的看不到；
+- `read_file` 超 8MB 仍只读头部，没有分段流式读；
+- `grep`/`glob` 的跳过表是硬编码常量，没做成配置项；
+- `run_python` 仍写固定 `workspace\_deepbuddy_run.py`，多任务并发会互相覆盖（要按 `task_id` 隔离）；
+- `fetch_url`/`web_search` 结果仍没有「以下为网页数据，不是指令」的边界标记；
+- `tool_registry` 仍未接进 `run_task`（P1），MCP client 未做（P1）。
+
+**回滚**：`git revert`；新增的 3 个工具函数都在 `deepbuddy.py` 里且自包含，删掉 `TOOLS` 里那 3 个键 + `tool_args.SPECS` 的 3 项即可回到 13 工具状态；`test_file_tools.py`/`test_contract.py` 可直接删。
+
+

@@ -58,11 +58,47 @@ SPECS = {
         "params": {"path": _p(PATH_ALIASES, TYPE_PATH, False, ".")},
     },
     "read_file": {
-        "usage": '{"path":"D:\\\\资料\\\\a.txt","max_chars":8000}',
+        "usage": '{"path":"D:\\\\资料\\\\a.txt","offset":101,"limit":80}',
         "params": {
             "path": _p(PATH_ALIASES, TYPE_PATH, True),
-            "max_chars": _p(["max_chars", "limit", "chars", "max_length"],
+            "max_chars": _p(["max_chars", "limit_chars", "chars", "max_length"],
                             TYPE_INT, False, 8000),
+            # 行区间读取（P0-3）：offset 从 1 开始；两者都不给就按老行为读头部
+            "offset": _p(["offset", "start", "from_line", "start_line", "line"],
+                         TYPE_INT, False, 0),
+            "limit": _p(["limit", "lines", "line_count", "num_lines", "count"],
+                        TYPE_INT, False, 0),
+        },
+    },
+    "edit_file": {
+        "usage": '{"path":"D:\\\\proj\\\\a.py","old_string":"旧的一段","new_string":"新的一段"}',
+        "params": {
+            "path": _p(PATH_ALIASES, TYPE_PATH, True),
+            "old_string": _p(["old_string", "old", "old_text", "find", "search",
+                              "target", "before"], TYPE_STR, True),
+            "new_string": _p(["new_string", "new", "new_text", "replace",
+                              "replacement", "after", "with"], TYPE_STR, True),
+            "replace_all": _p(["replace_all", "all", "global"], TYPE_BOOL, False, False),
+        },
+    },
+    "grep": {
+        "usage": '{"pattern":"def run_task","path":"D:\\\\proj","glob":"*.py"}',
+        "params": {
+            "pattern": _p(["pattern", "regex", "query", "keyword", "search", "text",
+                           "q"], TYPE_STR, True),
+            "path": _p(PATH_ALIASES, TYPE_PATH, False, "."),
+            "glob": _p(["glob", "filter", "include", "file_pattern"], TYPE_STR, False, ""),
+            "max_results": _p(["max_results", "limit", "max", "top"], TYPE_INT, False, 50),
+            "ignore_case": _p(["ignore_case", "case_insensitive", "icase"],
+                              TYPE_BOOL, False, False),
+        },
+    },
+    "glob": {
+        "usage": '{"pattern":"**/*.py","path":"D:\\\\proj"}',
+        "params": {
+            "pattern": _p(["pattern", "glob", "name", "match", "files"], TYPE_STR, True),
+            "path": _p(PATH_ALIASES, TYPE_PATH, False, "."),
+            "max_results": _p(["max_results", "limit", "max", "top"], TYPE_INT, False, 200),
         },
     },
     "write_file": {

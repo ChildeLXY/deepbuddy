@@ -23,13 +23,13 @@ import cmd_guard  # noqa: E402
 
 __all__ = ["Tool", "ToolRegistry", "SecurityPolicy", "ToolBlocked", "READ_ONLY_DEFAULT"]
 
-READ_ONLY_DEFAULT = {"list_dir", "read_file", "web_search",
+READ_ONLY_DEFAULT = {"list_dir", "read_file", "grep", "glob", "web_search",
                      "fetch_url", "poll_process", "finish"}
 _SHELL_TOOLS = {"run_shell", "start_process"}
-_CODE_TOOLS = {"run_python": "python", "run_node": "node", "run_js": "node"}
+_CODE_TOOLS = {"run_python": "python"}
 # list_dir 也纳入：列 .ssh/.aws 目录同样等于把凭证清单送进模型上下文
-_FILE_TOOLS = {"list_dir", "read_file", "write_file", "append_file",
-               "write_docx", "append_docx", "delete_file", "move_file"}
+_FILE_TOOLS = {"list_dir", "read_file", "write_file", "append_file", "edit_file",
+               "grep", "glob", "write_docx", "append_docx"}
 
 
 class ToolBlocked(Exception):

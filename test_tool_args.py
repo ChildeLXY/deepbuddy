@@ -171,10 +171,11 @@ def test_edges():
 
 # ============================================================ 契约完整性
 def test_contract_coverage():
-    tools = ["list_dir", "read_file", "write_file", "append_file", "write_docx",
-             "append_docx", "run_python", "run_shell", "start_process",
-             "poll_process", "stop_process", "web_search", "fetch_url"]
-    check(sorted(tool_args.SPECS.keys()) == sorted(tools), "13 个工具全部登记，无遗漏无多余")
+    tools = ["list_dir", "read_file", "write_file", "append_file", "edit_file",
+             "grep", "glob", "write_docx", "append_docx", "run_python",
+             "run_shell", "start_process", "poll_process", "stop_process",
+             "web_search", "fetch_url"]
+    check(sorted(tool_args.SPECS.keys()) == sorted(tools), "16 个工具全部登记，无遗漏无多余")
     for t in tools:
         s = tool_args.SPECS[t]
         check(bool(s.get("usage")), "%s 有用法示例" % t)

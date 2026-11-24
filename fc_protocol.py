@@ -23,15 +23,18 @@ __all__ = ["TOOL_DESC", "schema_of", "schema_for", "normalize_calls",
            "assistant_turn", "tool_turn", "to_ollama_messages", "READ_ONLY"]
 
 # ask 模式只读白名单（与 deepbuddy.READ_ONLY_TOOLS 同口径，这里独立一份免得循环依赖）
-READ_ONLY = ("list_dir", "read_file", "web_search", "fetch_url",
-             "poll_process", "finish")
+READ_ONLY = ("list_dir", "read_file", "grep", "glob", "web_search",
+             "fetch_url", "poll_process", "finish")
 
 # 工具描述：一行一个，进 schema 用。写得比散文短，省 token 也够模型判断。
 TOOL_DESC = {
     "list_dir": "列出目录内容（含条目大小）。",
-    "read_file": "读取文本文件内容，超长内容会提示已省略多少字符。",
+    "read_file": "读取文本文件：默认读头部，也可用 offset/limit 按行区间读。",
     "write_file": "覆盖写入文本文件；已存在时自动备份为 .dbak。",
     "append_file": "在文本文件末尾追加内容。",
+    "edit_file": "精确替换文件里的一段文本（改一行用这个，别重写整个文件）。",
+    "grep": "在目录里按内容搜索，返回 文件:行号: 命中行。",
+    "glob": "按文件名通配符查找文件（支持 ** 递归）。",
     "write_docx": "生成 Word 文档（.docx）。长文档先写骨架，再用 append_docx 分次补。",
     "append_docx": "往已存在的 .docx 尾部追加章节，不重写整个文档。",
     "run_python": "用本机 Python 执行代码，返回 stdout/stderr 与退出码。",
@@ -51,6 +54,15 @@ TOOL_DESC = {
 PARAM_DESC = {
     "path": "绝对或相对路径（相对路径按工作目录解析）",
     "max_chars": "最多读/取多少个字符",
+    "offset": "从第几行开始读（行号从 1 起）",
+    "limit": "读多少行（配合 offset 用）",
+    "old_string": "要被替换的原文，必须与文件内容逐字符一致（含缩进），且在文件里唯一",
+    "new_string": "替换成的新文本；允许为空字符串（等于删除这段）",
+    "replace_all": "true 时替换所有出现位置；默认只替换唯一的那一处",
+    "pattern": "搜索用的正则或普通文本（正则写坏了会按纯文本匹配）",
+    "glob": "只搜这些文件，如 *.py 或 *.js,*.ts",
+    "max_results": "最多返回多少个结果",
+    "ignore_case": "忽略大小写",
     "content": "要写入或追加的完整文本",
     "title": "文档标题",
     "sections": "章节数组，每项 {heading, paras[], bullets[]}",

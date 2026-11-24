@@ -18,8 +18,8 @@ import tool_args   # 同目录：参数别名归一 + 类型强转 + 缺参报�
 
 __all__ = ["AgentLoop", "AgentConfig", "extract_json"]
 
-READ_ONLY = {"list_dir", "read_file", "web_search",
-              "fetch_url", "poll_process", "finish"}
+READ_ONLY = {"list_dir", "read_file", "grep", "glob", "web_search",
+             "fetch_url", "poll_process", "finish"}
 
 
 def extract_json(text):
