@@ -126,3 +126,32 @@ DeepBuddy 现在只有 cmd_guard 的命令语义闸，`write_file` 写到哪里�
 ## 五、一句话取舍
 
 DSH 真正值钱的不是它的 335 个包，是**它把「上下文预算」「执行边界」「输出预算」三件事都拆成了可独立验证的服务**。DeepBuddy 现在这三件事各有一半：有截断没预算、有命令闸没边界、有条数没有计量。补的正是这三处缺口，而不是把它的目录结构照搬过来。
+
+---
+
+## 六、P0-1 落地：工具参数层（2026-11-25）
+
+审完工具层发现，前几轮修的全在「外围」（上下文/安全/裁剪），**参数层一行没有**：13 个工具各自 `args.get("path")`，模型换个参数名就静默走错或错怪文件。新增 `tool_args.py`（纯函数层）补这一处，并接进两条调度路径（`run_task` 的 else 分支、`agent_loop._dispatch`）。
+
+| 能力 | 行为 |
+|---|---|
+| 别名归一 | `file_path` / `filepath` / `file` / `filename` / `dir` / `directory` / `folder` / `target` / `save_path` / `dest` / `src` → `path`；`cmd` / `shell` / `script` → `command`；`pid` / `process_id` / `proc` → `id`；`q` / `keyword` → `query`；`link` / `uri` → `url` |
+| 类型强转 | `"8000"` → 8000；`8000.0` → 8000；`"true"/"false"` → bool；单节对象包成数组、字符串段落包成数组；`"   "` 路径判空 |
+| 缺参/错参 | 一律返回 `【参数错误】… \n正确用法：{…}`，把「模型该写什么」直接告诉它；不再出现 `invalid literal for int()` 这种 Python 文本 |
+| 未知参数 | 一个正名/别名都没命中时点名字段并列出可用参数——**把「静默列了工作区」这类最贵的失败变成一次教学** |
+| 安全顺序 | 归一排在 `_tool_guard` 之前：`{"cmd":"format C:"}` 以前能绕过 cmd_guard（它只认 `command`），现在会被判 danger |
+
+**三条实测回归（改动前 → 改动后）**
+
+| 坏调用 | 改动前 | 改动后 |
+|---|---|---|
+| `read_file({"file_path": …})` | 「错误：文件不存在 → D:\DeepBuddy\workspace」 | 读到正文 |
+| `list_dir({"dir": …})` | 不报错，列出工作区 | 列出目标目录，返回里带正确路径 |
+| `read_file({"max_chars": "8000字"})` | ValueError →「工具执行异常：invalid literal for int()」 | 「【参数错误】read_file 的 max_chars 需要整数，收到 '8000字'（应传数字，如 8000）… 正确用法：…」 |
+
+**测试**：新增 `test_tool_args.py` 99 条、`test_tool_dispatch.py` 19 条、`test_run_task_args.py` 17 条（stub 模型跑真实 `run_task`，不联网）。全量 15 个套件 exit=0，约 394 条断言，无回归。
+
+**未做（下一轮）**：`read_file` 仍只有 `max_chars` 读头部、`list_dir` 仍无 `offset`、无 `edit_file`/`grep`——属 P0-3；原生 FC 与并行 `tool_calls` 属 P0-2。
+
+**回滚**：`deepbuddy.py.bak-toolargs-20261125`、`agent_loop.py.bak-toolargs-20261125`（新增文件直接删）。
+

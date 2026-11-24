@@ -14,6 +14,7 @@ DeepBuddy · 统一 agent 循环（架构 P4）
 import json
 
 import ctx_budget  # 同目录：token 预算 + 工具对安全裁剪 + 结果剪枝
+import tool_args   # 同目录：参数别名归一 + 类型强转 + 缺参报错
 
 __all__ = ["AgentLoop", "AgentConfig", "extract_json"]
 
@@ -152,6 +153,12 @@ class AgentLoop(object):
         if not self.registry.has(tool):
             self._emit("tool", tool=tool, ok=False)
             return "错误：不存在工具 %r" % tool
+
+        # 参数层：别名归一 + 类型强转 + 缺参/未知参数报错（安全门之前）
+        args, arg_err = tool_args.normalize(tool, args)
+        if arg_err:
+            self._emit("tool", tool=tool, ok=False)
+            return arg_err
 
         # ask 模式：只读白名单
         if self.cfg.mode == "ask" and tool not in READ_ONLY:

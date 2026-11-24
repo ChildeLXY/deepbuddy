@@ -28,6 +28,7 @@ if _HERE_DIR not in sys.path:
     sys.path.insert(0, _HERE_DIR)
 import cmd_guard  # 语义安全门（同目录，无第三方依赖）
 import ctx_budget  # 上下文预算层：token 计量 / 工具对安全裁剪 / 结果剪枝
+import tool_args  # 参数层：别名归一 / 类型强转 / 缺参·未知参数报错
 import sandbox_policy  # 执行边界三档（read-only / workspace-write / full-access）
 
 import webview
@@ -2094,6 +2095,20 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
                           "或用 finish 直接回答。" % tool)
                 _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
             else:
+                # 参数层（P0-1）：别名归一（file_path/dir/cmd/script…）+ 类型强转
+                # + 缺参/未知参数报错。必须排在安全门之前——否则 {"cmd":"format c:"}
+                # 这种别名写法会绕过 cmd_guard（它只认 command），闸等于没关。
+                raw_args = args
+                args, arg_err = tool_args.normalize(tool, args)
+                if arg_err:
+                    result = arg_err
+                    _emit(tid, "tool", tool=tool, args=_brief(tool, raw_args), ok=False)
+                    _emit(tid, "result", tool=tool, text=result, truncated=False)
+                    messages.append({"role": "assistant",
+                                     "content": json.dumps(obj, ensure_ascii=False)})
+                    messages.append({"role": "user",
+                                     "content": "【工具 %s 的执行结果】\n%s" % (tool, result)})
+                    continue
                 # 破坏性命令确认门（AutoClaw 的 destructive-command gate）：
                 # danger 直接硬拦（灾难性动作不该给「允许」按钮）；confirm 才问用户。
                 lv, why = _tool_guard(tool, args)
