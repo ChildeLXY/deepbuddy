@@ -28,7 +28,7 @@ READ_ONLY = ("list_dir", "read_file", "grep", "glob", "web_search",
 
 # 工具描述：一行一个，进 schema 用。写得比散文短，省 token 也够模型判断。
 TOOL_DESC = {
-    "list_dir": "列出目录内容（含条目大小）。",
+    "list_dir": "列出目录内容（含条目大小）；大目录用 offset/limit 分页，一次别全要。",
     "read_file": "读取文本文件：默认读头部，也可用 offset/limit 按行区间读。",
     "write_file": "覆盖写入文本文件；已存在时自动备份为 .dbak。",
     "append_file": "在文本文件末尾追加内容。",
@@ -54,8 +54,8 @@ TOOL_DESC = {
 PARAM_DESC = {
     "path": "绝对或相对路径（相对路径按工作目录解析）",
     "max_chars": "最多读/取多少个字符",
-    "offset": "从第几行开始读（行号从 1 起）",
-    "limit": "读多少行（配合 offset 用）",
+    "offset": "起始位置：读文件时是行号（从 1 起），列目录时是条目序号（从 0 起）",
+    "limit": "返回多少条/行（配合 offset 用）",
     "old_string": "要被替换的原文，必须与文件内容逐字符一致（含缩进），且在文件里唯一",
     "new_string": "替换成的新文本；允许为空字符串（等于删除这段）",
     "replace_all": "true 时替换所有出现位置；默认只替换唯一的那一处",
@@ -133,22 +133,30 @@ def schema_of(tool):
     return {"type": "function", "function": fn}
 
 
-def schema_for(mode="agent"):
+def schema_for(mode="agent", names=None, extra=None):
     """按模式给工具子集：ask 只发只读，plan 多一个 propose_plan。
 
     这不是为了省 token 而省——ask 模式下模型看不到写类工具，就不会去试，
     比「试了被拦下再解释」省一整轮。
+
+    @param names: 允许出现的工具名（来自注册表，已扣掉 disabled_tools）；
+                  默认按 tool_args.SPECS 全集。
+    @param extra: 额外 schema（MCP 等外部工具，已是完整 {"type":"function"} 结构）。
     """
+    base = list(names) if names is not None else list(tool_args.SPECS)
     if mode == "ask":
-        names = list(READ_ONLY)
+        allowed = [n for n in base if n in READ_ONLY] + ["finish"]
     elif mode == "plan":
-        names = [n for n in tool_args.SPECS] + ["propose_plan", "plan", "check", "finish"]
+        allowed = base + ["propose_plan", "plan", "check", "finish"]
     else:
-        names = [n for n in tool_args.SPECS] + ["plan", "check", "finish"]
+        allowed = base + ["plan", "check", "finish"]
     out = []
-    for n in names:
+    for n in allowed:
         s = schema_of(n)
         if s:
+            out.append(s)
+    for s in (extra or []):
+        if isinstance(s, dict) and s.get("function", {}).get("name"):
             out.append(s)
     return out
 

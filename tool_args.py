@@ -54,8 +54,13 @@ def _p(aliases, type_, required, default=_MISSING, desc=""):
 # 13 个真实工具的参数契约（与 deepbuddy.TOOLS 一一对应）
 SPECS = {
     "list_dir": {
-        "usage": '{"path":"D:\\\\资料"}',
-        "params": {"path": _p(PATH_ALIASES, TYPE_PATH, False, ".")},
+        "usage": '{"path":"D:\\\\资料","offset":0,"limit":50}',
+        "params": {
+            "path": _p(PATH_ALIASES, TYPE_PATH, False, "."),
+            # 大目录分页（P2）：offset 是条目序号，不是行号
+            "offset": _p(["offset", "start", "skip", "from"], TYPE_INT, False, 0),
+            "limit": _p(["limit", "max", "count", "num", "top"], TYPE_INT, False, 200),
+        },
     },
     "read_file": {
         "usage": '{"path":"D:\\\\资料\\\\a.txt","offset":101,"limit":80}',
