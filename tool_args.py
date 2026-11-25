@@ -63,7 +63,8 @@ SPECS = {
         },
     },
     "read_file": {
-        "usage": '{"path":"D:\\\\资料\\\\a.txt","offset":101,"limit":80}',
+        "usage": '{"path":"D:\\\\资料\\\\a.txt","offset":101,"limit":80}  或  '
+                 '{"path":"D:\\\\big.json","start_char":100000,"max_chars":8000}',
         "params": {
             "path": _p(PATH_ALIASES, TYPE_PATH, True),
             "max_chars": _p(["max_chars", "limit_chars", "chars", "max_length"],
@@ -73,6 +74,9 @@ SPECS = {
                          TYPE_INT, False, 0),
             "limit": _p(["limit", "lines", "line_count", "num_lines", "count"],
                         TYPE_INT, False, 0),
+            # 字符续读（P2 收尾）：单行超长文件（压缩后的 JSON/日志）按字符位置接着读
+            "start_char": _p(["start_char", "char_offset", "from_char", "char_pos",
+                              "pos"], TYPE_INT, False, 0),
         },
     },
     "edit_file": {
@@ -94,6 +98,8 @@ SPECS = {
             "path": _p(PATH_ALIASES, TYPE_PATH, False, "."),
             "glob": _p(["glob", "filter", "include", "file_pattern"], TYPE_STR, False, ""),
             "max_results": _p(["max_results", "limit", "max", "top"], TYPE_INT, False, 50),
+            # 结果分页（P2 收尾）：跳过前 N 处命中，配合 max_results 往后翻
+            "offset": _p(["offset", "skip", "from_hit", "start_hit"], TYPE_INT, False, 0),
             "ignore_case": _p(["ignore_case", "case_insensitive", "icase"],
                               TYPE_BOOL, False, False),
         },

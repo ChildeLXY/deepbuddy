@@ -417,7 +417,7 @@ P0-2 当时为了不互相踩，把同一轮的 N 个调用全部串行。现在
 | `agent_protocol` | auto / native / json | 强制工具调用协议 |
 | `agent_engine` | native / loop | 外层循环实现（loop 仅用于 A/B） |
 | `disabled_tools` | 工具名数组 | 关掉某些工具（schema 不发、调用被拒） |
-| `mcp_servers` | `{name: {command|url, env, cwd, timeout, read_only}}` | MCP 服务器 |
+| `mcp_servers` | `{name: {command|url, env, cwd, timeout, read_only, stream}}` | MCP 服务器；`stream=false` 关 GET 长连接 |
 | `scan_skip_dirs` / `scan_skip_dirs_add` | 字符串数组 | grep/glob 跳过目录 |
 | `scan_max_file_mb` / `scan_max_files` | 数字 | grep/glob 扫描上限 |
 
@@ -444,3 +444,35 @@ P0-2 当时为了不互相踩，把同一轮的 N 个调用全部串行。现在
 
 
 
+
+## 十一、第十节遗留的五项（全部落地）
+
+| 项 | 之前的坑 | 现在怎么做 | 落到哪 |
+|---|---|---|---|
+| MCP resources / prompts | 只认 `tools/*`，服务器给了资源也看不到 | 按握手 `capabilities` 合成 `mcp__<srv>__list_resources`、`mcp__<srv>__read_resource`，每个提示词模板一个 `mcp__<srv>__prompt__<name>`；`resources/list` 为空但声明了能力时照样发工具（官方 filesystem 服务器就是这种） | `mcp_client.py` `resource_items/prompt_items`、`McpManager.tools/call` |
+| MCP GET 长连接 | 服务器推 `list_changed` 没人接 | `McpHttpServer.start_stream()` 开 `GET text/event-stream`，按 SSE 收通知；收到 `*_list_changed` 置 `changed`，下次取 schema 自动刷新；GET 405/404 静默放弃 | `McpHttpServer._stream_loop/_on_notification`、`Manager.tools` 的 stale 检查 |
+| loop 引擎协议 | 只会 JSON 文本协议，慢一个数量级 | `AgentConfig(protocol="native")`：`run()` 带 `fc.schema_for` 的 tools、用 `normalize_calls/assistant_turn/tool_turn` 组织历史；`_LoopRouter.chat(tools=…)` 透传 | `agent_loop.py`、`deepbuddy.py::_run_loop_engine` |
+| 写类真并发 | 只读能并发，写只能排队 | `_BATCH_WRITE_TOOLS` + `_batch_kind(tool,mode,args,pol)`：只有 `sandbox_policy.check_write` 允许、且**路径不同**的写才进同一批；同路径/需确认/shell/python/协议动作一律串行；`_exec_batch` 4 线程按序回灌 | `deepbuddy.py` |
+| read_file 字符续读 | 单行几 MB 的文件按行读不动 | `start_char`（别名 char_offset/from_char/pos）：64KB 块跳过前 N 字符再读 `max_chars`，不整载入；越界给「超过文件长度」，尾巴给下一次 `start_char` | `deepbuddy.py::_read_char_range` |
+| grep 分页 | 超过 `max_results` 只提示不翻页 | `offset` 跳过前 N 处命中，头里写「跳过前 N 处，本次 M 处」，尾巴给下一页 `offset`；offset 超总数单独提示 | `deepbuddy.py::tool_grep` |
+
+### 实测（真机）
+
+| 场景 | 结果 |
+|---|---|
+| loop 引擎（Ollama `ds-v4pro-q35-9b-vision`，读文档前 30 行并回答标题） | **20.6s**，read_file 一次，答案正确（第十节时同一任务是 55.5s，冷启 377s） |
+| 官方 `@modelcontextprotocol/server-filesystem` | 16 个工具 + 2 个资源工具（共 18），`tools()` 2.9s；`read_resource` 读出 21014 字符正文；`list_resources` 该服务器合法返回空，工具仍然可用 |
+| 同路径两次写（Barrier 检测） | 串行：先跑的那个拿到「屏障未满足」；换回真工具后同路径写入结果确定 |
+
+### 测试
+
+| 套件 | 断言 | 新增覆盖 |
+|---|---|---|
+| `test_mcp.py` | 32 → 44 | resources/prompts 合成、缺失 uri 报错、blob 不当文本、prompt 渲染、ask 里资源工具只读 |
+| `test_mcp_http.py` | 18 → 21 | GET 长连接收 `list_changed`、通知记录、GET 带会话 id |
+| `test_agent_engine.py` | 22 → 29 | loop 发 tools schema、system prompt 不再要求 JSON、原生并行 tool_calls 按 id 回灌 |
+| `test_parallel_tools.py` | 16 → 22 | `_batch_kind` 判定表、不同路径真并发、同路径强制串行 |
+| `test_p2_misc.py` | 36 → 47 | `start_char` 起读/续读/越界、grep 三页翻页与越界提示 |
+| 其余 20 套 | 不变 | 全量 **25 套件 exit=0** |
+
+**回滚**：`git revert` 本次提交即可；`mcp_servers.<name>.stream=false` 关掉 GET 长连接；`agent_engine` 删掉回默认原生循环；`_BATCH_WRITE_TOOLS` 清空即写操作全部串行。

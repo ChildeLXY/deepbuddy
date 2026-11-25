@@ -29,7 +29,8 @@ READ_ONLY = ("list_dir", "read_file", "grep", "glob", "web_search",
 # 工具描述：一行一个，进 schema 用。写得比散文短，省 token 也够模型判断。
 TOOL_DESC = {
     "list_dir": "列出目录内容（含条目大小）；大目录用 offset/limit 分页，一次别全要。",
-    "read_file": "读取文本文件：默认读头部，也可用 offset/limit 按行区间读。",
+    "read_file": "读取文本文件：默认读头部；可用 offset/limit 按行区间读，"
+                 "或 start_char/max_chars 按字符续读超长单行文件。",
     "write_file": "覆盖写入文本文件；已存在时自动备份为 .dbak。",
     "append_file": "在文本文件末尾追加内容。",
     "edit_file": "精确替换文件里的一段文本（改一行用这个，别重写整个文件）。",
@@ -54,8 +55,10 @@ TOOL_DESC = {
 PARAM_DESC = {
     "path": "绝对或相对路径（相对路径按工作目录解析）",
     "max_chars": "最多读/取多少个字符",
-    "offset": "起始位置：读文件时是行号（从 1 起），列目录时是条目序号（从 0 起）",
+    "offset": "起始位置：读文件时是行号（从 1 起），列目录时是条目序号（从 0 起），"
+              "grep 时是跳过前 N 处命中",
     "limit": "返回多少条/行（配合 offset 用）",
+    "start_char": "从第几个字符开始读（用于超长单行文件续读，从 0 起）",
     "old_string": "要被替换的原文，必须与文件内容逐字符一致（含缩进），且在文件里唯一",
     "new_string": "替换成的新文本；允许为空字符串（等于删除这段）",
     "replace_all": "true 时替换所有出现位置；默认只替换唯一的那一处",

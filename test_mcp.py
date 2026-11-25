@@ -69,10 +69,40 @@ for line in sys.stdin:
     i = msg["id"]; m = msg.get("method"); p = msg.get("params") or {}
     if m == "initialize":
         send({"jsonrpc": "2.0", "id": i, "result": {
-            "protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
+            "protocolVersion": "2024-11-05",
+            "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
             "serverInfo": {"name": "fake", "version": "0.1"}}})
     elif m == "tools/list":
         send({"jsonrpc": "2.0", "id": i, "result": {"tools": TOOLS}})
+    elif m == "resources/list":
+        send({"jsonrpc": "2.0", "id": i, "result": {"resources": [
+            {"uri": "file:///note.md", "name": "笔记", "mimeType": "text/markdown"},
+            {"uri": "file:///bin.dat", "name": "二进制", "mimeType": "application/octet-stream"}]}})
+    elif m == "resources/read":
+        u = str(p.get("uri") or "")
+        if u == "file:///note.md":
+            send({"jsonrpc": "2.0", "id": i, "result": {"contents": [
+                {"uri": u, "mimeType": "text/markdown", "text": "# 笔记正文"}]}})
+        elif u == "file:///bin.dat":
+            send({"jsonrpc": "2.0", "id": i, "result": {"contents": [
+                {"uri": u, "mimeType": "application/octet-stream", "blob": "AAECAw=="}]}})
+        else:
+            send({"jsonrpc": "2.0", "id": i, "error": {"code": -32002,
+                                                        "message": "no resource"}})
+    elif m == "prompts/list":
+        send({"jsonrpc": "2.0", "id": i, "result": {"prompts": [
+            {"name": "summarize", "description": "总结一段文本",
+             "arguments": [{"name": "text", "description": "要总结的内容"}]}]}})
+    elif m == "prompts/get":
+        n = p.get("name"); a = p.get("arguments") or {}
+        if n == "summarize":
+            send({"jsonrpc": "2.0", "id": i, "result": {
+                "description": "总结",
+                "messages": [{"role": "user", "content": {
+                    "type": "text", "text": "请总结：" + str(a.get("text", ""))}}]}})
+        else:
+            send({"jsonrpc": "2.0", "id": i, "error": {"code": -32602,
+                                                        "message": "no prompt"}})
     elif m == "tools/call":
         n = p.get("name"); a = p.get("arguments") or {}
         if n == "echo":
@@ -164,7 +194,7 @@ def main():
     try:
         got = mgr.tools()
         by = {t["tool"]: t for t in got}
-        check(set(by) == {"echo", "write_marker", "boom", "sleepy"}, "manager 汇总工具")
+        check(set(by) >= {"echo", "write_marker", "boom", "sleepy"}, "manager 汇总工具")
         check(by["echo"]["full_name"] == "mcp__fake__echo", "工具名带服务器名字空间")
         check(by["echo"]["read_only"] is True, "readOnlyHint 被认成只读")
         check(by["write_marker"]["read_only"] is False, "无标注的默认不是只读")
@@ -174,6 +204,34 @@ def main():
               "名字解析")
         check(mcp_client.parse_full_name("read_file") == (None, None),
               "普通工具名不误判")
+
+        print("C2. resources / prompts 合成为工具")
+        check("list_resources" in by and "read_resource" in by, "资源工具已合成")
+        check("prompt__summarize" in by, "提示词模板合成为一个工具")
+        check(by["read_resource"]["read_only"] is True, "资源读取是只读")
+        check(by["read_resource"]["inputSchema"]["required"] == ["uri"],
+              "read_resource 声明 uri 必填")
+        check(by["prompt__summarize"]["inputSchema"]["properties"].get("text"),
+              "提示词参数转成 schema 字段")
+        check(mgr.call("mcp__fake__list_resources").startswith("资源 2 个"),
+              "list_resources 有内容")
+        check(mgr.call("mcp__fake__read_resource", {"uri": "file:///note.md"})
+              == "# 笔记正文", "read_resource 读出正文")
+        check("二进制资源" in mgr.call("mcp__fake__read_resource",
+                                      {"uri": "file:///bin.dat"}),
+              "blob 资源不会当文本硬塞")
+        check(mgr.call("mcp__fake__prompt__summarize", {"text": "abc"}) == "请总结：abc",
+              "prompt 模板渲染结果可用")
+        try:
+            mgr.call("mcp__fake__read_resource", {})
+            check(False, "缺 uri 应报错")
+        except mcp_client.McpError as e:
+            check("uri" in str(e), "缺 uri 给可读错误")
+        try:
+            mgr.call("mcp__fake__read_resource", {"uri": "file:///nope"})
+            check(False, "不存在的资源应报错")
+        except mcp_client.McpError as e:
+            check("no resource" in str(e), "服务器错误透传")
     finally:
         mgr.close_all()
 
@@ -233,6 +291,7 @@ def main():
     print("G. ask 模式只放只读的 MCP 工具")
     names_ask = [t["function"]["name"] for t in db._schema_now("ask")]
     check("mcp__fake__echo" in names_ask, "只读的 MCP 工具出现在 ask schema")
+    check("mcp__fake__list_resources" in names_ask, "资源工具也是只读，ask 可见")
     check("mcp__fake__write_marker" not in names_ask, "写类 MCP 工具被挡在 ask 之外")
     names_agent = [t["function"]["name"] for t in db._schema_now("agent")]
     check("mcp__fake__write_marker" in names_agent, "agent 模式能看到写类 MCP 工具")

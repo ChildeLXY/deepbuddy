@@ -72,6 +72,62 @@ def schema_from_mcp(name, description, input_schema):
                          "parameters": params}}
 
 
+def _resource_list_text(res):
+    items = (res or {}).get("resources") if isinstance(res, dict) else None
+    if not isinstance(items, list) or not items:
+        return ("（服务器没有列出资源；如果你知道 file:// 之类的 uri，"
+                "可以直接用 read_resource 读）")
+    rows = []
+    for r in items[:50]:
+        if not isinstance(r, dict):
+            continue
+        rows.append("- %s（%s，%s）" % (r.get("uri"), r.get("name") or "未命名",
+                                       r.get("mimeType") or "未知类型"))
+    return "资源 %d 个：\n%s" % (len(items), "\n".join(rows))
+
+
+def _resource_read_text(res):
+    contents = (res or {}).get("contents") if isinstance(res, dict) else None
+    parts = []
+    if isinstance(contents, list):
+        for c in contents:
+            if not isinstance(c, dict):
+                continue
+            if c.get("text") is not None:
+                parts.append(str(c["text"]))
+            elif c.get("blob") is not None:
+                parts.append("[二进制资源 %s，%d 字节 base64]"
+                             % (c.get("uri"), len(str(c["blob"]))))
+    return "\n".join(parts) or "（资源没有可读内容）"
+
+
+def _prompt_list_text(res):
+    items = (res or {}).get("prompts") if isinstance(res, dict) else None
+    if not isinstance(items, list) or not items:
+        return "（这个服务器没有提供提示词模板）"
+    rows = []
+    for p in items[:50]:
+        if not isinstance(p, dict):
+            continue
+        args = [a.get("name") for a in (p.get("arguments") or []) if isinstance(a, dict)]
+        rows.append("- %s：%s%s" % (p.get("name"), (p.get("description") or "")[:80],
+                                   "（参数：%s）" % "、".join(args) if args else ""))
+    return "提示词模板 %d 个：\n%s" % (len(items), "\n".join(rows))
+
+
+def _prompt_get_text(res):
+    msgs = (res or {}).get("messages") if isinstance(res, dict) else None
+    parts = []
+    if isinstance(msgs, list):
+        for m in msgs:
+            if not isinstance(m, dict):
+                continue
+            c = m.get("content")
+            if isinstance(c, dict) and c.get("text") is not None:
+                parts.append(str(c["text"]))
+    return "\n".join(parts) or "（模板没有渲染出内容）"
+
+
 def _flatten_call_result(res):
     """tools/call 的 result → 给模型看的文本（两种传输共用）。"""
     parts = []
@@ -121,6 +177,8 @@ class McpServer(object):
         self._dead = False
         self.stderr_tail = []
         self.tools = []
+        self.info = None
+        self.caps = {}
 
     # ------------------------------------------------------------ 生命周期
     def start(self):
@@ -155,6 +213,7 @@ class McpServer(object):
             raise
         self.notify("notifications/initialized", {})
         self.info = res.get("serverInfo") if isinstance(res, dict) else None
+        self.caps = (res.get("capabilities") or {}) if isinstance(res, dict) else {}
         return self
 
     def close(self):
@@ -275,6 +334,42 @@ class McpServer(object):
                            timeout=timeout)
         return _flatten_call_result(res)
 
+    # -------------------------------------------------- resources / prompts
+    def list_resources(self):
+        return _resource_list_text(self.request("resources/list", {}))
+
+    def read_resource(self, uri):
+        return _resource_read_text(self.request("resources/read", {"uri": str(uri)}))
+
+    def list_prompts(self):
+        return _prompt_list_text(self.request("prompts/list", {}))
+
+    def get_prompt(self, name, args=None):
+        res = self.request("prompts/get", {"name": name, "arguments": args or {}})
+        return _prompt_get_text(res)
+
+    def resource_items(self):
+        cached = getattr(self, "_res_cache", None)
+        if cached is not None:
+            return cached
+        try:
+            res = self.request("resources/list", {})
+            self._res_cache = res.get("resources") if isinstance(res, dict) else []
+        except McpError:
+            self._res_cache = []
+        return self._res_cache
+
+    def prompt_items(self):
+        cached = getattr(self, "_prompt_cache", None)
+        if cached is not None:
+            return cached
+        try:
+            res = self.request("prompts/list", {})
+            self._prompt_cache = res.get("prompts") if isinstance(res, dict) else []
+        except McpError:
+            self._prompt_cache = []
+        return self._prompt_cache
+
 
 class McpHttpServer(object):
     """MCP Streamable HTTP 传输（POST JSON-RPC；响应可以是 JSON 或 SSE）。
@@ -294,8 +389,12 @@ class McpHttpServer(object):
         self.started = False
         self.info = None
         self.tools = []
+        self.caps = {}
         self._next_id = 0
         self._lock = threading.Lock()
+        self.notifications = []
+        self.changed = False
+        self._stream_thread = None
 
     def start(self):
         with self._lock:
@@ -313,6 +412,7 @@ class McpHttpServer(object):
                     raise McpError("initialize 失败：%s"
                                    % (m["error"].get("message") or m["error"]))
                 self.info = (m.get("result") or {}).get("serverInfo")
+                self.caps = (m.get("result") or {}).get("capabilities") or {}
                 break
         self.session_id = hdrs.get("mcp-session-id") or hdrs.get("Mcp-Session-Id")
         self.started = True
@@ -324,6 +424,54 @@ class McpHttpServer(object):
 
     def alive(self):
         return self.started
+
+    # ------------------------------------------- GET 长连接（服务端推送）
+    def start_stream(self):
+        """开一条 GET text/event-stream 长连接，收 list_changed 这类通知。
+
+        服务器不支持 GET（405/404）就安静放弃：这只是增量能力，不能影响
+        initialize/tools 主流程。线程是 daemon，close() 后自己退出。
+        """
+        if self._stream_thread and self._stream_thread.is_alive():
+            return
+        self._stream_thread = threading.Thread(target=self._stream_loop,
+                                               daemon=True)
+        self._stream_thread.start()
+
+    def _stream_loop(self):
+        headers = {"Accept": "text/event-stream"}
+        headers.update(self.headers)
+        if self.session_id:
+            headers["Mcp-Session-Id"] = self.session_id
+        try:
+            req = urllib.request.Request(self.url, headers=headers, method="GET")
+            with urllib.request.urlopen(req, timeout=300) as r:
+                data = []
+                for raw in r:
+                    if not self.started:
+                        break
+                    line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                    if line.startswith("data:"):
+                        data.append(line[5:].lstrip())
+                    elif line == "":
+                        if data:
+                            try:
+                                self._on_notification(json.loads("\n".join(data)))
+                            except Exception:
+                                pass
+                            data = []
+        except Exception:
+            return          # 不支持 GET / 网络断开，都不致命
+
+    def _on_notification(self, msg):
+        if not isinstance(msg, dict):
+            return
+        method = str(msg.get("method") or "")
+        self.notifications.append(method)
+        if len(self.notifications) > 50:
+            del self.notifications[:-50]
+        if "list_changed" in method:
+            self.changed = True
 
     def close(self):
         self.started = False
@@ -398,6 +546,42 @@ class McpHttpServer(object):
                            timeout=timeout)
         return _flatten_call_result(res)
 
+    # -------------------------------------------------- resources / prompts
+    def list_resources(self):
+        return _resource_list_text(self.request("resources/list", {}))
+
+    def read_resource(self, uri):
+        return _resource_read_text(self.request("resources/read", {"uri": str(uri)}))
+
+    def list_prompts(self):
+        return _prompt_list_text(self.request("prompts/list", {}))
+
+    def get_prompt(self, name, args=None):
+        res = self.request("prompts/get", {"name": name, "arguments": args or {}})
+        return _prompt_get_text(res)
+
+    def resource_items(self):
+        cached = getattr(self, "_res_cache", None)
+        if cached is not None:
+            return cached
+        try:
+            res = self.request("resources/list", {})
+            self._res_cache = res.get("resources") if isinstance(res, dict) else []
+        except McpError:
+            self._res_cache = []
+        return self._res_cache
+
+    def prompt_items(self):
+        cached = getattr(self, "_prompt_cache", None)
+        if cached is not None:
+            return cached
+        try:
+            res = self.request("prompts/list", {})
+            self._prompt_cache = res.get("prompts") if isinstance(res, dict) else []
+        except McpError:
+            self._prompt_cache = []
+        return self._prompt_cache
+
 
 def _parse_sse(text):
     """把 SSE 响应解析成消息列表（data: 行可能是多行拼接的一段 JSON）。"""
@@ -462,6 +646,8 @@ class McpManager(object):
                                % name)
             try:
                 srv.start()
+                if isinstance(srv, McpHttpServer) and cfg.get("stream", True):
+                    srv.start_stream()
             except McpError as e:
                 self.errors[name] = str(e)
                 raise
@@ -470,10 +656,22 @@ class McpManager(object):
             return srv
 
     def tools(self, refresh=False):
-        """→ [{full_name, server, tool, description, inputSchema, read_only}]"""
+        """→ [{full_name, server, tool, description, inputSchema, read_only}]
+
+        除了 tools/list 里的工具，还会把 resources / prompts 合成为普通工具：
+        ``mcp__<srv>__list_resources``、``mcp__<srv>__read_resource``，
+        以及每个提示词模板一个 ``mcp__<srv>__prompt__<name>``。服务器没声明
+        这些能力时自动跳过（不加幽灵工具）。
+        """
         with self._lock:
             if self._tools is not None and not refresh:
-                return self._tools
+                stale = [s for s in self.servers.values()
+                         if isinstance(s, McpHttpServer) and s.changed]
+                if not stale:
+                    return self._tools
+            for s in list(self.servers.values()):
+                if isinstance(s, McpHttpServer) and s.changed:
+                    s.changed = False
         out = []
         for name in self.enabled_names():
             cfg = self.servers_cfg.get(name) or {}
@@ -496,6 +694,37 @@ class McpManager(object):
                     "inputSchema": t.get("inputSchema") or {},
                     "read_only": ro,
                 })
+            # 资源/提示词：以握手声明的 capabilities 为准（resources/list 可能
+            # 合法地返回空列表，但 resources/read 仍然可用，不能因此不发工具）
+            caps = getattr(srv, "caps", {}) or {}
+            if caps.get("resources") or srv.resource_items():
+                out.append({"full_name": full_name(name, "list_resources"),
+                            "server": name, "tool": "list_resources",
+                            "description": "列出 MCP 服务器 %s 暴露的资源" % name,
+                            "inputSchema": {"type": "object", "properties": {}},
+                            "read_only": True})
+                out.append({"full_name": full_name(name, "read_resource"),
+                            "server": name, "tool": "read_resource",
+                            "description": "按 uri 读取 MCP 服务器 %s 的资源内容" % name,
+                            "inputSchema": {"type": "object",
+                                            "properties": {"uri": {"type": "string"}},
+                                            "required": ["uri"]},
+                            "read_only": True})
+            for p in srv.prompt_items():
+                if not isinstance(p, dict) or not p.get("name"):
+                    continue
+                props = {}
+                for a in (p.get("arguments") or []):
+                    if isinstance(a, dict) and a.get("name"):
+                        props[str(a["name"])] = {"type": "string",
+                                                 "description": str(a.get("description") or "")}
+                out.append({
+                    "full_name": full_name(name, "prompt__" + str(p["name"])),
+                    "server": name, "tool": "prompt__" + str(p["name"]),
+                    "description": "MCP 提示词模板 %s：%s"
+                                   % (p["name"], (p.get("description") or "")[:100]),
+                    "inputSchema": {"type": "object", "properties": props},
+                    "read_only": True})
         with self._lock:
             self._tools = out
         return out
@@ -506,7 +735,7 @@ class McpManager(object):
                 return t["read_only"]
         return False
 
-    def call(self, name, arguments=None):
+    def call(self, name, arguments=None, timeout=CALL_TIMEOUT):
         server, tool = parse_full_name(name)
         if not server:
             raise McpError("不是 MCP 工具名：%s" % name)
@@ -515,7 +744,17 @@ class McpManager(object):
         if server not in self.enabled_names():
             raise McpError("MCP 服务器 %r 已被配置为 disabled" % server)
         srv = self.ensure(server)
-        return srv.call_tool(tool, arguments or {})
+        args = arguments if isinstance(arguments, dict) else {}
+        if tool == "list_resources":
+            return srv.list_resources()
+        if tool == "read_resource":
+            uri = str(args.get("uri") or "").strip()
+            if not uri:
+                raise McpError("read_resource 需要 uri")
+            return srv.read_resource(uri)
+        if tool.startswith("prompt__"):
+            return srv.get_prompt(tool[len("prompt__"):], args)
+        return srv.call_tool(tool, args, timeout=timeout)
 
     def describe(self):
         rows = []

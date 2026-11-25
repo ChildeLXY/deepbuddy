@@ -69,6 +69,7 @@ def main():
         json.dump({}, f)
     db._REGISTRY = None
     db._REGISTRY_KEY = None
+    pol = db.sandbox_policy.resolve("workspace-write", db.WORK_DIR, [])
 
     barrier = threading.Barrier(2, timeout=4)
 
@@ -114,12 +115,21 @@ def main():
         check(all(m.get("name") == "slow_probe" for m in tool_msgs), "tool 消息带工具名")
 
         print("C. 写类/执行类不进并发批次")
-        check(db._parallel_safe("read_file", "agent") is True, "read_file 可并发")
-        check(db._parallel_safe("grep", "agent") is True, "grep 可并发")
-        check(db._parallel_safe("write_file", "agent") is False, "write_file 不进并发")
-        check(db._parallel_safe("run_shell", "agent") is False, "run_shell 不进并发")
-        check(db._parallel_safe("edit_file", "agent") is False, "edit_file 不进并发")
-        check(db._parallel_safe("finish", "agent") is False, "finish 不进并发")
+        check(db._batch_kind("read_file", "agent", {"path": db.CONFIG_PATH}, pol) == "read",
+              "read_file 是读批次")
+        check(db._batch_kind("grep", "agent", {"pattern": "x"}, pol) == "read",
+              "grep 是读批次")
+        check(db._batch_kind("run_shell", "agent", {"command": "dir"}, pol) is None,
+              "run_shell 串行")
+        check(db._batch_kind("run_python", "agent", {"code": "print(1)"}, pol) is None,
+              "run_python 串行")
+        check(db._batch_kind("finish", "agent", {}, pol) is None, "finish 串行")
+        inside = os.path.join(tmp, "inside.txt")
+        check(db._batch_kind("write_file", "agent", {"path": inside}, pol) == "write",
+              "工作区内写文件可进写批次")
+        check(db._batch_kind("write_file", "agent",
+                             {"path": "C:\\Windows\\nope.txt"}, pol) is None,
+              "工作区外写需要确认 → 串行")
 
         print("D. 只读 + 写类混合时，写类仍然按顺序单跑")
         marker = os.path.join(tmp, "mixed.txt")
@@ -140,6 +150,72 @@ def main():
             check(open(marker, encoding="utf-8").read() == "mixed", "内容正确")
         # 写完之后读到的必须是新内容（顺序没乱）
         check(any(t.strip() == "mixed" for t in texts), "后面的 read_file 读到刚写的内容")
+
+        print("E. 不同路径的写文件也能并发；同一路径强制串行")
+        real_write = db.TOOLS["write_file"]
+        bw = threading.Barrier(2, timeout=4)
+
+        def slow_write(args):
+            try:
+                bw.wait()
+            except Exception:
+                return "写屏障未满足（说明这次是串行执行的）"
+            return real_write(args)
+
+        db.TOOLS["write_file"] = slow_write
+        db._REGISTRY = None
+        db._REGISTRY_KEY = None
+        p1 = os.path.join(tmp, "w1.txt")
+        p2 = os.path.join(tmp, "w2.txt")
+        script = Script([
+            native([call("a1", "write_file", {"path": p1, "content": "one"}),
+                    call("a2", "write_file", {"path": p2, "content": "two"})]),
+            native([call("a3", "finish", {"answer": "两个都写了"})]),
+        ])
+        db.chat = script
+        tid = db._new_task()
+        db.run_task(tid, "写两个文件", "stub#cpp", None, "agent")
+        texts = [str(e.get("text")) for e in db.TASKS[tid]["events"]
+                 if e.get("kind") == "result"]
+        check(all("写屏障未满足" not in t for t in texts), "不同路径的两次写是并发的")
+        check(os.path.isfile(p1) and os.path.isfile(p2), "两个文件都落盘")
+        if os.path.isfile(p1) and os.path.isfile(p2):
+            check(open(p1, encoding="utf-8").read() == "one"
+                  and open(p2, encoding="utf-8").read() == "two", "内容各归各的")
+
+        bw2 = threading.Barrier(2, timeout=3)
+
+        def slow_write2(args):
+            try:
+                bw2.wait()
+            except Exception:
+                return "写屏障未满足（说明这次是串行执行的）"
+            return real_write(args)
+
+        db.TOOLS["write_file"] = slow_write2
+        db._REGISTRY = None
+        db._REGISTRY_KEY = None
+        p3 = os.path.join(tmp, "same.txt")
+        script = Script([
+            native([call("b1", "write_file", {"path": p3, "content": "aaa"}),
+                    call("b2", "write_file", {"path": p3, "content": "bbb"})]),
+            native([call("b3", "finish", {"answer": "同路径两次"})]),
+        ])
+        db.chat = script
+        tid = db._new_task()
+        db.run_task(tid, "同一文件写两次", "stub#cpp", None, "agent")
+        texts = [str(e.get("text")) for e in db.TASKS[tid]["events"]
+                 if e.get("kind") == "result"]
+        check(any("写屏障未满足" in t for t in texts), "同一路径的写被拆开串行执行")
+        # 串行判定用屏障会把两次调用都弄失败（第一次超时后屏障就坏了），
+        # 所以这里换回真工具，确认同一路径最终能正常写入、结果是确定的。
+        db.TOOLS["write_file"] = real_write
+        db._REGISTRY = None
+        db._REGISTRY_KEY = None
+        t2 = db._new_task()
+        db._exec_tool(t2, "write_file", {"path": p3, "content": "bbb"}, "agent", pol)
+        check(os.path.isfile(p3) and open(p3, encoding="utf-8").read() == "bbb",
+              "同一路径最终内容确定（不会被两次并发互相盖）")
     finally:
         db.TOOLS.pop("slow_probe", None)
         db.READ_ONLY_TOOLS.discard("slow_probe")

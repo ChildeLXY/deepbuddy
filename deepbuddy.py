@@ -1201,6 +1201,9 @@ def tool_read_file(args):
     line_limit = int(args.get("limit") or 0)
     if offset > 0 or line_limit > 0:
         return _read_line_range(p, offset or 1, line_limit or 400, limit)
+    start_char = int(args.get("start_char") or 0)
+    if start_char > 0:
+        return _read_char_range(p, start_char, limit)
     try:
         size = os.path.getsize(p)
         # 流式读头部：读到 limit 就停。原来 >8MB 直接拒绝并提示 run_python 切片，
@@ -1305,6 +1308,43 @@ def _read_line_range(p, offset, limit, max_chars):
         text = (r["text"] + "\n" + ctx_budget.describe_omitted(r["omitted"], "字符")
                 + "；这一段太长，用更小的 limit 再读")
     return head + text
+
+
+def _read_char_range(p, start_char, max_chars):
+    """按字符位置读（read_file 的 start_char 实现）。
+
+    给「一整行就是几 MB」的文件用（压缩后的 JSON、单行日志）：按 64KB 块
+    跳过前 N 个字符，再读 max_chars 个字符，全程不整载入。
+    """
+    start_char = max(0, int(start_char or 0))
+    max_chars = max(1, min(int(max_chars or 8000), 20000))
+    skipped, buf, got, reached_end = 0, [], 0, False
+    try:
+        with open(p, "r", encoding="utf-8", errors="replace") as f:
+            while skipped < start_char:
+                chunk = f.read(min(65536, start_char - skipped))
+                if not chunk:
+                    return ("错误：start_char=%d 已超过文件长度（文件只有 %d 字符）。"
+                            "去掉 start_char 从头读，或用 grep 先定位。" % (start_char, skipped))
+                skipped += len(chunk)
+            while got < max_chars:
+                chunk = f.read(min(65536, max_chars - got))
+                if not chunk:
+                    reached_end = True
+                    break
+                buf.append(chunk)
+                got += len(chunk)
+            if not reached_end:
+                reached_end = (f.read(1) == "")
+    except Exception as e:
+        return "读取失败：%s" % e
+    text = "".join(buf)
+    head = "（从第 %d 字符起%s）\n" % (start_char, "，已到文件末尾" if reached_end else "")
+    if reached_end:
+        return head + text
+    return (head + text +
+            "\n\n（本次读了 %d 字符；后面还有内容，继续读用 start_char=%d）"
+            % (len(text), start_char + len(text)))
 
 
 def tool_edit_file(args):
@@ -1452,6 +1492,7 @@ def tool_grep(args):
     if not os.path.exists(root):
         return "错误：路径不存在 → %s" % root
     max_results = max(1, min(int(args.get("max_results") or 50), 200))
+    start = max(0, int(args.get("offset") or 0))
     icase = bool(args.get("ignore_case"))
     rx, literal = None, pat
     try:
@@ -1460,6 +1501,7 @@ def tool_grep(args):
         literal = pat.lower() if icase else pat     # 正则不合法：按纯文本搜
 
     rows, files_scanned, hit_binary = [], 0, 0
+    total_hits = 0
     truncated = False
     pol = _scan_policy()
     files = ([root] if os.path.isfile(root)
@@ -1482,6 +1524,9 @@ def tool_grep(args):
                     s = line.rstrip("\r\n")
                     ok = rx.search(s) if rx else (literal in (s.lower() if icase else s))
                     if ok:
+                        total_hits += 1
+                        if total_hits <= start:
+                            continue        # 分页：跳过前 offset 处
                         rows.append("%s:%d: %s" % (fp, ln, s.strip()[:300]))
                         if len(rows) >= max_results:
                             truncated = True
@@ -1491,13 +1536,18 @@ def tool_grep(args):
         if truncated:
             break
     if not rows:
+        if start and total_hits:
+            return ("offset=%d 超过命中总数（共 %d 处）。把 offset 调小，或不传 offset 从第 1 处看。"
+                    % (start, total_hits))
         return ("没有命中：在 %s 下扫了 %d 个文件，没找到 %r%s。\n"
                 "可以换关键词、把 glob 放宽（如 *.py）、或确认 path 是不是对的。"
                 % (root, files_scanned, pat,
                    "（已跳过 %d 个二进制文件）" % hit_binary if hit_binary else ""))
-    head = "在 %s 下命中 %d 处（扫了 %d 个文件）：\n" % (root, len(rows), files_scanned)
-    tail = ("\n（已达 max_results=%d 上限，可能还有更多：把 pattern 写具体些或缩小 path）"
-            % max_results) if truncated else ""
+    label = ("（跳过前 %d 处，本次 %d 处）" % (start, len(rows)) if start
+             else "%d 处" % len(rows))
+    head = "在 %s 下命中%s（扫了 %d 个文件）：\n" % (root, label, files_scanned)
+    tail = ("\n（已达 max_results=%d；下一页 offset=%d，或把 pattern/path 收窄）"
+            % (max_results, start + len(rows))) if truncated else ""
     return head + "\n".join(rows) + tail
 
 
@@ -2702,16 +2752,34 @@ def _chat_tools(tid, messages, model, cancel, tools):
     raise last or RuntimeError("模型无响应")
 
 
-def _parallel_safe(tool, mode):
-    """只读工具可以同轮并发；写类/执行类/需确认的一律走串行。"""
+_BATCH_WRITE_TOOLS = {"write_file", "append_file", "edit_file",
+                      "write_docx", "append_docx"}
+
+
+def _batch_kind(tool, mode, args, pol):
+    """这一轮里能不能和相邻调用并发，返回 "read" / "write" / None。
+
+    - read：只读工具（含标了 readOnlyHint 的 MCP 工具），彼此不产生副作用；
+    - write：写文件类，且目标在工作区内（不需要弹确认）——多个不同路径可以并发；
+              写同一个路径、或要用户确认的，退回串行。
+    - 其余的 shell / python / 协议动作 / 未知 MCP 工具一律串行：副作用不可预判。
+    """
     if tool in ("finish", "plan", "check", "propose_plan"):
-        return False
+        return None
     if tool in READ_ONLY_TOOLS:
-        return True
+        return "read"
     if str(tool).startswith(mcp_client.MCP_PREFIX):
         meta = _mcp_tool_meta(tool)
-        return bool(meta and meta.get("read_only"))
-    return False
+        return "read" if (meta and meta.get("read_only")) else None
+    if tool in _BATCH_WRITE_TOOLS:
+        p = _abs((args or {}).get("path") or "")
+        try:
+            got = sandbox_policy.check_write(p, pol)
+            lv = got[0] if isinstance(got, tuple) else got
+        except Exception:
+            lv = "confirm"
+        return "write" if lv == "allow" else None
+    return None
 
 
 _PARALLEL_WORKERS = 4
@@ -2872,17 +2940,27 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
                 messages.append(fc.tool_turn(cid, name, body))
                 idx += 1
                 continue
-            # 只读工具可以并发（P0-2 的串行取舍收窄到写类）：同一轮里连续的只读调用
-            # 一起发出去，写类/需确认/协议动作仍然严格按顺序走。
-            if _parallel_safe(name, mode):
+            # 只读可以并发；不同路径的写文件也可以并发（P2 收尾）。
+            # 同路径写、shell/python、需确认、协议动作仍严格串行。
+            kind = _batch_kind(name, mode, c.get("args") or {}, pol)
+            if kind:
                 batch = [c]
+                used = set()
+                if kind == "write":
+                    used.add(_abs((c.get("args") or {}).get("path") or ""))
                 j = idx + 1
                 while j < len(calls):
                     nxt = calls[j]
                     if nxt["name"] == "finish" or nxt.get("parse_error"):
                         break
-                    if not _parallel_safe(nxt["name"], mode):
+                    k2 = _batch_kind(nxt["name"], mode, nxt.get("args") or {}, pol)
+                    if k2 != kind:
                         break
+                    if kind == "write":
+                        p2 = _abs((nxt.get("args") or {}).get("path") or "")
+                        if p2 in used:          # 写同一个文件必须串行
+                            break
+                        used.add(p2)
                     batch.append(nxt)
                     j += 1
                 results = _exec_batch(tid, batch, mode, pol)
@@ -2937,10 +3015,14 @@ class _LoopRouter(object):
         self.cancel = cancel
         self.calls = 0
 
-    def chat(self, transport=None, messages=None, model=None, temperature=0.2):
+    def chat(self, transport=None, messages=None, model=None, temperature=0.2,
+             tools=None):
         self.calls += 1
         m = model or self.model
         fp = _family_params(m)
+        if tools:
+            return chat(messages=messages or [], model=m, think=fp["think"],
+                        num_predict=fp["num_predict"], tools=tools, cancel=self.cancel)
         return chat(messages=messages or [], model=m, think=fp["think"],
                     num_predict=fp["num_predict"], json_mode=True, cancel=self.cancel)
 
@@ -2963,15 +3045,20 @@ class _LoopTools(object):
 
 
 def _run_loop_engine(tid, user_text, model, mode, pol, cancel, deadline, ex):
-    """config.json: agent_engine="loop" 时走这条（agent_loop.AgentLoop）。"""
+    """config.json: agent_engine="loop" 时走这条（agent_loop.AgentLoop）。
+
+    AgentLoop 现在支持原生 tools/tool_calls（protocol="native"），所以这条路径
+    和默认引擎用同一套 schema、同一套工具链，差别只剩「外层循环由谁实现」，
+    这也让 A/B 真正可比（原来 loop 走 JSON 文本协议，慢一个数量级）。
+    """
     import agent_loop
 
-    system_prompt = (SYSTEM_PROMPT + ex["prompt"] + _MODE_PROMPTS.get(mode, "")
+    system_prompt = (SYSTEM_PROMPT_FC + ex["prompt"] + _MODE_PROMPTS_FC.get(mode, "")
                      + _system_context() + sandbox_policy.render_context(pol))
     cfg = agent_loop.AgentConfig(
         model, max_steps=MAX_STEPS,
         mode={"agent": "act"}.get(mode, mode),
-        system_prompt=system_prompt)
+        system_prompt=system_prompt, protocol="native")
 
     def on_event(kind, **kw):
         # 事件口径与两条内置循环一致：

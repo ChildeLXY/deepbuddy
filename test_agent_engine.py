@@ -11,6 +11,7 @@ config.json 的 agent_engine="loop" 能让产线真的切到 AgentLoop，
    （靠 _LoopTools → _exec_tool）；
 2. 切回来（或配置写错）时行为与原来一致。
 """
+import copy
 import json
 import os
 import sys
@@ -44,7 +45,10 @@ class Script(object):
         self.requests = []
 
     def __call__(self, messages, **kw):
-        self.requests.append({"messages": messages, "tools": kw.get("tools")})
+        # 必须深拷贝：messages 是活列表，后面还会追加，直接存引用会把
+        # 「后来的历史」也带进来，断言就永远看到最终状态。
+        self.requests.append({"messages": copy.deepcopy(messages),
+                              "tools": copy.deepcopy(kw.get("tools"))})
         if not self.replies:
             return {"content": "脚本用尽", "thinking": "", "tool_calls": []}
         return self.replies.pop(0)
@@ -96,6 +100,37 @@ def main():
     check(events(tid, "final") and "读完了" in str(events(tid, "final")[0].get("text")),
           "finish 正常收尾")
     check(len(script.requests) == 2, "两次模型调用（一步工具 + 一步收尾）")
+    check(bool(script.requests[0].get("tools")),
+          "loop 引擎也发标准 tools schema（不再只靠 JSON 文本协议）")
+    check(all(m.get("role") != "system" or "只输出一个 JSON" not in str(m.get("content"))
+              for m in script.requests[0]["messages"]),
+          "loop 引擎的 system prompt 不再要求输出 JSON 文本")
+
+    print("A2. loop 引擎直接吃原生 tool_calls")
+    calls = [{"id": "c1", "type": "function",
+              "function": {"name": "read_file",
+                           "arguments": json.dumps({"path": src})}},
+             {"id": "c2", "type": "function",
+              "function": {"name": "grep",
+                           "arguments": json.dumps({"pattern": "引擎切换", "path": tmp})}}]
+    cfg({"agent_engine": "loop"})
+    script = Script([
+        {"content": "", "thinking": "", "tool_calls": calls},
+        {"content": "", "thinking": "", "tool_calls": [
+            {"id": "f1", "type": "function",
+             "function": {"name": "finish",
+                          "arguments": json.dumps({"answer": "原生收尾"})}}]},
+    ])
+    tid = run(script, "并排读一下")
+    results = [e for e in events(tid, "result")]
+    check(any(e.get("tool") == "read_file" for e in results), "read_file 原生调用被执行")
+    check(any(e.get("tool") == "grep" for e in results), "同轮第二个工具也执行")
+    check(events(tid, "final"), "原生 finish 收尾")
+    assistant = [m for m in script.requests[1]["messages"] if m.get("role") == "assistant"]
+    toolmsgs = [m for m in script.requests[1]["messages"] if m.get("role") == "tool"]
+    check(assistant and assistant[-1].get("tool_calls"), "历史里留了 assistant.tool_calls")
+    check(len(toolmsgs) == 2 and {m.get("tool_call_id") for m in toolmsgs} == {"c1", "c2"},
+          "两个 tool 结果按 tool_call_id 回灌")
 
     print("B. loop 引擎同样认 disabled_tools")
     cfg({"agent_engine": "loop", "disabled_tools": ["read_file"]})

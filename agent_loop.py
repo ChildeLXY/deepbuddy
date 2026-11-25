@@ -15,6 +15,7 @@ import json
 
 import ctx_budget  # 同目录：token 预算 + 工具对安全裁剪 + 结果剪枝
 import tool_args   # 同目录：参数别名归一 + 类型强转 + 缺参报错
+import fc_protocol as fc  # 同目录：原生 tools/tool_calls 协议（protocol="native"）
 
 __all__ = ["AgentLoop", "AgentConfig", "extract_json"]
 
@@ -42,13 +43,16 @@ def extract_json(text):
 
 class AgentConfig(object):
     def __init__(self, model, max_steps=15, mode="act",
-                 system_prompt="", expert_prompt="", temperature=0.2):
+                 system_prompt="", expert_prompt="", temperature=0.2,
+                 protocol="json"):
         self.model = model
         self.max_steps = max_steps
         self.mode = mode if mode in ("act", "plan", "ask") else "act"
         self.system_prompt = system_prompt
         self.expert_prompt = expert_prompt
         self.temperature = temperature
+        # json：自造文本协议（老路径）；native：标准 tools/tool_calls（P2 补上）
+        self.protocol = protocol if protocol in ("json", "native") else "json"
 
 
 class AgentLoop(object):
@@ -67,12 +71,25 @@ class AgentLoop(object):
         self.on_event(kind, **kw)
 
     def _system(self):
-        return (self.cfg.system_prompt + self.cfg.expert_prompt +
+        tail = ("\n\n需要工具就调用工具，完成后调用 finish 给出最终答复。"
+                if self.cfg.protocol == "native" else
                 "\n\n只输出一个 JSON：{\"thought\":\"想法\",\"tool\":\"工具名\",\"args\":{}}，"
                 "完成后用 {\"tool\":\"finish\",\"args\":{\"answer\":\"最终答复\"}}。")
+        return self.cfg.system_prompt + self.cfg.expert_prompt + tail
+
+    def _chat(self, messages, schema, cancel):
+        kw = dict(transport=self.transport,
+                  messages=ctx_budget.trim_messages(messages, model=self.cfg.model),
+                  model=self.cfg.model, temperature=self.cfg.temperature)
+        if schema is not None:
+            kw["tools"] = schema
+        return self.router.chat(**kw)
 
     def run(self, user_text, cancel=None):
         cancel = cancel or (lambda: False)
+        native = (self.cfg.protocol == "native")
+        mode_key = {"act": "agent", "plan": "plan", "ask": "ask"}.get(self.cfg.mode, "agent")
+        schema = fc.schema_for(mode_key) if native else None
         messages = [{"role": "system", "content": self._system()},
                     {"role": "user", "content": user_text}]
         bad_json = 0
@@ -84,10 +101,7 @@ class AgentLoop(object):
                 return {"status": "cancelled", "answer": ""}
 
             try:
-                resp = self.router.chat(
-                    transport=self.transport,
-                    messages=ctx_budget.trim_messages(messages, model=self.cfg.model),
-                    model=self.cfg.model, temperature=self.cfg.temperature)
+                resp = self._chat(messages, schema, cancel)
             except Exception as e:
                 # 原来这里没有 try：router 抛一次异常（429/超时）就整条循环崩掉，
                 # 上层只看到 traceback，没有任何可重试路径。
@@ -97,10 +111,7 @@ class AgentLoop(object):
                         self._emit("cancel", text="已停止")
                         return {"status": "cancelled", "answer": ""}
                     try:
-                        resp = self.router.chat(
-                            transport=self.transport,
-                            messages=ctx_budget.trim_messages(messages, model=self.cfg.model),
-                            model=self.cfg.model, temperature=self.cfg.temperature)
+                        resp = self._chat(messages, schema, cancel)
                         break
                     except Exception as e2:
                         last = e2
@@ -109,6 +120,41 @@ class AgentLoop(object):
                     return {"status": "error", "answer": "", "error": str(last)}
             if not isinstance(resp, dict):
                 resp = {"content": ""}
+
+            if native:
+                calls = fc.normalize_calls(resp)
+                if calls:
+                    bad_json = 0
+                    content = resp.get("content") or ""
+                    thinking = resp.get("thinking") or ""
+                    if content.strip():
+                        self._emit("thought", text=content.strip()[:500])
+                    messages.append(fc.assistant_turn(content, calls, thinking))
+                    fin = None
+                    for c in calls:
+                        name = c["name"]
+                        if name == "finish":
+                            fin = str((c["args"] or {}).get("answer") or "").strip()
+                            self._emit("tool", tool="finish", args="收尾", ok=True)
+                            self._emit("result", tool="finish", text="任务已结束")
+                            messages.append(fc.tool_turn(c["id"], "finish", "任务已结束"))
+                            continue
+                        if c.get("parse_error"):
+                            result = "【参数错误】%s %s" % (name, c["parse_error"])
+                            self._emit("tool", tool=name, ok=False)
+                            self._emit("result", tool=name, text=result)
+                        else:
+                            result = self._dispatch(name, c["args"])
+                        body, _ = ctx_budget.fit_tool_result(str(result))
+                        hint = reps.feed(name, c["args"] if isinstance(c["args"], dict) else {})
+                        if hint:
+                            body += "\n\n" + hint
+                        messages.append(fc.tool_turn(c["id"], name, body))
+                    if fin is not None:
+                        self._emit("final", text=fin)
+                        return {"status": "done", "answer": fin}
+                    continue
+
             obj = extract_json(resp.get("content"))
             if obj is None:
                 bad_json += 1

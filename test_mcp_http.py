@@ -12,6 +12,7 @@ import json
 import os
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -69,6 +70,20 @@ class Handler(BaseHTTPRequestHandler):
     def _sse(self, obj):
         payload = ("event: message\n"
                    "data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_GET(self):
+        """GET 长连接：推一条 list_changed 通知就关（模拟服务器主动告知工具变了）。"""
+        SEEN.append({"path": self.path, "method": "GET",
+                     "sid": self.headers.get("Mcp-Session-Id"),
+                     "accept": self.headers.get("Accept")})
+        payload = ('event: message\n'
+                   'data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n'
+                   ).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Content-Length", str(len(payload)))
@@ -145,6 +160,16 @@ def main():
     tools = s.list_tools()
     check([x["name"] for x in tools] == ["echo", "boom"], "SSE 里解析出工具列表")
     check(SEEN[-1]["sid"] == "sess-abc", "后续请求带上会话 id")
+
+    print("B2. GET 长连接收服务端通知")
+    s.start_stream()
+    deadline = time.time() + 3
+    while time.time() < deadline and not s.changed:
+        time.sleep(0.05)
+    check(s.changed is True, "收到 notifications/tools/list_changed")
+    check("notifications/tools/list_changed" in s.notifications, "通知被记下来")
+    check(any(x["method"] == "GET" and x["sid"] == "sess-abc" for x in SEEN),
+          "GET 带上了会话 id")
 
     print("C. 调用与错误")
     check(s.call_tool("echo", {"text": "你好"}) == "HTTP:你好", "SSE 调用返回文本")

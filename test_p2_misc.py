@@ -148,6 +148,39 @@ def main():
     check("TARGET_LINE_199999" in out, "能按行跳到 10MB 位置（行区间不整读）")
     check("第 199999–199999 行" in out, "区间头行号正确")
 
+    print("E2. read_file 按字符续读（start_char）")
+    text = open(big, "r", encoding="utf-8", errors="replace").read()
+    out = db.tool_read_file({"path": big, "start_char": 8000, "max_chars": 100})
+    check("从第 8000 字符起" in out, "头里写明起读位置")
+    check(text[8000:8100] in out, "读到的就是第 8000–8100 个字符")
+    check("start_char=8100" in out, "尾巴给出下一次的 start_char")
+    out = db.tool_read_file({"path": big, "start_char": len(text), "max_chars": 100})
+    check("已到文件末尾" in out or "超过文件长度" in out,
+          "从末尾起读不会瞎给内容")
+    out = db.tool_read_file({"path": big, "start_char": len(text) + 500,
+                             "max_chars": 100})
+    check("超过文件长度" in out, "越界给明确错误（不返回空字符串）")
+
+    print("G. grep 分页（offset）")
+    many = os.path.join(tmp, "many.txt")
+    with open(many, "w", encoding="utf-8") as f:
+        for i in range(1, 13):
+            f.write("row-%02d NEEDLE_X\n" % i)
+    out = db.tool_grep({"pattern": "NEEDLE_X", "path": many, "max_results": 5})
+    check("5 处" in out and "row-01" in out and "row-05" in out, "第一页 5 处")
+    check("下一页 offset=5" in out, "给了下一页 offset")
+    out = db.tool_grep({"pattern": "NEEDLE_X", "path": many, "max_results": 5,
+                        "offset": 5})
+    check("跳过前 5 处，本次 5 处" in out, "第二页头里写明跳过几处")
+    check("row-06" in out and "row-10" in out and "row-01" not in out,
+          "第二页从第 6 处开始，不重复第一页")
+    out = db.tool_grep({"pattern": "NEEDLE_X", "path": many, "max_results": 5,
+                        "offset": 10})
+    check("row-11" in out and "row-12" in out, "最后一页只剩 2 处")
+    out = db.tool_grep({"pattern": "NEEDLE_X", "path": many,
+                        "offset": 99, "max_results": 5})
+    check("超过命中总数" in out, "offset 越界给专门提示")
+
     print("F. 扫描策略可配（grep/glob 的跳过表不再是写死的）")
     cfg_path = os.path.join(tmp, "config.json")
     db.CONFIG_PATH = cfg_path
