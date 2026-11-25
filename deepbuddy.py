@@ -3680,7 +3680,7 @@ def resolve_bg_color():
     return "#14171c" if dark else "#f6f7f9"
 
 
-WINDOW_TITLE = "DeepBuddy · 本地 AI 代理"
+WINDOW_TITLE = "DeepBuddy · 本地 AI 工作台"
 _WINDOW = None  # 由 main() 赋值，用于把标题栏也切成深色
 
 

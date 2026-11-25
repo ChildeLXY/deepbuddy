@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="color-scheme" content="light dark">
-<title>DeepBuddy</title>
+<title>DeepBuddy · 本地 AI 工作台</title>
 <style>
   :root{
     color-scheme:light;
@@ -131,10 +131,10 @@
   html[data-theme="dark"] .seg button.on{background:var(--card2);color:#fff}
 
   .rail-foot .ghost{
-    display:flex;align-items:center;justify-content:center;gap:6px;font-size:11.5px;color:var(--muted);
-    padding:6px;border-radius:8px;border:1px dashed var(--border);
+    display:flex;align-items:center;justify-content:center;gap:6px;font-size:11.5px;color:var(--text2);
+    padding:7px 8px;border-radius:9px;border:1px solid var(--border);background:var(--card2);
   }
-  .rail-foot .ghost:hover{color:var(--text);border-color:var(--border-h)}
+  .rail-foot .ghost:hover{color:var(--text);border-color:var(--border-h);background:var(--accent-soft)}
   .rail-foot .ghost svg{width:12px;height:12px}
 
   /* ---------- 中：对话 ---------- */
@@ -896,7 +896,7 @@ function updateCtxRing(o){
   const arc=$('ctxArc');
   if(arc) arc.style.strokeDashoffset=String(100-pct);
   const shown=$('ctxPct');
-  if(shown) shown.textContent = pct>=100 ? '满' : (pct>=10 ? Math.round(pct) : pct.toFixed(1))+'%';
+  if(shown) shown.textContent = pct<=0 ? '0%' : (pct>=10 ? Math.round(pct)+'%' : pct.toFixed(1)+'%');
   ring.classList.toggle('warn',pct>=75&&pct<95);
   ring.classList.toggle('full',pct>=95);
   const budget=ctxState.budget||0, window=ctxState.window||0, used=ctxState.used||0;
