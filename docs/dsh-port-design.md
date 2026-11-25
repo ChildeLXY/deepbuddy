@@ -418,6 +418,7 @@ P0-2 当时为了不互相踩，把同一轮的 N 个调用全部串行。现在
 | `agent_engine` | native / loop | 外层循环实现（loop 仅用于 A/B） |
 | `disabled_tools` | 工具名数组 | 关掉某些工具（schema 不发、调用被拒） |
 | `mcp_servers` | `{name: {command|url, env, cwd, timeout, read_only, stream}}` | MCP 服务器；`stream=false` 关 GET 长连接 |
+| `mcp_parallel_writes` | true / false（默认 false） | 允许声明了幂等的 MCP 写工具同轮并发 |
 | `scan_skip_dirs` / `scan_skip_dirs_add` | 字符串数组 | grep/glob 跳过目录 |
 | `scan_max_file_mb` / `scan_max_files` | 数字 | grep/glob 扫描上限 |
 
@@ -476,3 +477,29 @@ P0-2 当时为了不互相踩，把同一轮的 N 个调用全部串行。现在
 | 其余 20 套 | 不变 | 全量 **25 套件 exit=0** |
 
 **回滚**：`git revert` 本次提交即可；`mcp_servers.<name>.stream=false` 关掉 GET 长连接；`agent_engine` 删掉回默认原生循环；`_BATCH_WRITE_TOOLS` 清空即写操作全部串行。
+
+## 十二、MCP 反向请求与幂等写并发（第十一节之后剩下的）
+
+| 项 | 之前的坑 | 现在怎么做 | 落到哪 |
+|---|---|---|---|
+| MCP sampling | 服务器发 `sampling/createMessage` 没人接，服务器只能干等 | 带 id 的 `method` 进反向分发线程（stdio 读线程 / HTTP GET 流都接），调用 `_mcp_sampling`：用最近一次任务的模型生成，回 `{role, content:{type:text}, model}`；超时/错误回 JSON-RPC error，不阻塞读线程 | `mcp_client.McpReverse`、`deepbuddy._mcp_sampling` |
+| MCP elicitation | 服务器要用户补输入，客户端静默丢弃 | 有处理器就交处理器；没有 UI 时明确回 `{"action":"decline"}`，服务器立刻知道被拒 | `McpReverse._reverse_result`、`_mcp_elicit` |
+| MCP roots/list + ping | 服务器问工作区范围答不上来 | `roots/list` 返回 `file://` 形式的工作区；`ping` 回空对象 | `_mcp_roots` |
+| MCP 通知 | `progress` / `logging` / `list_changed` 全被忽略 | 统一记进 `notifications`（保留最近 50 条），`*_list_changed` 置 `changed` 触发 schema 刷新 | `McpReverse._record_notification` |
+| MCP 写工具并发 | 只有只读能并发，写工具一律串行 | 服务器必须声明 `idempotentHint=true` 且 `destructiveHint` 不为 true，并且 config 打开 `mcp_parallel_writes`，才按写批次并发；同 `path` 仍强制串行，没 path 的归到工作区同样串行 | `McpManager.tools` 的 `idempotent`、`deepbuddy._batch_kind` |
+
+### 配置
+
+`mcp_parallel_writes`（默认 **false**）：只有显式打开，幂等 MCP 写工具才会同轮并发。默认关是安全取舍——服务器的「幂等」只是自述，不能替它担保。
+
+### 测试
+
+| 套件 | 断言 | 新增覆盖 |
+|---|---|---|
+| `test_mcp.py` | 44 → 57 | sampling/elicitation/roots 三种反向请求、progress 记录、无处理器时明确报错、manager 注入处理器、幂等标注识别 |
+| `test_mcp_http.py` | 21 → 22 | GET 流上的 sampling 请求，客户端用 POST 回结果 |
+| `test_parallel_tools.py` | 22 → 25 | MCP 幂等写默认串行、开关打开后进写批次、只读不受开关影响 |
+| `test_run_task_native.py` | 不变（修了脆弱断言） | 原来断言「最新 commit 含 feat(」，改成校验 `git rev-parse HEAD` 的 40 位哈希，不再被提交信息影响 |
+| 其余 21 套 | 不变 | 全量 **25 套件 exit=0** |
+
+**回滚**：`mcp_parallel_writes` 删掉即 MCP 写全部串行；不配置 `sampling` 处理器时采样请求会回错误而不是卡住；反向分发线程是 daemon，`close_all()` 后随进程退出。

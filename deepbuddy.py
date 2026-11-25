@@ -13,6 +13,7 @@ import fnmatch
 import glob
 import io
 import os
+import pathlib
 import re
 import sys
 import json
@@ -2246,6 +2247,37 @@ def _known_tools(cfg=None):
 # ---------------- MCP 接入（P1-2） ----------------
 _MCPS = None
 _MCPS_KEY = None
+_LAST_MODEL = DEFAULT_MODEL
+
+
+def _mcp_sampling(params):
+    """MCP sampling/createMessage：让服务器借用当前模型生成一段话。
+
+    注意这是服务器发起的请求，不在工具线程里，拿不到任务上下文；
+    用最近一次 run_task 的模型（_LAST_MODEL），失败就明确报错。
+    """
+    msgs = params.get("messages") if isinstance(params, dict) else None
+    if not isinstance(msgs, list) or not msgs:
+        raise ValueError("sampling 请求没有 messages")
+    cap = max(1, min(int((params or {}).get("maxTokens") or 1024), 4000))
+    resp = chat(messages=msgs, model=_LAST_MODEL, think=False,
+                num_predict=cap, cancel=lambda: False)
+    text = str((resp or {}).get("content") or "")
+    return {"role": "assistant", "model": _LAST_MODEL,
+            "content": {"type": "text", "text": text}}
+
+
+def _mcp_elicit(params):
+    """elicitation/create：没有接 UI 之前一律 decline，别让服务器干等。"""
+    return {"action": "decline"}
+
+
+def _mcp_roots():
+    try:
+        uri = pathlib.Path(WORK_DIR).as_uri()
+    except Exception:
+        uri = "file:///" + str(WORK_DIR).replace("\\", "/")
+    return [{"uri": uri, "name": "workspace"}]
 
 
 def _mcp_manager(cfg=None):
@@ -2260,7 +2292,9 @@ def _mcp_manager(cfg=None):
                 _MCPS.close_all()
             except Exception:
                 pass
-        _MCPS = mcp_client.McpManager(servers if isinstance(servers, dict) else {})
+        _MCPS = mcp_client.McpManager(
+            servers if isinstance(servers, dict) else {},
+            sampling=_mcp_sampling, elicit=_mcp_elicit, roots=_mcp_roots())
         _MCPS_KEY = key
     return _MCPS
 
@@ -2770,7 +2804,14 @@ def _batch_kind(tool, mode, args, pol):
         return "read"
     if str(tool).startswith(mcp_client.MCP_PREFIX):
         meta = _mcp_tool_meta(tool)
-        return "read" if (meta and meta.get("read_only")) else None
+        if meta and meta.get("read_only"):
+            return "read"
+        # MCP 写工具：必须服务器声明 idlepotentHint 且非破坏，且用户显式打开
+        # mcp_parallel_writes；路径相同的仍然串行（没 path 参数的都归到工作区）。
+        if (meta and meta.get("idempotent")
+                and bool(_load_cfg().get("mcp_parallel_writes"))):
+            return "write"
+        return None
     if tool in _BATCH_WRITE_TOOLS:
         p = _abs((args or {}).get("path") or "")
         try:
@@ -3098,6 +3139,8 @@ def _run_loop_engine(tid, user_text, model, mode, pol, cancel, deadline, ex):
 
 
 def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
+    global _LAST_MODEL
+    _LAST_MODEL = model or DEFAULT_MODEL
     cancel = TASKS[tid]["cancel"]
     with _LOCK:
         TASKS[tid]["mode"] = mode if mode in _MODE_PROMPTS or mode == "agent" else "agent"

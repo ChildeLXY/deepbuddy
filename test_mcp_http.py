@@ -49,6 +49,7 @@ TOOLS = [
 ]
 
 SEEN = []
+REPLIES = []
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -77,12 +78,16 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def do_GET(self):
-        """GET 长连接：推一条 list_changed 通知就关（模拟服务器主动告知工具变了）。"""
+        """GET 长连接：先推 list_changed，再发一个 sampling 反向请求等客户端回。"""
         SEEN.append({"path": self.path, "method": "GET",
                      "sid": self.headers.get("Mcp-Session-Id"),
                      "accept": self.headers.get("Accept")})
         payload = ('event: message\n'
                    'data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n\n'
+                   'event: message\n'
+                   'data: {"jsonrpc":"2.0","id":"srv-http-1",'
+                   '"method":"sampling/createMessage",'
+                   '"params":{"messages":[{"role":"user","content":"hi"}],"maxTokens":20}}\n\n'
                    ).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -105,6 +110,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/auth":
             self._json({"error": "no token"}, code=401)
+            return
+        if msg.get("id") == "srv-http-1" and not msg.get("method"):
+            REPLIES.append(msg.get("result") or {})
+            self.send_response(202)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
             return
         if "id" not in msg:          # 通知：202 无内容
             self.send_response(202)
@@ -161,15 +172,20 @@ def main():
     check([x["name"] for x in tools] == ["echo", "boom"], "SSE 里解析出工具列表")
     check(SEEN[-1]["sid"] == "sess-abc", "后续请求带上会话 id")
 
-    print("B2. GET 长连接收服务端通知")
+    print("B2. GET 长连接收服务端通知与反向请求")
+    s.attach_handlers(sampling=lambda p: {"role": "assistant",
+                                          "content": {"type": "text",
+                                                      "text": "HTTP采样"}})
     s.start_stream()
     deadline = time.time() + 3
-    while time.time() < deadline and not s.changed:
+    while time.time() < deadline and (not s.changed or not REPLIES):
         time.sleep(0.05)
     check(s.changed is True, "收到 notifications/tools/list_changed")
     check("notifications/tools/list_changed" in s.notifications, "通知被记下来")
     check(any(x["method"] == "GET" and x["sid"] == "sess-abc" for x in SEEN),
           "GET 带上了会话 id")
+    check(REPLIES and (REPLIES[0].get("content") or {}).get("text") == "HTTP采样",
+          "GET 上的 sampling 请求被客户端 POST 回去")
 
     print("C. 调用与错误")
     check(s.call_tool("echo", {"text": "你好"}) == "HTTP:你好", "SSE 调用返回文本")

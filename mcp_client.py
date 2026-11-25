@@ -154,7 +154,60 @@ def _flatten_call_result(res):
     return text or "（工具执行成功，无文本输出）"
 
 
-class McpServer(object):
+class McpReverse(object):
+    """服务器 → 客户端的反向请求（sampling / elicitation / roots/list / ping）。
+
+    两种传输共用：子类只需实现 ``_reply(msg_id, result=None, error=None)``
+    把自己的一侧写回去（stdio 写一行 JSON，HTTP 发 POST）。
+    """
+
+    def attach_handlers(self, sampling=None, elicit=None, roots=None):
+        self.sampling_handler = sampling
+        self.elicit_handler = elicit
+        self.roots = list(roots or [])
+
+    def _reverse_dispatch(self, msg):
+        """收到「带 id 的 method」时起线程处理，绝不阻塞读线程。"""
+        mid = msg.get("id")
+        method = str(msg.get("method") or "")
+        params = msg.get("params") or {}
+
+        def work():
+            try:
+                result = self._reverse_result(method, params)
+            except Exception as e:
+                self._reply(mid, error={"code": -32601,
+                                        "message": "客户端未处理：%s" % e})
+            else:
+                self._reply(mid, result=result)
+
+        threading.Thread(target=work, daemon=True,
+                         name="mcp-rev-%s" % self.name).start()
+
+    def _reverse_result(self, method, params):
+        if method == "sampling/createMessage":
+            if not self.sampling_handler:
+                raise McpError("未配置 sampling 处理器")
+            return self.sampling_handler(params)
+        if method == "elicitation/create":
+            if self.elicit_handler:
+                return self.elicit_handler(params)
+            return {"action": "decline"}       # 没有 UI 就明确拒绝，不让服务器等
+        if method == "roots/list":
+            return {"roots": self.roots}
+        if method == "ping":
+            return {}
+        raise McpError("不支持的服务器请求 %s" % method)
+
+    def _record_notification(self, msg):
+        method = str(msg.get("method") or "")
+        self.notifications.append(method)
+        del self.notifications[:-50]
+        if "list_changed" in method:
+            self.changed = True
+
+
+class McpServer(McpReverse):
     """一个 stdio MCP 服务器进程。线程安全：请求/响应按 id 配对。"""
 
     def __init__(self, name, command, env=None, cwd=None, timeout=DEFAULT_TIMEOUT):
@@ -179,6 +232,9 @@ class McpServer(object):
         self.tools = []
         self.info = None
         self.caps = {}
+        self.notifications = []
+        self.changed = False
+        self.attach_handlers()
 
     # ------------------------------------------------------------ 生命周期
     def start(self):
@@ -267,7 +323,11 @@ class McpServer(object):
                     continue        # 服务器往 stdout 打了日志：忽略，别崩
                 mid = msg.get("id")
                 if mid is None:
-                    continue        # 通知，不关心
+                    self._record_notification(msg)      # 通知：进度/日志/list_changed
+                    continue
+                if msg.get("method"):
+                    self._reverse_dispatch(msg)         # 服务器请求（带 id 的 method）
+                    continue
                 with self._lock:
                     q = self._pending.pop(mid, None)
                 if q is not None:
@@ -284,6 +344,17 @@ class McpServer(object):
                     q.put_nowait(None)
                 except Exception:
                     pass
+
+    def _reply(self, msg_id, result=None, error=None):
+        payload = {"jsonrpc": "2.0", "id": msg_id}
+        if error is not None:
+            payload["error"] = error
+        else:
+            payload["result"] = result
+        try:
+            self._write(payload)
+        except McpError:
+            pass
 
     def _write(self, payload):
         if self.proc is None or self.proc.stdin is None:
@@ -371,7 +442,7 @@ class McpServer(object):
         return self._prompt_cache
 
 
-class McpHttpServer(object):
+class McpHttpServer(McpReverse):
     """MCP Streamable HTTP 传输（POST JSON-RPC；响应可以是 JSON 或 SSE）。
 
     与 McpServer 同接口（start/list_tools/call_tool/close），Manager 按配置
@@ -395,6 +466,7 @@ class McpHttpServer(object):
         self.notifications = []
         self.changed = False
         self._stream_thread = None
+        self.attach_handlers()
 
     def start(self):
         with self._lock:
@@ -456,22 +528,32 @@ class McpHttpServer(object):
                     elif line == "":
                         if data:
                             try:
-                                self._on_notification(json.loads("\n".join(data)))
+                                msg = json.loads("\n".join(data))
                             except Exception:
-                                pass
+                                msg = None
+                            if isinstance(msg, dict):
+                                if msg.get("method") and msg.get("id") is not None:
+                                    self._reverse_dispatch(msg)
+                                else:
+                                    self._on_notification(msg)
                             data = []
         except Exception:
             return          # 不支持 GET / 网络断开，都不致命
 
     def _on_notification(self, msg):
-        if not isinstance(msg, dict):
-            return
-        method = str(msg.get("method") or "")
-        self.notifications.append(method)
-        if len(self.notifications) > 50:
-            del self.notifications[:-50]
-        if "list_changed" in method:
-            self.changed = True
+        if isinstance(msg, dict):
+            self._record_notification(msg)
+
+    def _reply(self, msg_id, result=None, error=None):
+        payload = {"jsonrpc": "2.0", "id": msg_id}
+        if error is not None:
+            payload["error"] = error
+        else:
+            payload["result"] = result
+        try:
+            self._post(payload, timeout=self.timeout)
+        except McpError:
+            pass
 
     def close(self):
         self.started = False
@@ -608,13 +690,17 @@ def _parse_sse(text):
 class McpManager(object):
     """按 config 的 mcp_servers 管理多个服务器；工具清单有缓存，可显式刷新。"""
 
-    def __init__(self, servers_cfg=None, timeout=DEFAULT_TIMEOUT):
+    def __init__(self, servers_cfg=None, timeout=DEFAULT_TIMEOUT,
+                 sampling=None, elicit=None, roots=None):
         self.servers_cfg = servers_cfg if isinstance(servers_cfg, dict) else {}
         self.timeout = timeout
         self.servers = {}
         self.errors = {}
         self._lock = threading.RLock()
         self._tools = None
+        self.sampling_handler = sampling
+        self.elicit_handler = elicit
+        self.roots = list(roots or [])
 
     # --- 配置视图
     def enabled_names(self):
@@ -646,6 +732,9 @@ class McpManager(object):
                                % name)
             try:
                 srv.start()
+                srv.attach_handlers(sampling=self.sampling_handler,
+                                    elicit=self.elicit_handler,
+                                    roots=self.roots)
                 if isinstance(srv, McpHttpServer) and cfg.get("stream", True):
                     srv.start_stream()
             except McpError as e:
@@ -686,6 +775,7 @@ class McpManager(object):
                     continue
                 ann = t.get("annotations") if isinstance(t.get("annotations"), dict) else {}
                 ro = bool(ann.get("readOnlyHint")) or bool(cfg.get("read_only"))
+                idem = bool(ann.get("idempotentHint")) and not bool(ann.get("destructiveHint"))
                 out.append({
                     "full_name": full_name(name, t["name"]),
                     "server": name,
@@ -693,6 +783,8 @@ class McpManager(object):
                     "description": str(t.get("description") or t["name"]),
                     "inputSchema": t.get("inputSchema") or {},
                     "read_only": ro,
+                    # 只有服务器明确声明「幂等且非破坏」的写工具才允许并发
+                    "idempotent": idem,
                 })
             # 资源/提示词：以握手声明的 capabilities 为准（resources/list 可能
             # 合法地返回空列表，但 resources/read 仍然可用，不能因此不发工具）

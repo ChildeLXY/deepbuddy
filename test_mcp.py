@@ -54,7 +54,30 @@ TOOLS = [
   "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}}},
  {"name": "boom", "description": "总是报错", "inputSchema": {"type": "object", "properties": {}}},
  {"name": "sleepy", "description": "睡一会", "inputSchema": {"type": "object", "properties": {}}},
+ {"name": "ask_server", "description": "向客户端发起 sampling 请求",
+  "inputSchema": {"type": "object", "properties": {}}},
+ {"name": "need_input", "description": "向客户端发起 elicitation 请求",
+  "inputSchema": {"type": "object", "properties": {}}},
+ {"name": "get_roots", "description": "问客户端要 roots",
+  "inputSchema": {"type": "object", "properties": {}}},
+ {"name": "idem_write", "description": "幂等写（可并发）",
+  "annotations": {"idempotentHint": True, "destructiveHint": False},
+  "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}}},
 ]
+
+def read_msg():
+    for line in sys.stdin:
+        line = line.strip()
+        if line:
+            try:
+                return json.loads(line)
+            except Exception:
+                continue
+    return None
+
+ask_client = read_msg
+
+pending = None
 
 for line in sys.stdin:
     line = line.strip()
@@ -63,6 +86,32 @@ for line in sys.stdin:
     try:
         msg = json.loads(line)
     except Exception:
+        continue
+    # 客户端对我们反向请求的回复（没有 method，id 是 srv-1）
+    if msg.get("id") == "srv-1" and not msg.get("method"):
+        if pending:
+            kind, oid = pending["kind"], pending["id"]
+            if msg.get("error"):
+                send({"jsonrpc": "2.0", "id": oid, "result": {
+                    "isError": True, "content": [{"type": "text",
+                                                  "text": "CLIENTERR:" +
+                                                  str(msg["error"].get("message"))}]}})
+                pending = None
+                continue
+            res = msg.get("result") or {}
+            if kind == "sampling":
+                txt = ((res.get("content") or {}).get("text")) or ""
+                body = "SAM:" + str(txt)
+            elif kind == "elicit":
+                body = "ELICIT:" + str(res.get("action"))
+            elif kind == "roots":
+                roots = res.get("roots") or []
+                body = "ROOTS:" + (roots[0].get("uri") if roots else "none")
+            else:
+                body = "?"
+            send({"jsonrpc": "2.0", "id": oid, "result": {
+                "content": [{"type": "text", "text": body}]}})
+            pending = None
         continue
     if "id" not in msg:
         continue
@@ -106,6 +155,8 @@ for line in sys.stdin:
     elif m == "tools/call":
         n = p.get("name"); a = p.get("arguments") or {}
         if n == "echo":
+            send({"jsonrpc": "2.0", "method": "notifications/progress",
+                  "params": {"progress": 1, "total": 1}})
             send({"jsonrpc": "2.0", "id": i, "result": {
                 "content": [{"type": "text", "text": "ECHO:" + str(a.get("text", ""))}]}})
         elif n == "write_marker":
@@ -120,6 +171,20 @@ for line in sys.stdin:
             time.sleep(3)
             send({"jsonrpc": "2.0", "id": i, "result": {
                 "content": [{"type": "text", "text": "醒了"}]}})
+        elif n == "ask_server":
+            send({"jsonrpc": "2.0", "id": "srv-1", "method": "sampling/createMessage",
+                  "params": {"messages": [{"role": "user", "content": "写一句"}],
+                             "maxTokens": 100}})
+            pending = {"id": i, "kind": "sampling"}
+        elif n == "need_input":
+            send({"jsonrpc": "2.0", "id": "srv-1",
+                  "method": "elicitation/create",
+                  "params": {"message": "要个名字",
+                             "requestedSchema": {"type": "object"}}})
+            pending = {"id": i, "kind": "elicit"}
+        elif n == "get_roots":
+            send({"jsonrpc": "2.0", "id": "srv-1", "method": "roots/list", "params": {}})
+            pending = {"id": i, "kind": "roots"}
         else:
             send({"jsonrpc": "2.0", "id": i, "error": {"code": -32601,
                                                         "message": "no tool " + str(n)}})
@@ -166,14 +231,22 @@ def main():
     print("A. 握手与 tools/list")
     srv = mcp_client.McpServer("fake", cfg["mcp_servers"]["fake"]["command"])
     srv.start()
+    srv.attach_handlers(
+        sampling=lambda p: {"role": "assistant",
+                            "content": {"type": "text", "text": "采样:" + str(len(p.get("messages") or []))}},
+        elicit=lambda p: {"action": "decline"},
+        roots=[{"uri": "file:///D:/w", "name": "workspace"}])
     try:
         tools = srv.list_tools()
         names = [t["name"] for t in tools]
-        check(names == ["echo", "write_marker", "boom", "sleepy"], "拿到 4 个工具")
+        check(names[:4] == ["echo", "write_marker", "boom", "sleepy"], "拿到基础 4 个工具")
+        check("ask_server" in names and "get_roots" in names, "反向请求测试工具也在")
         check(srv.info and srv.info.get("name") == "fake", "握手拿到 serverInfo")
 
         print("B. tools/call 正常与错误")
         check(srv.call_tool("echo", {"text": "你好"}) == "ECHO:你好", "echo 返回文本")
+        check("notifications/progress" in srv.notifications,
+              "服务器推的 progress 通知被记下来")
         check(srv.call_tool("boom", {}) == "MCP 工具返回错误：炸了", "isError 被标出来")
         try:
             srv.call_tool("nope", {})
@@ -185,6 +258,14 @@ def main():
             check(False, "超时应该抛错")
         except mcp_client.McpError as e:
             check("超时" in str(e), "调用超时会给出明确说明（不是静默卡死）")
+
+        print("B2. 服务器 → 客户端反向请求")
+        check(srv.call_tool("ask_server", {}) == "SAM:采样:1",
+              "sampling/createMessage 由客户端处理器应答")
+        check(srv.call_tool("need_input", {}) == "ELICIT:decline",
+              "elicitation 没 UI 时明确 decline")
+        check(srv.call_tool("get_roots", {}) == "ROOTS:file:///D:/w",
+              "roots/list 返回工作区")
     finally:
         srv.close()
     check(not srv.alive(), "close 之后进程已退出")
@@ -198,7 +279,12 @@ def main():
         check(by["echo"]["full_name"] == "mcp__fake__echo", "工具名带服务器名字空间")
         check(by["echo"]["read_only"] is True, "readOnlyHint 被认成只读")
         check(by["write_marker"]["read_only"] is False, "无标注的默认不是只读")
+        check(by["write_marker"]["idempotent"] is False, "没有 idempotentHint 不算幂等")
+        check(by["idem_write"]["idempotent"] is True,
+              "幂等且非破坏的写工具被标成可并发")
         check(mgr.call("mcp__fake__echo", {"text": "x"}) == "ECHO:x", "按全名调用")
+        check("CLIENTERR" in mgr.call("mcp__fake__ask_server"),
+              "没配 sampling 处理器时明确报错（服务器不会干等）")
         check("fake" in mgr.describe(), "describe 里有服务器名")
         check(mcp_client.parse_full_name("mcp__fake__echo") == ("fake", "echo"),
               "名字解析")
@@ -234,6 +320,23 @@ def main():
             check("no resource" in str(e), "服务器错误透传")
     finally:
         mgr.close_all()
+
+    print("C3. Manager 把采样/elicit/roots 处理器带到服务器")
+    mgr2 = mcp_client.McpManager(
+        cfg["mcp_servers"],
+        sampling=lambda p: {"role": "assistant",
+                            "content": {"type": "text", "text": "MGR采样"}},
+        elicit=lambda p: {"action": "accept", "content": {"name": "x"}},
+        roots=[{"uri": "file:///D:/work", "name": "w"}])
+    try:
+        check(mgr2.call("mcp__fake__ask_server") == "SAM:MGR采样",
+              "manager 注入的 sampling 处理器生效")
+        check(mgr2.call("mcp__fake__need_input") == "ELICIT:accept",
+              "manager 注入的 elicit 处理器生效")
+        check(mgr2.call("mcp__fake__get_roots") == "ROOTS:file:///D:/work",
+              "roots 用的是配置的工作区")
+    finally:
+        mgr2.close_all()
 
     print("D. 配置与启动失败不算致命")
     bad = mcp_client.McpManager({"x": {"command": ["definitely-not-a-binary-xyz"]}})
@@ -293,6 +396,10 @@ def main():
     check("mcp__fake__echo" in names_ask, "只读的 MCP 工具出现在 ask schema")
     check("mcp__fake__list_resources" in names_ask, "资源工具也是只读，ask 可见")
     check("mcp__fake__write_marker" not in names_ask, "写类 MCP 工具被挡在 ask 之外")
+    mgr_now = db._mcp_manager()
+    check(callable(mgr_now.sampling_handler), "产线 manager 装上了 sampling 处理器")
+    check(mgr_now.roots and str(mgr_now.roots[0].get("uri", "")).startswith("file://"),
+          "产线 manager 把工作区作为 roots 报给服务器")
     names_agent = [t["function"]["name"] for t in db._schema_now("agent")]
     check("mcp__fake__write_marker" in names_agent, "agent 模式能看到写类 MCP 工具")
 

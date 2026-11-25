@@ -216,6 +216,26 @@ def main():
         db._exec_tool(t2, "write_file", {"path": p3, "content": "bbb"}, "agent", pol)
         check(os.path.isfile(p3) and open(p3, encoding="utf-8").read() == "bbb",
               "同一路径最终内容确定（不会被两次并发互相盖）")
+
+        print("F. MCP 幂等写：默认串行，显式开关后才并发")
+        orig_cfg, orig_meta = db._load_cfg, db._mcp_tool_meta
+        try:
+            db._mcp_tool_meta = lambda n: ({"read_only": False, "idempotent": True}
+                                           if n == "mcp__fake__idem" else None)
+            db._load_cfg = lambda: {"mcp_parallel_writes": True}
+            check(db._batch_kind("mcp__fake__idem", "agent",
+                                 {"path": os.path.join(tmp, "m1.txt")}, pol) == "write",
+                  "幂等写工具在开关打开后进写批次")
+            db._load_cfg = lambda: {}
+            check(db._batch_kind("mcp__fake__idem", "agent",
+                                 {"path": os.path.join(tmp, "m1.txt")}, pol) is None,
+                  "默认配置下 MCP 写工具仍然串行（安全优先）")
+            db._mcp_tool_meta = lambda n: {"read_only": True}
+            db._load_cfg = lambda: {}
+            check(db._batch_kind("mcp__fake__idem", "agent", {}, pol) == "read",
+                  "只读 MCP 工具不受该开关影响")
+        finally:
+            db._load_cfg, db._mcp_tool_meta = orig_cfg, orig_meta
     finally:
         db.TOOLS.pop("slow_probe", None)
         db.READ_ONLY_TOOLS.discard("slow_probe")

@@ -15,6 +15,7 @@ run_task 原生工具调用端到端测试（P0-2，stub 模型，不联网）
 import copy
 import json
 import os
+import re
 import sys
 import tempfile
 
@@ -81,7 +82,7 @@ def main():
     script = Script([
         native("", [call("t1", "list_dir", {"path": DOCS}),
                     call("t2", "read_file", {"file_path": DRAFT}),
-                    call("t3", "run_shell", {"cmd": "cd /d D:\\DeepBuddy && git log -1 --oneline"})]),
+                    call("t3", "run_shell", {"cmd": "cd /d D:\\DeepBuddy && git rev-parse HEAD"})]),
         native("", [call("f1", "finish", {"answer": "三件事都做完了"})]),
     ])
     tid = run(script)
@@ -94,7 +95,7 @@ def main():
     joined = "\n".join(str(r.get("text")) for r in results)
     check("dsh-port-design.md" in joined, "list_dir 结果进历史")
     check("DSH 架构设计" in joined, "read_file 真读到正文")
-    check("feat(tools)" in joined or "feat(" in joined, "run_shell 真跑了 git")
+    check(re.search(r"\b[0-9a-f]{40}\b", joined) is not None, "run_shell 真跑了 git")
     check(events(tid, "final"), "finish 收尾")
 
     print("B. 历史形状：assistant.tool_calls + role:tool 且 id 对得上")
