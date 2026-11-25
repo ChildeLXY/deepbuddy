@@ -10,6 +10,7 @@ P2 三项收尾测试
 """
 import os
 import sys
+import json
 import tempfile
 import threading
 
@@ -129,6 +130,66 @@ def main():
     runs = os.path.join(db.WORK_DIR, "_runs")
     left = os.listdir(runs) if os.path.isdir(runs) else []
     check(left == [], "所有临时脚本都已清理（%d 个残留）" % len(left))
+
+    print("E. 大文件：不再有 8MB 硬闸，能读头也能按行跳到任意位置")
+    big = os.path.join(tmp, "big.log")
+    with open(big, "w", encoding="utf-8", newline="\n") as f:
+        for i in range(1, 200001):
+            if i == 199999:
+                f.write("TARGET_LINE_%d\n" % i)
+            else:
+                f.write("pad-pad-pad-pad-pad-pad-pad-pad-pad-pad-line-%06d\n" % i)
+    check(os.path.getsize(big) > 9 * 1024 * 1024, "构造出 >9MB 的文件")
+    out = db.tool_read_file({"path": big})
+    check(len(out) > 8000, "默认读出完整 8000 字符（没有只给一小段）")
+    check("没有读完" in out and "offset/limit" in out, "明确说没读完并给出续读方法")
+    check("run_python" not in out, "不再把「自己用 run_python 切片」甩给模型")
+    out = db.tool_read_file({"path": big, "offset": 199999, "limit": 1})
+    check("TARGET_LINE_199999" in out, "能按行跳到 10MB 位置（行区间不整读）")
+    check("第 199999–199999 行" in out, "区间头行号正确")
+
+    print("F. 扫描策略可配（grep/glob 的跳过表不再是写死的）")
+    cfg_path = os.path.join(tmp, "config.json")
+    db.CONFIG_PATH = cfg_path
+
+    def cfg(obj):
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False)
+
+    root = os.path.join(tmp, "scan")
+    dep = os.path.join(root, "node_modules", "pkg")
+    src = os.path.join(root, "src")
+    os.makedirs(dep); os.makedirs(src)
+    with open(os.path.join(dep, "index.js"), "w", encoding="utf-8") as f:
+        f.write("NEEDLE_HERE\n")
+    with open(os.path.join(src, "app.py"), "w", encoding="utf-8") as f:
+        f.write("NEEDLE_HERE\n")
+    with open(os.path.join(root, "big.txt"), "w", encoding="utf-8") as f:
+        f.write("NEEDLE_HERE" + "x" * 3000)
+
+    pol = db._scan_policy()
+    check("node_modules" in pol["skip"], "默认跳过 node_modules")
+    check(pol["max_bytes"] == 2 * 1024 * 1024, "默认单文件上限 2MB")
+
+    cfg({})
+    out = db.tool_grep({"pattern": "NEEDLE_HERE", "path": root})
+    check("src" in out and "node_modules" not in out, "默认不搜依赖目录")
+    check("big.txt" in out, "2MB 以下文件正常搜")
+
+    cfg({"scan_skip_dirs": []})
+    out = db.tool_grep({"pattern": "NEEDLE_HERE", "path": root})
+    check("node_modules" in out, "scan_skip_dirs=[] 时依赖目录也会搜（按需）")
+
+    cfg({"scan_max_file_mb": 0.0005})
+    out = db.tool_grep({"pattern": "NEEDLE_HERE", "path": root, "glob": "*.txt"})
+    check("big.txt" not in out and "没有命中" in out,
+          "scan_max_file_mb 调小后大文件被跳过")
+
+    cfg({"scan_skip_dirs_add": ["src"]})
+    out = db.tool_glob({"pattern": "*.py", "path": root})
+    check("没有匹配" in out or "src" not in out, "scan_skip_dirs_add 对 glob 也生效")
+
+    cfg({})
 
     print("\n================================")
     print("P2 收尾测试：通过 %d，失败 %d" % (_passed, _failed))

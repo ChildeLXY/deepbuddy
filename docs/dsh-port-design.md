@@ -357,5 +357,90 @@ Ollama 后端（`ds-v4pro-q35-9b-vision:latest`，native 协议），任务：�
 
 **回滚**：`git revert`；MCP 关掉只需从 `config.json` 删 `mcp_servers`（`mcp_client.py` 不启动任何进程）；`disabled_tools` 删掉即恢复全部工具。
 
+## 十、第九节五条尾巴全部结清（2026-11-25）
+
+### 10.1 read_file：去掉 8MB 硬闸
+
+原来 `> 8MB` 直接不读全，只 `f.read(limit)` 然后告诉模型「用 run_python 精确切片」——等于把「读大日志」这件事又踢回 python。
+
+现在**流式读到 8000 字符就停**（按 64KB 块读、不整载入），文件再大也不设闸；没读完时给的是「文件约 X MB，本次读了前 N 字符，继续读用 offset/limit 按行指定」——行区间的实现本来就是逐行扫到区间末尾就停，所以 10MB 文件的第 199999 行也能直接跳到。
+
+### 10.2 grep/glob：跳过表与上限可配
+
+| 键 | 默认 | 作用 |
+|---|---|---|
+| `scan_skip_dirs` | 内置 18 个（`.git`、`node_modules`、`dist`、`.venv`…） | **整体替换**默认跳过表（比如这个项目就是要搜 node_modules） |
+| `scan_skip_dirs_add` | 无 | 在内置表上追加 |
+| `scan_max_file_mb` | 2 | 单文件超过就不扫（防 grep 卡在日志上） |
+| `scan_max_files` | 20000 | 一次最多扫多少文件（100–200000） |
+
+`grep` 与 `glob` 共用同一份策略，不会出现「grep 跳过 node_modules、glob 却把它列出来」的不一致。
+
+### 10.3 MCP：补上 Streamable HTTP 传输
+
+新增 `McpHttpServer`，与 stdio 版同接口（`start/list_tools/call_tool/close`），Manager 按配置里有 `url` 还是有 `command` 自动选：
+
+| 项 | 实现 |
+|---|---|
+| 请求 | POST JSON-RPC，`Accept: application/json, text/event-stream` |
+| 会话 | 从 initialize 响应头取 `Mcp-Session-Id`，后续请求带上 |
+| 响应 | JSON 与 SSE 两种都接；SSE 支持一段里多条事件、跨行 `data:` |
+| 通知 | 服务端回 202 空响应视为正常 |
+| 错误 | HTTP 4xx/5xx 翻译成「HTTP 500：...」并带响应体；连接失败给人话 |
+
+范围仍是「够用」：resources / prompts / sampling、GET 长连接推送没做。
+
+### 10.4 agent_engine：真做「多循环切换」
+
+`config.json` 加 `{"agent_engine": "loop"}`，`run_task` 就切到 `agent_loop.AgentLoop`；不配或写错一律回落默认原生循环。
+
+关键在**不是另写一套**：`_LoopTools` 把每次工具调用都转给 `_exec_tool`，所以参数层、安全门、沙箱、事件流、产物追踪全部同一份；`_LoopRouter` 走同一个 `chat()`。事件口径也对齐了——成功的 `tool` 事件由 `_exec_tool` 发、`AgentLoop` 只补「被前置校验拦下」的那条，`result` 由 `AgentLoop` 统一发一次，`final` 由 `run_task` 发，时间线不会一个动作出现两遍。
+
+真机（Ollama，任务「读文档开头并说第一节标题」）：读 → 汇报，两次模型调用，答对。**冷启动 377.5s / 模型热后复跑 55.5s**（同任务 native 协议约 15s）。慢的原因是 JSON 文本协议 + 散文工具说明，prompt 比 native 的 schema 通道长得多 —— 所以这个引擎定位是「A/B 排查：问题在循环还是在工具」，默认仍是 native，不拿它当日常路径。
+
+### 10.5 只读工具并行执行
+
+P0-2 当时为了不互相踩，把同一轮的 N 个调用全部串行。现在收窄到「只读才并发」：
+
+- 同一轮里**连续**的只读调用（`list_dir/read_file/grep/glob/web_search/fetch_url/poll_process`，以及标了 `readOnlyHint` 的 MCP 工具）用 4 线程一起发；
+- 写类、shell、需确认的、协议动作（plan/check/finish）仍严格按顺序；
+- 结果按 call 顺序回灌，历史顺序不受并发影响。
+
+测试用 `threading.Barrier(2)` 而不是计时：两个调用必须同时在场才能通过，串行执行时先跑的那个会拿到「屏障未满足」。
+
+### 配置总表（现在能改的都在这）
+
+| 键 | 取值 | 说明 |
+|---|---|---|
+| `sandbox_mode` | read-only / workspace-write / danger-full-access | 文件写类工具的执行边界 |
+| `sandbox_extra_roots` | 绝对路径数组 | 额外允许写入的目录 |
+| `agent_protocol` | auto / native / json | 强制工具调用协议 |
+| `agent_engine` | native / loop | 外层循环实现（loop 仅用于 A/B） |
+| `disabled_tools` | 工具名数组 | 关掉某些工具（schema 不发、调用被拒） |
+| `mcp_servers` | `{name: {command|url, env, cwd, timeout, read_only}}` | MCP 服务器 |
+| `scan_skip_dirs` / `scan_skip_dirs_add` | 字符串数组 | grep/glob 跳过目录 |
+| `scan_max_file_mb` / `scan_max_files` | 数字 | grep/glob 扫描上限 |
+
+### 测试
+
+| 套件 | 断言 | 覆盖 |
+|---|---|---|
+| `test_mcp_http.py`（新） | 18 | JSON 与 SSE 两种响应、会话 id 传递、202 通知、500/401 翻译、Manager 按 url 选传输、SSE 解析器 |
+| `test_agent_engine.py`（新） | 22 | loop 引擎读写走同一条链、禁用工具不可见、ask 只读、配置写错回落、两种引擎事件口径一致 |
+| `test_parallel_tools.py`（新） | 16 | Barrier 证明真并发、回灌顺序不乱、写类不进并发批次、只读+写混合仍按顺序 |
+| `test_p2_misc.py` | 36（原 23） | 新增 9MB 文件读头/跳行、扫描策略四种配置 |
+| `test_mcp.py` | 32（原 30） | HTTP 部分改成「非 http url 拒绝 / 连不上记 errors」 |
+| 其余 21 套 | 不变 | 全量 **25 套件 exit=0** |
+
+### 还剩什么（都是「不做也不错」的）
+
+- MCP 的 resources / prompts / sampling、GET 长连接推送没做；
+- loop 引擎只支持 JSON 文本协议（不支持 tools schema），慢，定位是排查工具；
+- 并行只覆盖只读工具；写类要真并发得给工具打幂等标记；
+- `read_file` 只有按行 offset，没有「按字符续读」；`grep` 结果超过 `max_results` 只提示不翻页。
+
+**回滚**：`git revert`；`agent_engine` 删掉即回默认；`mcp_servers` 删掉即不启动任何外部进程；`scan_*` 删掉即回内置跳过表。
+
+
 
 

@@ -8,6 +8,7 @@ DeepBuddy —— 本地 AI 代理（Agent Harness）
 - 安全：危险命令黑名单拦截；每次动作都在右侧时间线留痕
 """
 import base64
+import concurrent.futures
 import fnmatch
 import glob
 import io
@@ -1202,21 +1203,31 @@ def tool_read_file(args):
         return _read_line_range(p, offset or 1, line_limit or 400, limit)
     try:
         size = os.path.getsize(p)
-        if size > 8 * 1024 * 1024:
-            # 超大文件不整读进内存：读到 limit 就停，并说清楚这是「没读完」
-            with open(p, "r", encoding="utf-8", errors="replace") as f:
-                txt = f.read(limit)
-            return txt + ("\n\n（文件 %.1f MB，过大，本次只读取了前 %d 字符；"
-                          "需要后文请用 run_python 精确切片，或让用户分段提供）"
-                          % (size / 1048576, limit))
+        # 流式读头部：读到 limit 就停。原来 >8MB 直接拒绝并提示 run_python 切片，
+        # 实际上是「大文件只能看开头、还看不到后面」——现在不设硬闸，任何大小都
+        # 先流式给一段，后面用 offset/limit 按行续读（大文件也只在需要的行上扫）。
+        reached_end = False
         with open(p, "r", encoding="utf-8", errors="replace") as f:
-            txt = f.read()
-        r = ctx_budget.TextRetainer("head", limit).finish(txt)
-        if not r["truncated"]:
+            pieces, got = [], 0
+            while got < limit:
+                chunk = f.read(min(65536, limit - got))
+                if not chunk:
+                    reached_end = True
+                    break
+                pieces.append(chunk)
+                got += len(chunk)
+            if not reached_end:
+                reached_end = (f.read(1) == "")    # 刚好读到末尾时也别误报「没读完」
+        txt = "".join(pieces)
+        if reached_end and len(txt) <= limit:
             return txt
-        return (r["text"] + "\n\n" + ctx_budget.describe_omitted(r["omitted"], "字符") +
-                "；文件共 %d 字符，需要后文请指定更精确的范围（用 run_python 切片）"
-                % r["total"])
+        if size > 1048576:
+            where = "（文件约 %.1f MB）" % (size / 1048576.0)
+        else:
+            where = "（文件约 %.0f KB）" % (size / 1024.0)
+        return (txt + "\n\n%s内容没有读完，本次只读了前 %d 字符。"
+                "继续读请用 offset/limit 按行指定区间（例如 offset=1, limit=200），"
+                "不确定行号就先 grep 定位关键词。" % (where, limit))
     except Exception as e:
         return "读取失败：%s" % e
 
@@ -1369,11 +1380,36 @@ def tool_edit_file(args):
                os.path.getsize(p), backup))
 
 
-# grep / glob 的目录跳过表：这些目录进去只会把结果淹掉，还慢
-_SKIP_DIRS = {"__pycache__", ".git", ".svn", "node_modules", "bower_components",
-              ".venv", "venv", "env", "dist", "build", "out", ".idea", ".vs",
-              ".mypy_cache", ".pytest_cache", "site-packages", ".next", ".cache"}
+# grep / glob 的目录跳过表：这些目录进去只会把结果淹掉，还慢。
+# 默认表可以被 config.json 改（scan_skip_dirs 整体替换 / scan_skip_dirs_add 追加），
+# 因为「node_modules 要不要搜」这种事因项目而异，不该写死在代码里。
+_DEFAULT_SKIP_DIRS = {"__pycache__", ".git", ".svn", "node_modules", "bower_components",
+                      ".venv", "venv", "env", "dist", "build", "out", ".idea", ".vs",
+                      ".mypy_cache", ".pytest_cache", "site-packages", ".next", ".cache"}
 _MAX_FILE_BYTES = 2 * 1024 * 1024
+
+
+def _scan_policy(cfg=None):
+    """grep/glob 的扫描策略：跳过目录、单文件上限、扫描文件数上限。"""
+    cfg = cfg if isinstance(cfg, dict) else _load_cfg()
+    skip = set(_DEFAULT_SKIP_DIRS)
+    repl = cfg.get("scan_skip_dirs")
+    if isinstance(repl, list):
+        skip = set(str(x) for x in repl if str(x).strip())
+    add = cfg.get("scan_skip_dirs_add") or []
+    if isinstance(add, str):
+        add = [add]
+    skip |= {str(x).strip() for x in add if str(x).strip()}
+    try:
+        max_mb = float(cfg.get("scan_max_file_mb") or 2)
+    except Exception:
+        max_mb = 2
+    try:
+        max_files = int(cfg.get("scan_max_files") or 20000)
+    except Exception:
+        max_files = 20000
+    return {"skip": skip, "max_bytes": max(0.001, max_mb) * 1048576,
+            "max_files": max(100, min(max_files, 200000))}
 
 
 def _name_matches(name, pats):
@@ -1386,13 +1422,14 @@ def _name_matches(name, pats):
     return False
 
 
-def _iter_files(root, glob_pat="", max_files=20000):
-    """遍历文本候选文件（跳过二进制与常见构建目录），带扫描上限。"""
+def _iter_files(root, glob_pat="", max_files=20000, skip=None):
+    """遍历文本候选文件（跳过二进制与构建目录），带扫描上限。"""
+    skip = skip if skip is not None else _DEFAULT_SKIP_DIRS
     pats = [x.strip() for x in str(glob_pat or "").split(",") if x.strip()]
     seen = 0
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames
-                       if d not in _SKIP_DIRS and not d.startswith(".")]
+                       if d not in skip and not d.startswith(".")]
         for fn in filenames:
             if not _name_matches(fn, pats):
                 continue
@@ -1424,13 +1461,15 @@ def tool_grep(args):
 
     rows, files_scanned, hit_binary = [], 0, 0
     truncated = False
+    pol = _scan_policy()
     files = ([root] if os.path.isfile(root)
-             else list(_iter_files(root, args.get("glob") or "")))
+             else list(_iter_files(root, args.get("glob") or "",
+                                   max_files=pol["max_files"], skip=pol["skip"])))
     for fp in files:
         if _is_credential_path(fp):
             continue
         try:
-            if os.path.getsize(fp) > _MAX_FILE_BYTES:
+            if os.path.getsize(fp) > pol["max_bytes"]:
                 continue
             with open(fp, "rb") as f:
                 head = f.read(1024)
@@ -1481,7 +1520,10 @@ def tool_glob(args):
         hits = glob.glob(os.path.join(glob.escape(root), pat), recursive=True)
     except Exception as e:
         return "查找失败：%s" % e
-    files = [h for h in hits if os.path.isfile(h)]
+    skip = _scan_policy()["skip"]
+    files = [h for h in hits
+             if os.path.isfile(h)
+             and not any(part in skip for part in os.path.normpath(h).split(os.sep))]
     max_results = max(1, min(int(args.get("max_results") or 200), 500))
     if not files:
         return "没有匹配 %r 的文件（path=%s）。换个通配符试试，比如 *.py / **/*.md。" % (pat, root)
@@ -2660,6 +2702,44 @@ def _chat_tools(tid, messages, model, cancel, tools):
     raise last or RuntimeError("模型无响应")
 
 
+def _parallel_safe(tool, mode):
+    """只读工具可以同轮并发；写类/执行类/需确认的一律走串行。"""
+    if tool in ("finish", "plan", "check", "propose_plan"):
+        return False
+    if tool in READ_ONLY_TOOLS:
+        return True
+    if str(tool).startswith(mcp_client.MCP_PREFIX):
+        meta = _mcp_tool_meta(tool)
+        return bool(meta and meta.get("read_only"))
+    return False
+
+
+_PARALLEL_WORKERS = 4
+
+
+def _exec_batch(tid, batch, mode, pol):
+    """执行同一轮里的多个（只读）调用，保持返回顺序与 call 顺序一致。"""
+    if len(batch) == 1:
+        c = batch[0]
+        r = _exec_protocol(tid, c["name"], c["args"], mode)
+        if r is None:
+            r = _exec_tool(tid, c["name"], c["args"], mode, pol)
+        return [r]
+
+    def work(c):
+        try:
+            r = _exec_protocol(tid, c["name"], c["args"], mode)
+            if r is None:
+                r = _exec_tool(tid, c["name"], c["args"], mode, pol)
+            return r
+        except Exception as e:
+            return "工具执行异常：%s" % e
+
+    with concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(_PARALLEL_WORKERS, len(batch))) as ex:
+        return list(ex.map(work, batch))
+
+
 def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
     """原生工具调用主循环（P0-2）。
 
@@ -2767,22 +2847,60 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
         messages.append(fc.assistant_turn(content, calls, thinking))
 
         fin = None
-        for c in calls:
+        idx = 0
+        while idx < len(calls):
+            c = calls[idx]
             name, cid = c["name"], c["id"]
             if name == "finish":
                 fin = str((c["args"] or {}).get("answer") or "").strip() or "（模型没有给出答复）"
                 _emit(tid, "tool", tool="finish", args="收尾", ok=True)
                 _emit(tid, "result", tool="finish", text="任务已结束", truncated=False)
                 messages.append(fc.tool_turn(cid, "finish", "任务已结束"))
+                idx += 1
                 continue
             if c.get("parse_error"):
                 # 参数 JSON 坏了：把原因原样告诉模型，它下一步会自己改对
                 result = "【参数错误】%s %s" % (name, c["parse_error"])
                 _emit(tid, "tool", tool=name, args="", ok=False)
-            else:
-                result = _exec_protocol(tid, name, c["args"], mode)
-                if result is None:
-                    result = _exec_tool(tid, name, c["args"], mode, pol)
+                result = str(result)
+                _emit(tid, "result", tool=name, text=result[:4000],
+                      truncated=len(result) > 4000)
+                body, _ = ctx_budget.fit_tool_result(result)
+                hint = reps.feed(name, c["args"] if isinstance(c["args"], dict) else {})
+                if hint:
+                    body += "\n\n" + hint
+                messages.append(fc.tool_turn(cid, name, body))
+                idx += 1
+                continue
+            # 只读工具可以并发（P0-2 的串行取舍收窄到写类）：同一轮里连续的只读调用
+            # 一起发出去，写类/需确认/协议动作仍然严格按顺序走。
+            if _parallel_safe(name, mode):
+                batch = [c]
+                j = idx + 1
+                while j < len(calls):
+                    nxt = calls[j]
+                    if nxt["name"] == "finish" or nxt.get("parse_error"):
+                        break
+                    if not _parallel_safe(nxt["name"], mode):
+                        break
+                    batch.append(nxt)
+                    j += 1
+                results = _exec_batch(tid, batch, mode, pol)
+                for c2, res in zip(batch, results):
+                    res = str(res)
+                    _emit(tid, "result", tool=c2["name"], text=res[:4000],
+                          truncated=len(res) > 4000)
+                    body, _ = ctx_budget.fit_tool_result(res)
+                    hint = reps.feed(c2["name"],
+                                     c2["args"] if isinstance(c2["args"], dict) else {})
+                    if hint:
+                        body += "\n\n" + hint
+                    messages.append(fc.tool_turn(c2["id"], c2["name"], body))
+                idx = j
+                continue
+            result = _exec_protocol(tid, name, c["args"], mode)
+            if result is None:
+                result = _exec_tool(tid, name, c["args"], mode, pol)
             result = str(result)
             _emit(tid, "result", tool=name, text=result[:4000],
                   truncated=len(result) > 4000)
@@ -2791,6 +2909,7 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
             if hint:
                 body += "\n\n" + hint
             messages.append(fc.tool_turn(cid, name, body))
+            idx += 1
 
         if fin is not None:
             if fake_finish < 1:
@@ -2808,6 +2927,87 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
             return
 
     _emit(tid, "error", text="已达到最大步数（%d 步），任务暂停。可以发「继续」接着做。" % MAX_STEPS)
+
+
+class _LoopRouter(object):
+    """给 agent_loop 用的模型适配器：走同一个 chat（JSON 协议）。"""
+
+    def __init__(self, model, cancel):
+        self.model = model
+        self.cancel = cancel
+        self.calls = 0
+
+    def chat(self, transport=None, messages=None, model=None, temperature=0.2):
+        self.calls += 1
+        m = model or self.model
+        fp = _family_params(m)
+        return chat(messages=messages or [], model=m, think=fp["think"],
+                    num_predict=fp["num_predict"], json_mode=True, cancel=self.cancel)
+
+
+class _LoopTools(object):
+    """给 agent_loop 用的工具适配器：一律走 _exec_tool（参数层/安全门/沙箱/事件都保留）。"""
+
+    def __init__(self, tid, mode, pol):
+        self.tid = tid
+        self.mode = mode
+        self.pol = pol
+
+    def has(self, name):
+        if str(name).startswith(mcp_client.MCP_PREFIX):
+            return _mcp_tool_meta(name) is not None
+        return name in _known_tools()
+
+    def call(self, name, args):
+        return str(_exec_tool(self.tid, name, args, self.mode, self.pol))
+
+
+def _run_loop_engine(tid, user_text, model, mode, pol, cancel, deadline, ex):
+    """config.json: agent_engine="loop" 时走这条（agent_loop.AgentLoop）。"""
+    import agent_loop
+
+    system_prompt = (SYSTEM_PROMPT + ex["prompt"] + _MODE_PROMPTS.get(mode, "")
+                     + _system_context() + sandbox_policy.render_context(pol))
+    cfg = agent_loop.AgentConfig(
+        model, max_steps=MAX_STEPS,
+        mode={"agent": "act"}.get(mode, mode),
+        system_prompt=system_prompt)
+
+    def on_event(kind, **kw):
+        # 事件口径与两条内置循环一致：
+        # - tool 只在「被前置校验拦下」时补一条（ok=False）；成功的 tool 事件
+        #   由 _exec_tool 发，避免同一动作在时间线上出现两次；
+        # - result 由 AgentLoop 统一发一次；
+        # - final 由 run_task 统一发。
+        if kind == "tool":
+            if kw.get("ok") is False:
+                _emit(tid, "tool", **kw)
+            return
+        if kind == "final":
+            return
+        if kind == "result":
+            text = str(kw.get("text") or "")
+            _emit(tid, "result", tool=kw.get("tool"), text=text[:4000],
+                  truncated=len(text) > 4000)
+            return
+        if kind in ("thought", "error", "cancel", "status"):
+            _emit(tid, kind, **kw)
+
+    def confirm(summary, steps):
+        return _ask_confirm(
+            tid, "模型提交了执行计划：\n\n%s\n\n%s\n\n按这个计划开始执行吗？"
+                 % (summary, "\n".join("· " + str(s) for s in steps)))
+
+    loop = agent_loop.AgentLoop(_LoopTools(tid, mode, pol),
+                                _LoopRouter(model, cancel), cfg,
+                                on_event=on_event, confirm=confirm)
+    timer = threading.Timer(max(5, int(deadline - time.time())), cancel.set)
+    timer.daemon = True
+    timer.start()
+    try:
+        return loop.run(user_text, cancel=cancel.is_set)
+    finally:
+        timer.cancel()
 
 
 def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
@@ -2839,6 +3039,16 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
                 turn]
     reps = ctx_budget.RepeatTracker(threshold=2)
     _emit(tid, "user", text=user_text, files=names)
+    # 引擎切换（P1）：默认走 run_task 循环；config 的 agent_engine="loop" 时
+    # 走 agent_loop.AgentLoop——同一套工具链（参数层/安全门/沙箱/事件），
+    # 只是外层循环实现不同，用于 A/B 排查「问题在循环还是在工具」。
+    engine = str(_cfg_now.get("agent_engine") or "").strip().lower()
+    if engine == "loop":
+        result = _run_loop_engine(tid, str(turn.get("content") or user_text),
+                                  model, mode, pol, cancel, deadline, ex)
+        if result.get("status") == "done" and result.get("answer"):
+            _emit(tid, "final", text=str(result["answer"]))
+        return
     bad = 0
     fake_finish = 0
     try:

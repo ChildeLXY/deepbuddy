@@ -144,6 +144,12 @@ class AgentLoop(object):
         return {"status": "error", "answer": ""}
 
     def _dispatch(self, tool, args):
+        """统一出口：无论走正常路径还是被拦下，都保证有且只有一条 result 事件。"""
+        result = self._dispatch_impl(tool, args)
+        self._emit("result", tool=tool, text=str(result))
+        return result
+
+    def _dispatch_impl(self, tool, args):
         # 计划协议
         if tool in ("propose_plan", "plan"):
             return self._handle_plan(tool, args)
@@ -172,7 +178,6 @@ class AgentLoop(object):
             # 工具自己抛异常不该炸掉整个循环：把它变成一条可读的工具结果，
             # 模型下一步能看到失败原因并自行改路线。
             result = "工具执行异常：%s" % e
-        self._emit("result", tool=tool, text=str(result))
         return str(result)
 
     def _handle_plan(self, tool, args):

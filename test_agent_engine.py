@@ -1,0 +1,175 @@
+# -*- coding: utf-8 -*-
+"""
+引擎切换测试（P1：agent_engine = loop）
+======================================
+直接运行：python test_agent_engine.py
+
+agent_loop 原来只有测试在跑，产线永远走 run_task 自己的循环。现在
+config.json 的 agent_engine="loop" 能让产线真的切到 AgentLoop，
+并且必须证明两件事：
+1. 切过去以后，参数层/安全门/沙箱/事件这些**不是另写一份**，而是同一套
+   （靠 _LoopTools → _exec_tool）；
+2. 切回来（或配置写错）时行为与原来一致。
+"""
+import json
+import os
+import sys
+import tempfile
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BASE)
+
+_saved_stdout, _saved_stderr = sys.stdout, sys.stderr
+import deepbuddy as db  # noqa: E402
+sys.stdout, sys.stderr = _saved_stdout, _saved_stderr
+
+_passed = 0
+_failed = 0
+FAIL = []
+
+
+def check(cond, label):
+    global _passed, _failed
+    if cond:
+        _passed += 1
+    else:
+        _failed += 1
+        FAIL.append(label)
+        print("  [FAIL]", label)
+
+
+class Script(object):
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.requests = []
+
+    def __call__(self, messages, **kw):
+        self.requests.append({"messages": messages, "tools": kw.get("tools")})
+        if not self.replies:
+            return {"content": "脚本用尽", "thinking": "", "tool_calls": []}
+        return self.replies.pop(0)
+
+
+def text(obj):
+    return {"content": json.dumps(obj, ensure_ascii=False), "thinking": "",
+            "tool_calls": []}
+
+
+def run(script, text_, model="stub#cpp", mode="agent"):
+    db.chat = script
+    tid = db._new_task()
+    db.run_task(tid, text_, model, None, mode)
+    return tid
+
+
+def events(tid, kind):
+    return [e for e in db.TASKS[tid]["events"] if e.get("kind") == kind]
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix="db_engine_")
+    db.CONFIG_PATH = os.path.join(tmp, "config.json")
+    db.SESSIONS_DIR = tmp
+    src = os.path.join(tmp, "note.txt")
+    with open(src, "w", encoding="utf-8") as f:
+        f.write("引擎切换测试内容\n")
+
+    def cfg(obj):
+        with open(db.CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False)
+        db._REGISTRY = None
+        db._REGISTRY_KEY = None
+
+    print("A. agent_engine=loop：走 AgentLoop，但工具链还是同一条")
+    cfg({"agent_engine": "loop"})
+    script = Script([
+        text({"thought": "先看文件", "tool": "read_file", "args": {"file_path": src}}),
+        text({"tool": "finish", "args": {"answer": "读完了"}}),
+    ])
+    tid = run(script, "读一下 note.txt")
+    tools = [e for e in events(tid, "tool") if e.get("tool") == "read_file"]
+    results = [e for e in events(tid, "result") if e.get("tool") == "read_file"]
+    check(len(tools) == 1, "read_file 的工具事件只发一次（没有重复上报）")
+    check(tools and tools[0].get("ok") is True, "参数别名 file_path 在 loop 引擎里也被归一")
+    check(results and "引擎切换测试内容" in str(results[0].get("text")),
+          "真读到了文件内容（走的是同一个 _exec_tool）")
+    check(events(tid, "final") and "读完了" in str(events(tid, "final")[0].get("text")),
+          "finish 正常收尾")
+    check(len(script.requests) == 2, "两次模型调用（一步工具 + 一步收尾）")
+
+    print("B. loop 引擎同样认 disabled_tools")
+    cfg({"agent_engine": "loop", "disabled_tools": ["read_file"]})
+    script = Script([
+        text({"tool": "read_file", "args": {"path": src}}),
+        text({"tool": "finish", "args": {"answer": "工具被关了"}}),
+    ])
+    tid = run(script, "读文件")
+    results = [e for e in events(tid, "result") if e.get("tool") == "read_file"]
+    check(results and "不存在工具" in str(results[0].get("text")),
+          "被禁用的工具在 loop 引擎里直接不可见（不给模型瞎试的机会）")
+    check(events(tid, "final"), "任务没有因此崩掉")
+
+    print("C. loop 引擎的 ask 模式照样只读")
+    cfg({"agent_engine": "loop"})
+    target = os.path.join(tmp, "should_not_exist.txt")
+    script = Script([
+        text({"tool": "write_file", "args": {"path": target, "content": "x"}}),
+        text({"tool": "finish", "args": {"answer": "没写"}}),
+    ])
+    tid = run(script, "帮我写文件", mode="ask")
+    results = [e for e in events(tid, "result") if e.get("tool") == "write_file"]
+    check(results and "咨询模式" in str(results[0].get("text")), "ask 模式拦下写工具")
+    check(not os.path.exists(target), "确实没写盘")
+
+    print("D. 配置写错 / 不配 → 回落到默认原生循环")
+    for bad in ("bogus", "", None):
+        cfg({"agent_engine": bad} if bad is not None else {})
+        script = Script([
+            {"content": "", "thinking": "", "tool_calls": [
+                {"id": "f1", "type": "function",
+                 "function": {"name": "finish",
+                              "arguments": json.dumps({"answer": "原生收尾"})}}]},
+        ])
+        tid = run(script, "随便问一句")
+        check(events(tid, "final") and "原生收尾" in str(events(tid, "final")[0].get("text")),
+              "engine=%r 时走原生工具调用" % (bad,))
+        check(script.requests and script.requests[0].get("tools"),
+              "原生路径确实带了 tools schema")
+        check(not any(e.get("kind") == "tool" and e.get("tool") == "read_file"
+                      for e in events(tid, "tool")), "没有误触发 loop 引擎的 llm 文本协议")
+
+    print("E. 两种引擎的结果/事件口径一致")
+    cfg({"agent_engine": "native"})
+    n_script = Script([
+        {"content": "", "thinking": "", "tool_calls": [
+            {"id": "t1", "type": "function",
+             "function": {"name": "read_file",
+                          "arguments": json.dumps({"path": src})}}]},
+        {"content": "", "thinking": "", "tool_calls": [
+            {"id": "f1", "type": "function",
+             "function": {"name": "finish",
+                          "arguments": json.dumps({"answer": "原生读完"})}}]},
+    ])
+    tid_n = run(n_script, "读文件")
+    kinds_n = {e.get("kind") for e in db.TASKS[tid_n]["events"]}
+    cfg({"agent_engine": "loop"})
+    l_script = Script([
+        text({"tool": "read_file", "args": {"path": src}}),
+        text({"tool": "finish", "args": {"answer": "loop 读完"}}),
+    ])
+    tid_l = run(l_script, "读文件")
+    kinds_l = {e.get("kind") for e in db.TASKS[tid_l]["events"]}
+    for k in ("user", "tool", "result", "final"):
+        check(k in kinds_n and k in kinds_l, "两种引擎都发 %s 事件" % k)
+
+    print("\n================================")
+    print("引擎切换测试：通过 %d，失败 %d" % (_passed, _failed))
+    if FAIL:
+        for f in FAIL:
+            print("  - " + f)
+    print("================================")
+    sys.exit(1 if _failed else 0)
+
+
+if __name__ == "__main__":
+    main()

@@ -24,8 +24,10 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 
-__all__ = ["MCP_PREFIX", "McpError", "McpServer", "McpManager",
+__all__ = ["MCP_PREFIX", "McpError", "McpServer", "McpHttpServer", "McpManager",
            "full_name", "parse_full_name", "schema_from_mcp"]
 
 MCP_PREFIX = "mcp__"
@@ -68,6 +70,32 @@ def schema_from_mcp(name, description, input_schema):
             "function": {"name": name,
                          "description": (description or name)[:400],
                          "parameters": params}}
+
+
+def _flatten_call_result(res):
+    """tools/call 的 result → 给模型看的文本（两种传输共用）。"""
+    parts = []
+    is_error = bool(res.get("isError")) if isinstance(res, dict) else False
+    content = res.get("content") if isinstance(res, dict) else None
+    if isinstance(content, list):
+        for c in content:
+            if not isinstance(c, dict):
+                continue
+            t = c.get("type")
+            if t == "text":
+                parts.append(str(c.get("text") or ""))
+            elif t == "image":
+                parts.append("[图片：%s，%s 字节]" % (c.get("mimeType"),
+                                                    len(str(c.get("data") or ""))))
+            elif t == "resource":
+                r = c.get("resource") or {}
+                parts.append(str(r.get("text") or ("[资源 %s]" % r.get("uri"))))
+    if not parts and isinstance(res, dict) and res.get("structuredContent"):
+        parts.append(json.dumps(res["structuredContent"], ensure_ascii=False))
+    text = "\n".join(p for p in parts if p).strip()
+    if is_error:
+        return "MCP 工具返回错误：" + (text or "（服务器没有给出原因）")
+    return text or "（工具执行成功，无文本输出）"
 
 
 class McpServer(object):
@@ -245,28 +273,152 @@ class McpServer(object):
         res = self.request("tools/call",
                            {"name": tool, "arguments": arguments or {}},
                            timeout=timeout)
-        parts = []
-        is_error = bool(res.get("isError")) if isinstance(res, dict) else False
-        content = res.get("content") if isinstance(res, dict) else None
-        if isinstance(content, list):
-            for c in content:
-                if not isinstance(c, dict):
-                    continue
-                t = c.get("type")
-                if t == "text":
-                    parts.append(str(c.get("text") or ""))
-                elif t == "image":
-                    parts.append("[图片：%s，%s 字节]" % (c.get("mimeType"),
-                                                        len(str(c.get("data") or ""))))
-                elif t == "resource":
-                    r = c.get("resource") or {}
-                    parts.append(str(r.get("text") or ("[资源 %s]" % r.get("uri"))))
-        if not parts and isinstance(res, dict) and res.get("structuredContent"):
-            parts.append(json.dumps(res["structuredContent"], ensure_ascii=False))
-        text = "\n".join(p for p in parts if p).strip()
-        if is_error:
-            return "MCP 工具返回错误：" + (text or "（服务器没有给出原因）")
-        return text or "（工具执行成功，无文本输出）"
+        return _flatten_call_result(res)
+
+
+class McpHttpServer(object):
+    """MCP Streamable HTTP 传输（POST JSON-RPC；响应可以是 JSON 或 SSE）。
+
+    与 McpServer 同接口（start/list_tools/call_tool/close），Manager 按配置
+    里有 ``url`` 还是有 ``command`` 自动选传输。
+    """
+
+    def __init__(self, name, url, headers=None, timeout=DEFAULT_TIMEOUT):
+        if not str(url or "").startswith("http"):
+            raise McpError("mcp_servers.%s.url 必须是 http/https" % name)
+        self.name = name
+        self.url = str(url)
+        self.headers = {str(k): str(v) for k, v in (headers or {}).items()}
+        self.timeout = timeout
+        self.session_id = None
+        self.started = False
+        self.info = None
+        self.tools = []
+        self._next_id = 0
+        self._lock = threading.Lock()
+
+    def start(self):
+        with self._lock:
+            self._next_id += 1
+            mid = self._next_id
+        res, hdrs = self._post({"jsonrpc": "2.0", "id": mid, "method": "initialize",
+                                "params": {"protocolVersion": PROTOCOL_VERSION,
+                                           "capabilities": {},
+                                           "clientInfo": {"name": "DeepBuddy",
+                                                          "version": "1.0"}}},
+                               timeout=self.timeout)
+        for m in res:
+            if m.get("id") == mid:
+                if m.get("error"):
+                    raise McpError("initialize 失败：%s"
+                                   % (m["error"].get("message") or m["error"]))
+                self.info = (m.get("result") or {}).get("serverInfo")
+                break
+        self.session_id = hdrs.get("mcp-session-id") or hdrs.get("Mcp-Session-Id")
+        self.started = True
+        try:
+            self.notify("notifications/initialized", {})
+        except McpError:
+            pass          # 有的服务器不回 202 也无所谓
+        return self
+
+    def alive(self):
+        return self.started
+
+    def close(self):
+        self.started = False
+
+    # ------------------------------------------------------------ 传输
+    def _post(self, payload, timeout=None):
+        """→ (消息列表, 响应头)。SSE 与 JSON 两种响应都接。"""
+        timeout = timeout or self.timeout
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = {"Content-Type": "application/json",
+                   "Accept": "application/json, text/event-stream"}
+        headers.update(self.headers)
+        if self.session_id:
+            headers["Mcp-Session-Id"] = self.session_id
+        req = urllib.request.Request(self.url, data=data, headers=headers,
+                                     method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                raw = r.read(4 * 1024 * 1024)
+                ctype = (r.headers.get("Content-Type") or "").lower()
+                hdrs = {k.lower(): v for k, v in r.headers.items()}
+                status = r.status
+        except urllib.error.HTTPError as e:
+            body = ""
+            try:
+                body = e.read(2000).decode("utf-8", "replace")
+            except Exception:
+                pass
+            raise McpError("HTTP %d：%s" % (e.code, body[:300] or e.reason))
+        except Exception as e:
+            raise McpError("连接 %s 失败：%s" % (self.url, e))
+        text = raw.decode("utf-8", "replace")
+        if status == 202 or not text.strip():
+            return [], hdrs
+        if "text/event-stream" in ctype:
+            return _parse_sse(text), hdrs
+        try:
+            obj = json.loads(text)
+        except Exception:
+            raise McpError("响应不是 JSON（%s）：%s" % (ctype, text[:200]))
+        return (obj if isinstance(obj, list) else [obj]), hdrs
+
+    def notify(self, method, params=None):
+        self._post({"jsonrpc": "2.0", "method": method, "params": params or {}},
+                   timeout=self.timeout)
+
+    def request(self, method, params=None, timeout=None):
+        with self._lock:
+            self._next_id += 1
+            mid = self._next_id
+        msgs, _ = self._post({"jsonrpc": "2.0", "id": mid, "method": method,
+                              "params": params or {}}, timeout=timeout)
+        for m in msgs:
+            if not isinstance(m, dict) or m.get("id") != mid:
+                continue
+            if m.get("error"):
+                err = m["error"]
+                raise McpError("%s 失败：%s" % (method, err.get("message") or err))
+            return m.get("result") or {}
+        raise McpError("%s 没有返回对应 id 的响应（收到 %d 条消息）" % (method, len(msgs)))
+
+    # ------------------------------------------------------------ 能力
+    def list_tools(self):
+        res = self.request("tools/list", {}, timeout=self.timeout)
+        tools = res.get("tools") if isinstance(res, dict) else None
+        self.tools = tools if isinstance(tools, list) else []
+        return self.tools
+
+    def call_tool(self, tool, arguments=None, timeout=CALL_TIMEOUT):
+        res = self.request("tools/call",
+                           {"name": tool, "arguments": arguments or {}},
+                           timeout=timeout)
+        return _flatten_call_result(res)
+
+
+def _parse_sse(text):
+    """把 SSE 响应解析成消息列表（data: 行可能是多行拼接的一段 JSON）。"""
+    out = []
+    buf = []
+    for line in (text or "").splitlines():
+        if line.startswith("data:"):
+            buf.append(line[5:].lstrip())
+        elif not line.strip():
+            if buf:
+                try:
+                    out.append(json.loads("\n".join(buf)))
+                except Exception:
+                    pass
+                buf = []
+    if buf:
+        try:
+            out.append(json.loads("\n".join(buf)))
+        except Exception:
+            pass
+    return out
 
 
 class McpManager(object):
@@ -298,12 +450,16 @@ class McpManager(object):
             cfg = self.servers_cfg.get(name) or {}
             if not isinstance(cfg, dict):
                 raise McpError("mcp_servers.%s 配置必须是对象" % name)
-            if cfg.get("command") is None and cfg.get("url"):
-                raise McpError("只支持 stdio 传输：%s 配了 url，本版本不支持 HTTP/SSE"
+            if cfg.get("url"):
+                srv = McpHttpServer(name, cfg["url"], headers=cfg.get("headers"),
+                                    timeout=int(cfg.get("timeout") or self.timeout))
+            elif cfg.get("command"):
+                srv = McpServer(name, cfg.get("command") or [],
+                                env=cfg.get("env"), cwd=cfg.get("cwd"),
+                                timeout=int(cfg.get("timeout") or self.timeout))
+            else:
+                raise McpError("mcp_servers.%s 必须配 command（stdio）或 url（HTTP）"
                                % name)
-            srv = McpServer(name, cfg.get("command") or [],
-                            env=cfg.get("env"), cwd=cfg.get("cwd"),
-                            timeout=int(cfg.get("timeout") or self.timeout))
             try:
                 srv.start()
             except McpError as e:

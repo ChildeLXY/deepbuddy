@@ -182,13 +182,21 @@ def main():
     check(bad.tools() == [], "起不来的服务器返回空工具表")
     check("x" in bad.errors, "失败原因记进 errors")
     bad.close_all()
-    http = mcp_client.McpManager({"h": {"url": "http://x"}})
+    ftp = mcp_client.McpManager({"h": {"url": "ftp://example.com/mcp"}})
     try:
-        http.ensure("h")
-        check(False, "HTTP 传输应该明确说不支持")
+        ftp.ensure("h")
+        check(False, "非 http(s) 的 url 应报错")
     except mcp_client.McpError as e:
-        check("不支持" in str(e), "HTTP/SSE 明确拒绝（不假装支持）")
-    http.close_all()
+        check("http" in str(e).lower(), "只接受 http/https（协议写错立刻报）")
+    ftp.close_all()
+    dead = mcp_client.McpManager({"d": {"url": "http://127.0.0.1:9/mcp", "timeout": 3}})
+    try:
+        dead.ensure("d")
+        check(False, "连不上的 HTTP 服务器应报错")
+    except mcp_client.McpError as e:
+        check("连接" in str(e), "连接失败给出可读原因，不是 traceback")
+    check("d" in dead.errors, "HTTP 失败也记进 errors")
+    dead.close_all()
 
     print("E. schema 转换")
     s = mcp_client.schema_from_mcp("mcp__fake__echo", "回声",
