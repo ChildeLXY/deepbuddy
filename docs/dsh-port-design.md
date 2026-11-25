@@ -528,3 +528,30 @@ P0-2 当时为了不互相踩，把同一轮的 N 个调用全部串行。现在
 `test_model_ctx.py`（新，34 条）：默认窗口、config 覆盖、`ctx_budget` 联动、Ollama `num_ctx` 透传、面板 GGUF/模型行、启动命令拼装（`-m/-c/--jinja/8080`）、停止清理、参数越界与外部端口占用拒绝。全量 **26 套件 exit=0**。
 
 **回滚**：`model_contexts` 删掉即回默认 8k/32k；`llama_cpp` 删掉即用自动探测的 exe；UI 弹窗不影响原有模型下拉。
+
+## 十四、视觉投影（mmproj）与 Ollama 模型迁移
+
+### 视觉投影
+
+- 启动器新增「视觉投影」下拉：`_scan_mmproj` 专门扫 `mmproj*.gguf`，`start_llama(..., mmproj=)` 以 `--mmproj` 传给 llama-server，`_LLAMA_INFO` / `/props` 状态回显；`last_mmproj` 记住上次选择。
+- 纯文本模型选「不加载」；带 projector 的视觉模型必须选对应 mmproj，否则只能当文本模型用。
+- 真机验证：`DeepSeek-V4-Pro-Qwen3.5-9B-MTP-Q4_K_M.gguf` + `mmproj-DeepSeek-V4-Pro-f16.gguf` 能加载并处理图片；`Qwen3-VL-2B-Instruct-Q4_K_M.gguf` + `mmproj-Qwen3-VL-2B-Instruct-F16.gguf` 对 64×64 红图回答「红色」。
+
+### 迁移结果（2026-11-25）
+
+Ollama 里截图那 4 个条目已全部 `ollama rm`，现在只剩 `qwen3-vl:4b-instruct`、`deepseek-r1:8b`。
+
+| 原 Ollama 条目 | llama.cpp 落地 |
+|---|---|
+| `ds-v4pro-q35-9b-vision:latest` | 共用基座 + `mmproj-DeepSeek-V4-Pro-f16.gguf` |
+| `ds-v4pro-q35-9b-text:latest` | 共用基座（不挂 projector） |
+| `deepseek-v4pro-qwen35-9b:latest` | 共用基座 + `mmproj-DeepSeek-V4-Pro-F32.gguf` |
+| `qwen3-vl:2b` | `Qwen3-VL-2B-Instruct-Q4_K_M.gguf` + `mmproj-Qwen3-VL-2B-Instruct-F16.gguf` |
+
+- 前三个是同一个 5.78GB 基座（`sha256:afa0567da635…`）的三个别名，只复制/硬链一份到 `D:\models\from-ollama\DeepSeek-V4-Pro-Qwen3.5-9B-MTP-Q4_K_M.gguf`，避免重复占 12GB；两个 projector 各留一份。
+- `qwen3-vl:2b` 的 Ollama blob 是 Ollama 自己的新 metadata 布局，当前 `D:\llama-cuda` 的 llama.cpp（build 12651）报 `qwen3vl.rope.dimension_sections` 缺失，无法加载；改用官方 `ggml-org` 同源 GGUF（unsloth 量化 Q4_K_M）后正常，识图已验证。原 Ollama blob 已删除。
+
+### 测试
+
+`test_model_ctx.py` 升级到 **37 条**：新增 mmproj 列表、`--mmproj` 命令拼装、projector 不存在拒绝启动。全量 **26 套件 exit=0**，`ui.html` JS 通过 `node --check`。
+

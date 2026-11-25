@@ -526,7 +526,7 @@ def _llama_log_path():
 def _llama_status():
     """llama-server 是否在线、加载的是哪个模型、真实 n_ctx 是多少。"""
     info = {"running": False, "endpoint": LLAMA_CPP, "model": "", "n_ctx": 0,
-            "owned": False, "pid": 0, "exe": _llama_exe(),
+            "owned": False, "pid": 0, "exe": _llama_exe(), "mmproj": "",
             "log": _llama_log_path()}
     try:
         req = urllib.request.Request(LLAMA_CPP + "/v1/models")
@@ -553,6 +553,8 @@ def _llama_status():
     info["pid"] = proc.pid if info["owned"] else 0
     if _LLAMA_INFO.get("model"):
         info["started_model"] = _LLAMA_INFO["model"]
+    if info["owned"] and _LLAMA_INFO.get("mmproj"):
+        info["mmproj"] = _LLAMA_INFO["mmproj"]
     return info
 
 
@@ -585,6 +587,45 @@ def _scan_gguf(limit=200):
                 if not fn.lower().endswith(".gguf"):
                     continue
                 if "mmproj" in fn.lower():      # 视觉投影文件，不是可对话模型
+                    continue
+                p = os.path.join(cur, fn)
+                if p in seen:
+                    continue
+                seen.add(p)
+                try:
+                    size = os.path.getsize(p)
+                except Exception:
+                    size = 0
+                out.append({"path": p, "name": fn,
+                            "gb": round(size / 1024.0 / 1024.0 / 1024.0, 2)})
+                if len(out) >= limit:
+                    break
+            if len(out) >= limit:
+                break
+        if len(out) >= limit:
+            break
+    out.sort(key=lambda x: x["path"].lower())
+    return out
+
+
+def _scan_mmproj(limit=100):
+    """扫本地视觉投影文件（mmproj*.gguf），给启动器可选挂载。"""
+    cfg = _load_cfg()
+    dirs = cfg.get("model_dirs")
+    if not isinstance(dirs, list) or not dirs:
+        dirs = [r"D:\models"]
+    out, seen = [], set()
+    for root in dirs:
+        root = str(root)
+        if not os.path.isdir(root):
+            continue
+        base_depth = root.rstrip("\\/").count(os.sep)
+        for cur, subdirs, files in os.walk(root):
+            if cur.count(os.sep) - base_depth >= 3:
+                subdirs[:] = []
+            subdirs[:] = [d for d in subdirs if not d.startswith(".")]
+            for fn in files:
+                if not fn.lower().endswith(".gguf") or "mmproj" not in fn.lower():
                     continue
                 p = os.path.join(cur, fn)
                 if p in seen:
@@ -647,7 +688,7 @@ def _apply_model_ctx(model):
         pass
 
 
-def start_llama(model_path, n_ctx=32768, exe=None):
+def start_llama(model_path, n_ctx=32768, exe=None, mmproj=None):
     """启动 llama-server（只允许本程序启动，避免误杀用户自己开的进程）。"""
     global _LLAMA_PROC, _LLAMA_INFO
     path = str(model_path or "").strip()
@@ -655,6 +696,12 @@ def start_llama(model_path, n_ctx=32768, exe=None):
         return {"ok": False, "error": "模型文件不存在：%s" % path}
     if not path.lower().endswith(".gguf"):
         return {"ok": False, "error": "只支持 .gguf 模型文件"}
+    proj = str(mmproj or "").strip()
+    if proj:
+        if not os.path.isfile(proj):
+            return {"ok": False, "error": "视觉投影文件不存在：%s" % proj}
+        if not proj.lower().endswith(".gguf"):
+            return {"ok": False, "error": "视觉投影必须是 .gguf 文件"}
     try:
         n = int(n_ctx or 0)
     except Exception:
@@ -684,12 +731,15 @@ def start_llama(model_path, n_ctx=32768, exe=None):
         extra = [str(x) for x in (extra or []) if str(x).strip()]
         if cfg.get("jinja", True) and "--jinja" not in extra:
             extra.append("--jinja")
+        if proj and "--mmproj" not in extra:
+            cmd += ["--mmproj", proj]
         cmd += extra
         log = _llama_log_path()
         try:
             logf = open(log, "a", encoding="utf-8", errors="replace")
-            logf.write("\n\n=== %s  start %s  ctx=%d ===\n"
-                       % (time.strftime("%Y-%m-%d %H:%M:%S"), path, n))
+            logf.write("\n\n=== %s  start %s  ctx=%d%s ===\n"
+                       % (time.strftime("%Y-%m-%d %H:%M:%S"), path, n,
+                          ("  mmproj=" + proj) if proj else ""))
             logf.flush()
             flags = 0x08000000 if os.name == "nt" else 0
             proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT,
@@ -698,13 +748,14 @@ def start_llama(model_path, n_ctx=32768, exe=None):
         except Exception as e:
             return {"ok": False, "error": "启动失败：%s" % e}
         _LLAMA_PROC = proc
-        _LLAMA_INFO = {"model": path, "n_ctx": n, "started": time.time()}
+        _LLAMA_INFO = {"model": path, "n_ctx": n, "mmproj": proj, "started": time.time()}
         # 保存为「上次使用」，并把上下文登记到这个模型
         contexts = _load_cfg().get("model_contexts")
         contexts = dict(contexts) if isinstance(contexts, dict) else {}
         contexts[path + CPP_SUFFIX] = n
         contexts[path] = n
-        _save_cfg({"llama_cpp": dict(cfg, last_model=path, last_ctx=n),
+        _save_cfg({"llama_cpp": dict(cfg, last_model=path, last_ctx=n,
+                                     last_mmproj=proj),
                    "model_contexts": contexts})
         # 最多等 10 秒；大模型加载常常超过这个时间，交给前端轮询状态
         up = False
@@ -3695,12 +3746,14 @@ class Api:
         for mid in cloud_models():
             rows.append({"id": mid, "kind": "cloud", "ctx": _ctx_for_model(mid)})
         return {"llama": st, "ggufs": ggufs, "models": rows,
+                "mmprojs": _scan_mmproj(),
                 "presets": [8192, 16384, 32768, 65536, 131072],
                 "model_dirs": cfg.get("model_dirs") or [r"D:\models"],
                 "exe": _llama_exe(),
                 "exe_candidates": [p for p in LLAMA_EXE_CANDIDATES if os.path.isfile(p)],
                 "last": {"model": _llama_cfg().get("last_model") or "",
-                         "ctx": int(_llama_cfg().get("last_ctx") or 32768)}}
+                         "ctx": int(_llama_cfg().get("last_ctx") or 32768),
+                         "mmproj": _llama_cfg().get("last_mmproj") or ""}}
 
     def set_model_ctx(self, model=None, n_ctx=None):
         model = str(model or "").strip()
@@ -3737,12 +3790,12 @@ class Api:
     def llama_status(self):
         return _llama_status()
 
-    def llama_start(self, path=None, n_ctx=32768, exe=None):
+    def llama_start(self, path=None, n_ctx=32768, exe=None, mmproj=None):
         if exe:
             r = self.set_llama_exe(exe)
             if not r.get("ok"):
                 return r
-        return start_llama(path, n_ctx=n_ctx, exe=exe)
+        return start_llama(path, n_ctx=n_ctx, exe=exe, mmproj=mmproj)
 
     def llama_stop(self):
         return stop_llama()

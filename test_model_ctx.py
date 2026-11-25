@@ -99,6 +99,8 @@ def main():
         p = api.model_panel()
         names = [g["name"] for g in p["ggufs"]]
         check(names == ["demo-model.gguf"], "GGUF 列表排除 mmproj")
+        check([x["name"] for x in p["mmprojs"]] == ["mmproj.gguf"],
+              "面板单独列出视觉投影 mmproj")
         check(p["ggufs"][0]["ctx"] == 32768, "GGUF 行带默认上下文")
         check(p["ggufs"][0]["active"] is False, "未运行时没有 active")
         check(any(m["id"] == "qwen2.5:7b" and m["ctx"] == 20480 for m in p["models"]),
@@ -165,10 +167,12 @@ def main():
     db.subprocess.Popen = fake_popen
     db._llama_status = fake_status
     try:
-        r = db.start_llama(gguf, n_ctx=24576, exe=sys.executable)
+        proj = os.path.join(model_dir, "mmproj.gguf")
+        r = db.start_llama(gguf, n_ctx=24576, exe=sys.executable, mmproj=proj)
         check(r.get("ok") is True, "启动返回 ok")
         cmd = started.get("cmd") or []
         check("-m" in cmd and gguf in cmd, "命令里有 -m 和模型路径")
+        check("--mmproj" in cmd and proj in cmd, "视觉投影通过 --mmproj 传入")
         check("-c" in cmd and "24576" in cmd, "命令里带上要设置的上下文")
         check("--jinja" in cmd, "默认带 --jinja（原生工具调用需要）")
         check("8080" in cmd, "端口固定 8080，和 chat 路由一致")
@@ -190,6 +194,8 @@ def main():
     check(db.start_llama(os.path.join(tmp, "nope.gguf")).get("ok") is False,
           "不存在的模型不启动")
     check(db.start_llama(db.CONFIG_PATH).get("ok") is False, "非 gguf 不启动")
+    check(db.start_llama(gguf, mmproj=os.path.join(tmp, "no-mmproj.gguf")).get("ok") is False,
+          "视觉投影不存在时不启动")
     check(db.start_llama(gguf, n_ctx=100).get("ok") is False, "上下文太小不启动")
     check(db.start_llama(gguf, n_ctx=999999).get("ok") is False, "上下文太大不启动")
     db._llama_status = lambda: {"running": True, "owned": False, "model": "x",

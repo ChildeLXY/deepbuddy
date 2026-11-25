@@ -445,6 +445,7 @@
   .mm-row select,.mm-row input{flex:1;min-width:0;padding:7px 9px;border-radius:8px;
     border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:12px;outline:none}
   .mm-row select:focus,.mm-row input:focus{border-color:var(--accent)}
+  .mm-hint{font-size:10.5px;color:var(--faint);line-height:1.55;margin:-3px 0 9px 96px}
   .mm-presets{display:flex;gap:5px;flex-wrap:wrap;margin:2px 0 8px 96px}
   .mm-presets button{font-size:10.5px;padding:3px 8px;border-radius:7px;border:1px solid var(--border);
     background:var(--surface);color:var(--text2);cursor:pointer}
@@ -649,6 +650,11 @@
           <label>模型文件</label>
           <select id="mmGguf" onchange="mmPickGguf()"></select>
         </div>
+        <div class="mm-row">
+          <label>视觉投影</label>
+          <select id="mmProj"></select>
+        </div>
+        <div class="mm-hint">纯文本模型选“不加载”；视觉模型要选配套 mmproj，否则只能当文本模型用。</div>
         <div class="mm-row">
           <label>上下文</label>
           <input id="mmCtx" type="number" min="512" max="131072" step="1024" value="32768">
@@ -1298,6 +1304,7 @@ function mmSetStatus(s){
     dot.className='dot ok';
     const model=(s.model||'').split('\\').pop()||s.model||'未知模型';
     txt.innerHTML='llama.cpp 运行中：<b>'+esc(model)+'</b> · 上下文 '+esc(s.n_ctx||'未知')+
+      (s.mmproj?' · 视觉投影 '+esc(String(s.mmproj).split('\\').pop()):'')+
       (s.owned?' · 由本程序启动':' · 外部进程（本程序不能停）');
   }else{
     dot.className='dot warn';
@@ -1326,6 +1333,17 @@ async function refreshModelPanel(){
     if(active) gg.value=active.path;
     else if(last && (p.ggufs||[]).some(g=>g.path===last)) gg.value=last;
     mmPickGguf();
+    const mp=$('mmProj'); mp.innerHTML='';
+    const none=document.createElement('option'); none.value=''; none.textContent='（不加载）';
+    mp.appendChild(none);
+    (p.mmprojs||[]).forEach(x=>{
+      const o=document.createElement('option'); o.value=x.path;
+      o.textContent=x.name+' · '+x.gb+' GB'; mp.appendChild(o);
+    });
+    const activeProj=(p.llama&&p.llama.mmproj)||'';
+    const lastProj=(p.last&&p.last.mmproj)||'';
+    if(activeProj && (p.mmprojs||[]).some(x=>x.path===activeProj)) mp.value=activeProj;
+    else if(lastProj && (p.mmprojs||[]).some(x=>x.path===lastProj)) mp.value=lastProj;
     const box=$('mmPresets'); box.innerHTML='';
     (p.presets||[]).forEach(n=>{
       const b=document.createElement('button'); b.textContent=(n/1024)+'k';
@@ -1369,13 +1387,14 @@ async function mmStart(){
   const path=$('mmGguf').value||'';
   const ctx=parseInt($('mmCtx').value||'0',10);
   const exe=$('mmExe').value.trim();
+  const mmproj=$('mmProj').value||'';
   const msg=$('mmMsg');
   if(!path){ msg.textContent='先选一个 .gguf 模型文件'; return; }
   if(!(ctx>=512&&ctx<=131072)){ msg.textContent='上下文要 512–131072 之间'; return; }
   $('mmStart').disabled=true; $('mmStop').disabled=true;
   msg.textContent='启动中…';
   try{
-    const r=await window.pywebview.api.llama_start(path,ctx,exe);
+    const r=await window.pywebview.api.llama_start(path,ctx,exe,mmproj);
     if(!r.ok){ msg.textContent=r.error||'启动失败'; return; }
     msg.textContent=r.starting?'已拉起进程，模型加载中…':'已启动';
     for(let i=0;i<40;i++){
