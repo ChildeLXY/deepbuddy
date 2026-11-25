@@ -536,7 +536,7 @@
         <label>模型</label>
         <select id="model" title="模型"></select>
       </div>
-      <button class="ghost" onclick="openModelPanel()" title="启动 llama.cpp 并设置每个模型的上下文窗口">
+      <button class="ghost" onclick="openModelPanel()" title="启动 llama.cpp 并设置每个模型的上下文窗口（Ctrl+M）">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4h10M3 8h10M3 12h6"/><circle cx="12" cy="12" r="2"/></svg>
         模型与上下文
       </button>
@@ -1414,6 +1414,15 @@ async function mmSaveCtx(model, input){
 
 async function boot(){
   const ta=$('input');
+  document.addEventListener('keydown',e=>{
+    const panel=$('modelPanel');
+    if((e.ctrlKey||e.metaKey)&&String(e.key).toLowerCase()==='m'){
+      e.preventDefault();
+      if(panel&&panel.classList.contains('on')) closeModelPanel(); else openModelPanel();
+    }else if(e.key==='Escape'&&panel&&panel.classList.contains('on')){
+      closeModelPanel();
+    }
+  });
   ta.addEventListener('input',()=>{ ta.style.height='auto'; ta.style.height=Math.min(ta.scrollHeight,170)+'px'; });
   ta.addEventListener('keydown',e=>{
     if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); send(); }
