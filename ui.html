@@ -420,7 +420,53 @@
     .rail{flex-basis:184px}
     .panel{flex-basis:320px}
     .wm{width:440px}
-  }
+  }  /* 模型与上下文弹窗 */
+  .model-mask{position:fixed;inset:0;background:rgba(0,0,0,.38);z-index:60;display:none}
+  .model-mask.on{display:block}
+  .model-modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.98);
+    width:min(760px,94vw);max-height:86vh;z-index:61;display:none;flex-direction:column;
+    background:var(--bg);border:1px solid var(--border);border-radius:16px;
+    box-shadow:0 24px 70px rgba(0,0,0,.28);overflow:hidden}
+  .model-modal.on{display:flex;transform:translate(-50%,-50%) scale(1)}
+  .mm-head{display:flex;align-items:center;gap:10px;padding:15px 18px;border-bottom:1px solid var(--border)}
+  .mm-head b{font-size:15px}
+  .mm-head .x{margin-left:auto;font-size:22px;line-height:1;color:var(--muted);cursor:pointer}
+  .mm-head .x:hover{color:var(--text)}
+  .mm-body{padding:14px 18px 18px;overflow:auto}
+  .mm-status{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;
+    background:var(--card2);border:1px solid var(--border2);font-size:12px;color:var(--text2);
+    margin-bottom:14px;line-height:1.5}
+  .mm-status .dot{flex:0 0 auto}
+  .mm-section{border:1px solid var(--border);border-radius:12px;padding:12px 13px;margin-bottom:13px;
+    background:var(--card)}
+  .mm-title{font-size:11.5px;font-weight:650;color:var(--faint);letter-spacing:.4px;margin-bottom:10px}
+  .mm-row{display:flex;align-items:center;gap:10px;margin-bottom:9px}
+  .mm-row label{flex:0 0 86px;font-size:12px;color:var(--muted)}
+  .mm-row select,.mm-row input{flex:1;min-width:0;padding:7px 9px;border-radius:8px;
+    border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:12px;outline:none}
+  .mm-row select:focus,.mm-row input:focus{border-color:var(--accent)}
+  .mm-presets{display:flex;gap:5px;flex-wrap:wrap;margin:2px 0 8px 96px}
+  .mm-presets button{font-size:10.5px;padding:3px 8px;border-radius:7px;border:1px solid var(--border);
+    background:var(--surface);color:var(--text2);cursor:pointer}
+  .mm-presets button:hover{border-color:var(--accent);color:var(--accent)}
+  .mm-actions{display:flex;align-items:center;gap:8px;margin-top:6px}
+  .mm-actions button{padding:7px 14px;border-radius:8px;border:1px solid var(--border);
+    background:var(--surface);color:var(--text);font-size:12px;cursor:pointer}
+  .mm-actions button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+  .mm-actions button:disabled{opacity:.5;cursor:default}
+  .mm-msg{margin-left:auto;font-size:11px;color:var(--muted);max-width:46%;text-align:right}
+  .mm-table{width:100%;border-collapse:collapse;font-size:11.5px}
+  .mm-table th{text-align:left;color:var(--faint);font-weight:550;padding:5px 6px;border-bottom:1px solid var(--border2)}
+  .mm-table td{padding:5px 6px;border-bottom:1px solid var(--border2);vertical-align:middle}
+  .mm-table .mid{font-family:var(--mono);font-size:10.5px;color:var(--text2);word-break:break-all}
+  .mm-table input{width:88px;padding:5px 7px;border-radius:7px;border:1px solid var(--border);
+    background:var(--surface);color:var(--text);font-size:11.5px}
+  .mm-table button{padding:4px 9px;border-radius:7px;border:1px solid var(--border);
+    background:var(--surface);color:var(--accent);font-size:10.5px;cursor:pointer}
+  .mm-table button:hover{background:var(--accent-soft)}
+  .mm-tag{font-size:9.5px;padding:1px 6px;border-radius:5px;background:var(--card2);
+    color:var(--muted);border:1px solid var(--border2);margin-left:5px}
+
 </style>
 <script>
   /* 首屏防闪：样式解析后、首帧渲染前定主题 */
@@ -490,6 +536,10 @@
         <label>模型</label>
         <select id="model" title="模型"></select>
       </div>
+      <button class="ghost" onclick="openModelPanel()" title="启动 llama.cpp 并设置每个模型的上下文窗口">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4h10M3 8h10M3 12h6"/><circle cx="12" cy="12" r="2"/></svg>
+        模型与上下文
+      </button>
       <div class="field">
         <label>主题</label>
         <div class="seg" id="themeSeg">
@@ -582,6 +632,48 @@
     </div>
     <div class="drawer-body" id="expBody"></div>
   </aside>
+
+  <!-- 模型与上下文弹窗 -->
+  <div class="model-mask" id="modelMask" onclick="closeModelPanel(event)"></div>
+  <div class="model-modal" id="modelPanel" role="dialog" aria-modal="true">
+    <div class="mm-head">
+      <b>模型与上下文</b>
+      <span class="x" title="关闭" onclick="closeModelPanel()">&times;</span>
+    </div>
+    <div class="mm-body">
+      <div class="mm-status"><i class="dot" id="mmDot"></i><span id="mmStatus">正在检查 llama.cpp…</span></div>
+
+      <div class="mm-section">
+        <div class="mm-title">llama.cpp 启动器（本地 GGUF）</div>
+        <div class="mm-row">
+          <label>模型文件</label>
+          <select id="mmGguf" onchange="mmPickGguf()"></select>
+        </div>
+        <div class="mm-row">
+          <label>上下文</label>
+          <input id="mmCtx" type="number" min="512" max="131072" step="1024" value="32768">
+        </div>
+        <div class="mm-presets" id="mmPresets"></div>
+        <div class="mm-row">
+          <label>llama-server</label>
+          <input id="mmExe" placeholder="llama-server.exe 的完整路径">
+        </div>
+        <div class="mm-actions">
+          <button class="primary" id="mmStart" onclick="mmStart()">启动 llama.cpp</button>
+          <button id="mmStop" onclick="mmStop()">停止</button>
+          <span class="mm-msg" id="mmMsg"></span>
+        </div>
+      </div>
+
+      <div class="mm-section">
+        <div class="mm-title">每个模型的上下文（保存后立即生效；llama.cpp 需重启才换窗口）</div>
+        <table class="mm-table">
+          <thead><tr><th>模型</th><th>上下文</th><th></th></tr></thead>
+          <tbody id="mmModels"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
 
   <!-- 拖拽附件遮罩 -->
   <div id="drop"><div class="dbox">松手即可添加附件
@@ -1162,6 +1254,164 @@ async function openSession(id){
 }
 
 /* ---------------- 启动 ---------------- */
+let _mmData=null, _mmErrShown=false;
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+
+async function refreshModels(){
+  const sel=$('model'); const prev=sel.value;
+  try{
+    const r=await window.pywebview.api.list_models();
+    sel.innerHTML='';
+    (r.models||[]).forEach(m=>{
+      const o=document.createElement('option'); o.value=m;
+      let tag='';
+      /* #cloud / #cpp 是路由后缀，只给后端看，不显示给用户 */
+      const disp=m.replace(/#(cloud|cpp)$/,'');
+      if(/#cloud$/.test(m)) tag=' · 云端';
+      else if(/#cpp$/.test(m)) tag=' · 本地 llama.cpp';
+      else if(/^bonsai|ternary/i.test(disp)) tag=' · 三元权重';
+      else if(/r1|reason/i.test(disp)) tag=' · 思考型(慢)';
+      o.textContent=disp+tag;
+      sel.appendChild(o);
+    });
+    if(!(r.models||[]).length){
+      const o=document.createElement('option'); o.value=r.default;
+      o.textContent=r.default+'（未连上）'; sel.appendChild(o);
+      setState('err','后端未运行');
+      if(!_mmErrShown){
+        _mmErrShown=true;
+        addMsg('err','没有连上本地后端。\nOllama（localhost:11434）和 llama-server（localhost:8080）都没响应。\n点左下「模型与上下文」可以选本地 GGUF 直接启动 llama.cpp；也可以用 Ollama。');
+      }
+    }else{
+      _mmErrShown=false;
+      setState('ok','就绪');
+    }
+    if(prev && [...sel.options].some(o=>o.value===prev)) sel.value=prev;
+    else if(r.default && [...sel.options].some(o=>o.value===r.default)) sel.value=r.default;
+  }catch(e){ setState('err','初始化失败'); }
+}
+
+function mmSetStatus(s){
+  const dot=$('mmDot'), txt=$('mmStatus');
+  if(!dot||!txt) return;
+  if(s && s.running){
+    dot.className='dot ok';
+    const model=(s.model||'').split('\\').pop()||s.model||'未知模型';
+    txt.innerHTML='llama.cpp 运行中：<b>'+esc(model)+'</b> · 上下文 '+esc(s.n_ctx||'未知')+
+      (s.owned?' · 由本程序启动':' · 外部进程（本程序不能停）');
+  }else{
+    dot.className='dot warn';
+    txt.textContent='llama.cpp 未运行（'+((s&&s.endpoint)||'localhost:8080')+' 没有响应）';
+  }
+}
+
+async function refreshModelPanel(){
+  try{
+    const p=await window.pywebview.api.model_panel();
+    _mmData=p;
+    mmSetStatus(p.llama||{});
+    $('mmExe').value=p.exe||'';
+    const gg=$('mmGguf'); gg.innerHTML='';
+    (p.ggufs||[]).forEach(g=>{
+      const o=document.createElement('option'); o.value=g.path;
+      o.textContent=g.name+' · '+g.gb+' GB'+(g.active?' · 正在用':'');
+      o.dataset.ctx=g.ctx; gg.appendChild(o);
+    });
+    if(!(p.ggufs||[]).length){
+      const o=document.createElement('option'); o.value='';
+      o.textContent='（'+((p.model_dirs||[]).join('、'))+' 下没找到 .gguf）'; gg.appendChild(o);
+    }
+    const last=(p.last&&p.last.model)||'';
+    const active=(p.ggufs||[]).find(g=>g.active);
+    if(active) gg.value=active.path;
+    else if(last && (p.ggufs||[]).some(g=>g.path===last)) gg.value=last;
+    mmPickGguf();
+    const box=$('mmPresets'); box.innerHTML='';
+    (p.presets||[]).forEach(n=>{
+      const b=document.createElement('button'); b.textContent=(n/1024)+'k';
+      b.onclick=()=>{ $('mmCtx').value=n; }; box.appendChild(b);
+    });
+    const tb=$('mmModels'); tb.innerHTML='';
+    (p.models||[]).forEach(m=>{
+      const tr=document.createElement('tr');
+      const tag=m.kind==='cpp'?'llama.cpp':(m.kind==='cloud'?'云端':'Ollama');
+      tr.innerHTML='<td class="mid">'+esc(m.id)+'<span class="mm-tag">'+tag+'</span></td>'+
+        '<td><input type="number" min="512" max="262144" step="1024" value="'+esc(m.ctx)+'"></td>'+
+        '<td><button>保存</button></td>';
+      tr.querySelector('button').onclick=()=>mmSaveCtx(m.id,tr.querySelector('input'));
+      tb.appendChild(tr);
+    });
+  }catch(e){
+    $('mmStatus').textContent='读取模型信息失败：'+e;
+  }
+}
+
+function mmPickGguf(){
+  const gg=$('mmGguf'); if(!gg) return;
+  const opt=gg.options[gg.selectedIndex];
+  if(opt && opt.dataset && opt.dataset.ctx) $('mmCtx').value=opt.dataset.ctx;
+}
+
+function openModelPanel(){
+  $('modelMask').classList.add('on');
+  $('modelPanel').classList.add('on');
+  $('mmMsg').textContent='';
+  refreshModelPanel();
+}
+
+function closeModelPanel(e){
+  if(e && e.target!==$('modelMask')) return;
+  $('modelMask').classList.remove('on');
+  $('modelPanel').classList.remove('on');
+}
+
+async function mmStart(){
+  const path=$('mmGguf').value||'';
+  const ctx=parseInt($('mmCtx').value||'0',10);
+  const exe=$('mmExe').value.trim();
+  const msg=$('mmMsg');
+  if(!path){ msg.textContent='先选一个 .gguf 模型文件'; return; }
+  if(!(ctx>=512&&ctx<=131072)){ msg.textContent='上下文要 512–131072 之间'; return; }
+  $('mmStart').disabled=true; $('mmStop').disabled=true;
+  msg.textContent='启动中…';
+  try{
+    const r=await window.pywebview.api.llama_start(path,ctx,exe);
+    if(!r.ok){ msg.textContent=r.error||'启动失败'; return; }
+    msg.textContent=r.starting?'已拉起进程，模型加载中…':'已启动';
+    for(let i=0;i<40;i++){
+      await sleep(2000);
+      const s=await window.pywebview.api.llama_status();
+      mmSetStatus(s||{});
+      if(s&&s.running){ msg.textContent='已就绪'; await refreshModels(); await refreshModelPanel(); break; }
+    }
+  }catch(e){ msg.textContent='启动失败：'+e; }
+  finally{ $('mmStart').disabled=false; $('mmStop').disabled=false; }
+}
+
+async function mmStop(){
+  const msg=$('mmMsg');
+  $('mmStart').disabled=true; $('mmStop').disabled=true;
+  msg.textContent='停止中…';
+  try{
+    const r=await window.pywebview.api.llama_stop();
+    msg.textContent=r.ok?'已停止':(r.error||'停止失败');
+    mmSetStatus((r.status)||{});
+    await refreshModels(); await refreshModelPanel();
+  }catch(e){ msg.textContent='停止失败：'+e; }
+  finally{ $('mmStart').disabled=false; $('mmStop').disabled=false; }
+}
+
+async function mmSaveCtx(model, input){
+  const msg=$('mmMsg');
+  const n=parseInt(input.value||'0',10);
+  try{
+    const r=await window.pywebview.api.set_model_ctx(model,n);
+    if(!r.ok){ msg.textContent=r.error||'保存失败'; return; }
+    msg.textContent='已保存 '+model.replace(/#(cpp|cloud)$/,'')+' 上下文 '+n+
+      (r.need_restart?'（该模型正在 llama.cpp 里跑，重启后生效）':'');
+  }catch(e){ msg.textContent='保存失败：'+e; }
+}
+
 async function boot(){
   const ta=$('input');
   ta.addEventListener('input',()=>{ ta.style.height='auto'; ta.style.height=Math.min(ta.scrollHeight,170)+'px'; });
@@ -1184,32 +1434,7 @@ async function boot(){
   loadSessions();
   ta.focus();
 
-  try{
-    const r=await window.pywebview.api.list_models();
-    const sel=$('model'); sel.innerHTML='';
-    (r.models||[]).forEach(m=>{
-      const o=document.createElement('option'); o.value=m;
-      let tag='';
-      /* #cloud / #cpp 是路由后缀，只给后端看，不显示给用户 */
-      const disp=m.replace(/#(cloud|cpp)$/,'');
-      if(/#cloud$/.test(m)) tag=' · 云端';
-      else if(/#cpp$/.test(m)) tag=' · 三元';
-      else if(/^bonsai|ternary/i.test(disp)) tag=' · 三元权重';
-      else if(/r1|reason/i.test(disp)) tag=' · 思考型(慢)';
-      o.textContent=disp+tag;
-      /* 下拉里显示短名，避免把模型名截断 */
-      if(m===r.default) o.selected=true;
-      sel.appendChild(o);
-    });
-    if(!(r.models||[]).length){
-      const o=document.createElement('option'); o.value=r.default;
-      o.textContent=r.default+'（未连上）'; sel.appendChild(o);
-      setState('err','后端未运行');
-      addMsg('err','没有连上本地后端。\n需要 Ollama（localhost:11434）或 llama-server（localhost:8080）其中之一。\n启动后再点左侧「新任务」重试。\n想用云端免费模型，请先在大肥鱼AI 设置里开启「云端模型 ☁」并保存。');
-    }else{
-      setState('ok','就绪');
-    }
-  }catch(e){ setState('err','初始化失败'); }
+  await refreshModels();
 }
 window.addEventListener('pywebviewready',boot);
 if(!window.pywebview) window.addEventListener('load',()=>{ setTimeout(()=>{ if(window.pywebview) boot(); },300); });

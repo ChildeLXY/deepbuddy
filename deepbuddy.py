@@ -19,6 +19,7 @@ import sys
 import json
 import time
 import uuid
+import shlex
 import shutil
 import threading
 import subprocess
@@ -489,6 +490,266 @@ def _cpp_models():
         return []
 
 
+# ---------------- 模型上下文 / llama.cpp 启动（UI「模型与上下文」） ----------------
+LLAMA_EXE_CANDIDATES = [r"D:\llama-cuda\llama-server.exe",
+                        r"D:\llama.cpp\llama-server.exe"]
+_LLAMA_LOCK = threading.RLock()
+_LLAMA_PROC = None
+_LLAMA_INFO = {}
+
+
+def _llama_cfg():
+    d = _load_cfg().get("llama_cpp")
+    return d if isinstance(d, dict) else {}
+
+
+def _llama_exe():
+    cfg = _llama_cfg()
+    p = str(cfg.get("exe") or "").strip()
+    if p and os.path.isfile(p):
+        return p
+    for c in LLAMA_EXE_CANDIDATES:
+        if os.path.isfile(c):
+            return c
+    w = shutil.which("llama-server")
+    return w or ""
+
+
+def _llama_log_path():
+    try:
+        os.makedirs(WORK_DIR, exist_ok=True)
+    except Exception:
+        pass
+    return os.path.join(WORK_DIR, "_llama_server.log")
+
+
+def _llama_status():
+    """llama-server 是否在线、加载的是哪个模型、真实 n_ctx 是多少。"""
+    info = {"running": False, "endpoint": LLAMA_CPP, "model": "", "n_ctx": 0,
+            "owned": False, "pid": 0, "exe": _llama_exe(),
+            "log": _llama_log_path()}
+    try:
+        req = urllib.request.Request(LLAMA_CPP + "/v1/models")
+        with _LOCAL.open(req, timeout=3) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        info["running"] = True
+        ids = [m.get("id") for m in (data.get("data") or []) if m.get("id")]
+        if ids:
+            info["model"] = ids[0]
+    except Exception:
+        return info
+    try:
+        req = urllib.request.Request(LLAMA_CPP + "/props")
+        with _LOCAL.open(req, timeout=3) as r:
+            props = json.loads(r.read().decode("utf-8"))
+        gen = props.get("default_generation_settings") or {}
+        info["n_ctx"] = int(gen.get("n_ctx") or 0)
+        if props.get("model_path"):
+            info["model"] = str(props["model_path"])
+    except Exception:
+        pass
+    proc = _LLAMA_PROC
+    info["owned"] = bool(proc is not None and proc.poll() is None)
+    info["pid"] = proc.pid if info["owned"] else 0
+    if _LLAMA_INFO.get("model"):
+        info["started_model"] = _LLAMA_INFO["model"]
+    return info
+
+
+def _llama_tail(n=8):
+    try:
+        with open(_llama_log_path(), "r", encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+        return "".join(lines[-n:]).strip()
+    except Exception:
+        return ""
+
+
+def _scan_gguf(limit=200):
+    """扫本地 GGUF 模型文件，给「启动 llama.cpp」下拉框用。"""
+    cfg = _load_cfg()
+    dirs = cfg.get("model_dirs")
+    if not isinstance(dirs, list) or not dirs:
+        dirs = [r"D:\models"]
+    out, seen = [], set()
+    for root in dirs:
+        root = str(root)
+        if not os.path.isdir(root):
+            continue
+        base_depth = root.rstrip("\\/").count(os.sep)
+        for cur, subdirs, files in os.walk(root):
+            if cur.count(os.sep) - base_depth >= 3:
+                subdirs[:] = []
+            subdirs[:] = [d for d in subdirs if not d.startswith(".")]
+            for fn in files:
+                if not fn.lower().endswith(".gguf"):
+                    continue
+                if "mmproj" in fn.lower():      # 视觉投影文件，不是可对话模型
+                    continue
+                p = os.path.join(cur, fn)
+                if p in seen:
+                    continue
+                seen.add(p)
+                try:
+                    size = os.path.getsize(p)
+                except Exception:
+                    size = 0
+                out.append({"path": p, "name": fn,
+                            "gb": round(size / 1024.0 / 1024.0 / 1024.0, 2)})
+                if len(out) >= limit:
+                    break
+            if len(out) >= limit:
+                break
+        if len(out) >= limit:
+            break
+    out.sort(key=lambda x: x["path"].lower())
+    return out
+
+
+def _default_ctx(model):
+    m = str(model or "").lower()
+    if m.endswith("#cpp"):
+        return 32768
+    if m.endswith("#cloud"):
+        return 131072
+    return 8192
+
+
+def _ctx_for_model(model):
+    """模型上下文：UI 保存过的优先，否则按后端默认（cpp 32k / ollama 8k）。"""
+    cfg = _load_cfg()
+    contexts = cfg.get("model_contexts")
+    contexts = contexts if isinstance(contexts, dict) else {}
+    key = str(model or "")
+    if key in contexts:
+        try:
+            n = int(contexts[key])
+            if 512 <= n <= 262144:
+                return n
+        except Exception:
+            pass
+    if key.endswith(CPP_SUFFIX):
+        bare = key[: -len(CPP_SUFFIX)]
+        if bare in contexts:
+            try:
+                n = int(contexts[bare])
+                if 512 <= n <= 262144:
+                    return n
+            except Exception:
+                pass
+    return _default_ctx(key)
+
+
+def _apply_model_ctx(model):
+    try:
+        ctx_budget.set_model_window(model, _ctx_for_model(model))
+    except Exception:
+        pass
+
+
+def start_llama(model_path, n_ctx=32768, exe=None):
+    """启动 llama-server（只允许本程序启动，避免误杀用户自己开的进程）。"""
+    global _LLAMA_PROC, _LLAMA_INFO
+    path = str(model_path or "").strip()
+    if not path or not os.path.isfile(path):
+        return {"ok": False, "error": "模型文件不存在：%s" % path}
+    if not path.lower().endswith(".gguf"):
+        return {"ok": False, "error": "只支持 .gguf 模型文件"}
+    try:
+        n = int(n_ctx or 0)
+    except Exception:
+        n = 0
+    if not (512 <= n <= 131072):
+        return {"ok": False, "error": "上下文要 512–131072 之间"}
+    status = _llama_status()
+    if status.get("running"):
+        if status.get("owned"):
+            return {"ok": False, "error": "llama-server 已经在跑（模型 %s，上下文 %s）。"
+                                          "要换模型请先点「停止」。" %
+                                          (status.get("model"), status.get("n_ctx"))}
+        return {"ok": False, "error": "8080 端口已经有别的 llama-server 在跑"
+                                      "（不是本程序启动的），请先手动关掉再启动。"}
+    exe_path = str(exe or _llama_exe()).strip()
+    if not exe_path or not os.path.isfile(exe_path):
+        return {"ok": False, "error": "找不到 llama-server.exe，请在窗口里指定路径"}
+
+    with _LLAMA_LOCK:
+        cfg = _llama_cfg()
+        ngl = int(cfg.get("n_gpu_layers") or 99)
+        cmd = [exe_path, "-m", path, "--host", "127.0.0.1", "--port", "8080",
+               "-c", str(n), "-ngl", str(ngl)]
+        extra = cfg.get("extra_args")
+        if isinstance(extra, str):
+            extra = shlex.split(extra, posix=False)
+        extra = [str(x) for x in (extra or []) if str(x).strip()]
+        if cfg.get("jinja", True) and "--jinja" not in extra:
+            extra.append("--jinja")
+        cmd += extra
+        log = _llama_log_path()
+        try:
+            logf = open(log, "a", encoding="utf-8", errors="replace")
+            logf.write("\n\n=== %s  start %s  ctx=%d ===\n"
+                       % (time.strftime("%Y-%m-%d %H:%M:%S"), path, n))
+            logf.flush()
+            flags = 0x08000000 if os.name == "nt" else 0
+            proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, creationflags=flags,
+                                    cwd=os.path.dirname(exe_path) or None)
+        except Exception as e:
+            return {"ok": False, "error": "启动失败：%s" % e}
+        _LLAMA_PROC = proc
+        _LLAMA_INFO = {"model": path, "n_ctx": n, "started": time.time()}
+        # 保存为「上次使用」，并把上下文登记到这个模型
+        contexts = _load_cfg().get("model_contexts")
+        contexts = dict(contexts) if isinstance(contexts, dict) else {}
+        contexts[path + CPP_SUFFIX] = n
+        contexts[path] = n
+        _save_cfg({"llama_cpp": dict(cfg, last_model=path, last_ctx=n),
+                   "model_contexts": contexts})
+        # 最多等 10 秒；大模型加载常常超过这个时间，交给前端轮询状态
+        up = False
+        for _ in range(20):
+            if proc.poll() is not None:
+                break
+            if _llama_status().get("running"):
+                up = True
+                break
+            time.sleep(0.5)
+        if proc.poll() is not None:
+            tail = _llama_tail()
+            _LLAMA_PROC = None
+            return {"ok": False, "error": "llama-server 启动后立刻退出（退出码 %s）。\n%s"
+                                          % (proc.returncode, tail[-500:])}
+        return {"ok": True, "starting": not up, "pid": proc.pid,
+                "model": path, "n_ctx": n,
+                "status": _llama_status()}
+
+
+def stop_llama():
+    """只停本程序启动的那个；不是自己启动的返回说明，避免误杀。"""
+    global _LLAMA_PROC, _LLAMA_INFO
+    with _LLAMA_LOCK:
+        proc = _LLAMA_PROC
+        if proc is None or proc.poll() is not None:
+            _LLAMA_PROC = None
+            if _llama_status().get("running"):
+                return {"ok": False, "error": "llama-server 不是本程序启动的，没有权限停它"}
+            return {"ok": True, "status": _llama_status()}
+        try:
+            proc.terminate()
+            try:
+                proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        except Exception as e:
+            return {"ok": False, "error": "停止失败：%s" % e}
+        _LLAMA_PROC = None
+        _LLAMA_INFO = {}
+        time.sleep(0.4)
+        return {"ok": True, "status": _llama_status()}
+
+
+
 def ollama_models():
     models = []
     try:
@@ -724,7 +985,7 @@ def _resp(content, thinking, calls=None):
 
 
 def chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
-         timeout=300, num_ctx=8192, json_mode=False, cancel=None, tools=None):
+         timeout=300, num_ctx=None, json_mode=False, cancel=None, tools=None):
     """统一入口：按后缀路由到 Ollama / llama-server / 云端代理。
 
     json_mode=True 时让后端做结构化输出约束（agent 循环专用）：
@@ -742,6 +1003,10 @@ def chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
         return _cpp_chat(messages, model[: -len(CPP_SUFFIX)],
                          num_predict=num_predict, timeout=timeout,
                          json_mode=json_mode, cancel=cancel, tools=tools)
+    # Ollama 的上下文是每次请求带的：按「模型与上下文」里保存的值走，
+    # 没保存就还是 8192，行为和以前一致。
+    if num_ctx is None:
+        num_ctx = _ctx_for_model(model)
     return ollama_chat(messages, model=model, think=think, num_predict=num_predict,
                        timeout=timeout, num_ctx=num_ctx, json_mode=json_mode,
                        cancel=cancel, tools=tools)
@@ -3141,6 +3406,7 @@ def _run_loop_engine(tid, user_text, model, mode, pol, cancel, deadline, ex):
 def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
     global _LAST_MODEL
     _LAST_MODEL = model or DEFAULT_MODEL
+    _apply_model_ctx(_LAST_MODEL)
     cancel = TASKS[tid]["cancel"]
     with _LOCK:
         TASKS[tid]["mode"] = mode if mode in _MODE_PROMPTS or mode == "agent" else "agent"
@@ -3406,6 +3672,84 @@ def set_titlebar_dark(dark):
 
 
 class Api:
+    # ---------- 模型与上下文（UI 弹窗） ----------
+    def model_panel(self):
+        cfg = _load_cfg()
+        st = _llama_status()
+        contexts = cfg.get("model_contexts")
+        contexts = contexts if isinstance(contexts, dict) else {}
+        ggufs = _scan_gguf()
+        for g in ggufs:
+            key = g["path"] + CPP_SUFFIX
+            g["ctx"] = int(contexts.get(key) or contexts.get(g["path"]) or 32768)
+            g["active"] = bool(st.get("running") and
+                               (st.get("model") or "").replace("/", "\\").lower()
+                               == g["path"].replace("/", "\\").lower())
+        rows = []
+        for mid in ollama_models():
+            if mid.endswith(CPP_SUFFIX):
+                kind = "cpp"
+            else:
+                kind = "ollama"
+            rows.append({"id": mid, "kind": kind, "ctx": _ctx_for_model(mid)})
+        for mid in cloud_models():
+            rows.append({"id": mid, "kind": "cloud", "ctx": _ctx_for_model(mid)})
+        return {"llama": st, "ggufs": ggufs, "models": rows,
+                "presets": [8192, 16384, 32768, 65536, 131072],
+                "model_dirs": cfg.get("model_dirs") or [r"D:\models"],
+                "exe": _llama_exe(),
+                "exe_candidates": [p for p in LLAMA_EXE_CANDIDATES if os.path.isfile(p)],
+                "last": {"model": _llama_cfg().get("last_model") or "",
+                         "ctx": int(_llama_cfg().get("last_ctx") or 32768)}}
+
+    def set_model_ctx(self, model=None, n_ctx=None):
+        model = str(model or "").strip()
+        if not model:
+            return {"ok": False, "error": "缺少模型名"}
+        try:
+            n = int(n_ctx or 0)
+        except Exception:
+            return {"ok": False, "error": "上下文必须是整数"}
+        if not (512 <= n <= 262144):
+            return {"ok": False, "error": "上下文要 512–262144 之间"}
+        cfg = _load_cfg()
+        contexts = cfg.get("model_contexts")
+        contexts = dict(contexts) if isinstance(contexts, dict) else {}
+        contexts[model] = n
+        if not _save_cfg({"model_contexts": contexts}):
+            return {"ok": False, "error": "写入 config.json 失败"}
+        _apply_model_ctx(model)
+        st = _llama_status()
+        need_restart = bool(st.get("running") and st.get("owned")
+                            and str(st.get("model") or "").replace("/", "\\").lower()
+                            == model.replace(CPP_SUFFIX, "").replace("/", "\\").lower())
+        return {"ok": True, "model": model, "n_ctx": n, "need_restart": need_restart}
+
+    def set_llama_exe(self, path=None):
+        path = str(path or "").strip()
+        if not os.path.isfile(path):
+            return {"ok": False, "error": "文件不存在：%s" % path}
+        cfg = _llama_cfg()
+        if not _save_cfg({"llama_cpp": dict(cfg, exe=path)}):
+            return {"ok": False, "error": "写入 config.json 失败"}
+        return {"ok": True, "exe": path}
+
+    def llama_status(self):
+        return _llama_status()
+
+    def llama_start(self, path=None, n_ctx=32768, exe=None):
+        if exe:
+            r = self.set_llama_exe(exe)
+            if not r.get("ok"):
+                return r
+        return start_llama(path, n_ctx=n_ctx, exe=exe)
+
+    def llama_stop(self):
+        return stop_llama()
+
+    def scan_models(self):
+        return {"ggufs": _scan_gguf(), "exe": _llama_exe()}
+
     def list_models(self):
         models = ollama_models()
         # 云端模型（智谱免费模型等）也进下拉框。
@@ -3661,3 +4005,8 @@ if __name__ == "__main__":
                 it["proc"].terminate()
             except Exception:
                 pass
+        # 自己拉起的 llama-server 也要收掉；用户手动开的不归我们管
+        try:
+            stop_llama()
+        except Exception:
+            pass

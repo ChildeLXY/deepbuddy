@@ -419,6 +419,9 @@ P0-2 当时为了不互相踩，把同一轮的 N 个调用全部串行。现在
 | `disabled_tools` | 工具名数组 | 关掉某些工具（schema 不发、调用被拒） |
 | `mcp_servers` | `{name: {command|url, env, cwd, timeout, read_only, stream}}` | MCP 服务器；`stream=false` 关 GET 长连接 |
 | `mcp_parallel_writes` | true / false（默认 false） | 允许声明了幂等的 MCP 写工具同轮并发 |
+| `model_dirs` | 绝对路径数组 | 「模型与上下文」扫 GGUF 的目录（默认 `D:\models`） |
+| `model_contexts` | `{模型名: token 数}` | 每个模型的上下文窗口；`ctx_budget` 与 Ollama `num_ctx` 都读它 |
+| `llama_cpp` | `{exe, n_gpu_layers, extra_args, jinja, last_model, last_ctx}` | llama-server 启动参数；`exe` 不填就自动探测 |
 | `scan_skip_dirs` / `scan_skip_dirs_add` | 字符串数组 | grep/glob 跳过目录 |
 | `scan_max_file_mb` / `scan_max_files` | 数字 | grep/glob 扫描上限 |
 
@@ -503,3 +506,25 @@ P0-2 当时为了不互相踩，把同一轮的 N 个调用全部串行。现在
 | 其余 21 套 | 不变 | 全量 **25 套件 exit=0** |
 
 **回滚**：`mcp_parallel_writes` 删掉即 MCP 写全部串行；不配置 `sampling` 处理器时采样请求会回错误而不是卡住；反向分发线程是 daemon，`close_all()` 后随进程退出。
+
+## 十三、模型与上下文窗口（UI 弹窗 + 后端）
+
+| 能力 | 行为 | 落到哪 |
+|---|---|---|
+| 打开 llama.cpp | 左下「模型与上下文」里选本地 GGUF（扫 `model_dirs`，默认 `D:\models`，排除 `mmproj`），设上下文后点启动；默认 exe 找 `D:\llama-cuda\llama-server.exe`、`D:\llama.cpp\llama-server.exe`，也可手填 | `ui.html`、`deepbuddy.start_llama/_scan_gguf/_llama_exe` |
+| 状态 | 显示是否运行、加载的模型、真实 `n_ctx`、是否由本程序启动；外部进程只显示不能停 | `_llama_status/_llama_tail` |
+| 停止 | 只 terminate 本程序拉起的进程；外部进程拒绝，避免误杀 | `stop_llama` |
+| 每个模型上下文 | 面板列出 Ollama / llama.cpp / 云端模型，逐个改并写 `model_contexts`；Ollama 下一次请求就带新 `num_ctx`，llama.cpp 提示重启 | `Api.set_model_ctx`、`chat()` |
+| 上下文预算 | `ctx_budget` 不再写死 8k/32k：按模型查 `model_contexts`，裁剪预算跟着变 | `ctx_budget.set_model_window/window_of` |
+| 退出清理 | 主程序退出时收掉自己拉起的 llama-server，避免孤儿进程 | `main()` finally |
+
+### 实测
+
+- 真机启动 `Qwen3.6-35B-A3B-Q3_K_M.gguf`，`ctx=8192`：`llama-server` 起来后 `/props` 的 `n_ctx` 对得上，`chat()` 3.6s 返回「在线」。停止逻辑由 `test_model_ctx` 的假进程覆盖（真机测试是另一个 Python 进程启动的，按安全规则 API 拒绝停它，测试后已手动清理）。
+- 面板正确列出 2 个 GGUF（16GB 级，排除了 0.84GB 的 `mmproj`），并标出正在用的那个。
+
+### 测试
+
+`test_model_ctx.py`（新，34 条）：默认窗口、config 覆盖、`ctx_budget` 联动、Ollama `num_ctx` 透传、面板 GGUF/模型行、启动命令拼装（`-m/-c/--jinja/8080`）、停止清理、参数越界与外部端口占用拒绝。全量 **26 套件 exit=0**。
+
+**回滚**：`model_contexts` 删掉即回默认 8k/32k；`llama_cpp` 删掉即用自动探测的 exe；UI 弹窗不影响原有模型下拉。

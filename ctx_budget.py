@@ -40,6 +40,40 @@ _WINDOW = {
 # 留给输出与安全余量的比例
 BUDGET_RATIO = 0.78
 
+# 用户按模型设置的真实窗口（config.json 的 model_contexts）。
+# 键是下拉框里的完整模型名（含 #cpp / #cloud 后缀）。
+_WINDOWS_OVERRIDE = {}
+
+
+def set_model_window(model, tokens):
+    """登记某个模型的真实上下文窗口（UI 里「模型与上下文」保存时调用）。"""
+    key = str(model or "")
+    try:
+        n = int(tokens or 0)
+    except Exception:
+        return False
+    if not key or n < 512 or n > 262144:
+        return False
+    _WINDOWS_OVERRIDE[key] = n
+    return True
+
+
+def clear_model_windows():
+    _WINDOWS_OVERRIDE.clear()
+
+
+def window_of(model=None):
+    """某模型的可分配窗口（token）；没登记就按后端默认。"""
+    key = str(model or "")
+    if key in _WINDOWS_OVERRIDE:
+        return _WINDOWS_OVERRIDE[key]
+    name = key.lower()
+    if name.endswith("#cpp"):
+        return _WINDOW["cpp"]
+    if name.endswith("#cloud"):
+        return _WINDOW["cloud"]
+    return _WINDOW["ollama"]
+
 _CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]")
 
 
@@ -78,13 +112,7 @@ def count_tokens(messages):
 
 def ctx_budget(model=None):
     """按模型/后端给出可用的消息 token 预算（已扣除输出余量）。"""
-    name = str(model or "").lower()
-    if name.endswith("#cpp"):
-        window = _WINDOW["cpp"]
-    elif name.endswith("#cloud"):
-        window = _WINDOW["cloud"]
-    else:
-        window = _WINDOW["ollama"]
+    window = window_of(model)
     return max(2000, int(window * BUDGET_RATIO))
 
 
