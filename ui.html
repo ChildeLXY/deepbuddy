@@ -66,7 +66,7 @@
 
   /* ---------- 左：侧边栏 ---------- */
   .rail{
-    flex:0 0 208px;display:flex;flex-direction:column;min-height:0;
+    flex:0 0 232px;display:flex;flex-direction:column;min-height:0;
     background:var(--rail);border-right:1px solid var(--border);
     padding:14px 12px 12px;
   }
@@ -173,9 +173,11 @@
     padding:4px 10px;background:var(--card);transition:.13s;
   }
   .chip-btn:hover{color:var(--text);border-color:var(--border-h)}
+  .chip-btn.on{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
   .chip-btn:disabled{opacity:.4;cursor:not-allowed}
 
-  #msgs{flex:1;overflow-y:auto;padding:22px 24px 10px;z-index:1;position:relative}
+  #msgs{flex:1;overflow-y:auto;padding:26px 24px 10px;z-index:1;position:relative;
+    width:100%;max-width:940px;margin:0 auto}
   .msg{margin-bottom:18px;max-width:min(680px,88%);animation:rise .26s ease both}
   @keyframes rise{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
   .msg .who{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--faint);margin-bottom:6px}
@@ -195,16 +197,16 @@
   #empty{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;
     padding-bottom:40px;text-align:center;position:relative;z-index:1}
   #empty .hero{
-    width:104px;height:104px;border-radius:50%;object-fit:cover;margin-bottom:14px;
+    width:94px;height:94px;border-radius:50%;object-fit:cover;margin-bottom:18px;
     box-shadow:0 12px 30px rgba(0,0,0,.22),0 0 0 1px var(--border) inset,0 0 0 6px var(--accent-soft);
     animation:float 5s ease-in-out infinite;
   }
   @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
-  #empty h2{margin:6px 0 4px;font-size:17px;font-weight:650;letter-spacing:.3px}
+  #empty h2{margin:4px 0 7px;font-size:27px;font-weight:700;letter-spacing:-.4px}
   #empty h2 em{font-style:normal;background:linear-gradient(120deg,var(--accent),var(--accent2));
     -webkit-background-clip:text;background-clip:text;color:transparent}
-  #empty p{margin:0;color:var(--muted);font-size:12.5px;max-width:400px;line-height:1.85}
-  #empty .sugs{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:18px;max-width:460px}
+  #empty p{margin:0;color:var(--muted);font-size:13px;max-width:470px;line-height:1.9}
+  #empty .sugs{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:20px;max-width:520px}
   #empty .sugs button{
     font-size:12px;color:var(--text2);background:var(--card);border:1px solid var(--border);
     border-radius:9px;padding:7px 12px;transition:.15s;box-shadow:var(--shadow-sm);
@@ -212,7 +214,37 @@
   #empty .sugs button:hover{border-color:var(--accent);color:var(--text);transform:translateY(-1px)}
 
   /* 输入区 */
-  #composer{flex:0 0 auto;padding:8px 24px 16px;z-index:1;position:relative}
+  #composer{flex:0 0 auto;padding:8px 24px 16px;z-index:1;position:relative;width:100%;max-width:940px;margin:0 auto}
+  .composer-card{
+    background:var(--card);border:1px solid var(--border);border-radius:20px;
+    padding:11px 13px 9px;box-shadow:var(--shadow);
+    transition:border-color .15s,box-shadow .15s;
+  }
+  .composer-card:focus-within{
+    border-color:color-mix(in srgb,var(--accent) 55%,var(--border));
+    box-shadow:var(--shadow),0 0 0 3px var(--accent-soft);
+  }
+  .composer-input{display:flex;align-items:flex-end;gap:10px;padding:2px 1px 7px}
+  .composer-input textarea{min-height:52px;max-height:200px;padding:7px 0;font-size:14px}
+  .composer-foot{display:flex;align-items:center;gap:7px;border-top:1px solid var(--border2);padding-top:9px}
+  .cfoot-note{display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--faint);white-space:nowrap}
+  .cfoot-note .dot{width:6px;height:6px;flex:0 0 6px}
+  .model-pill{width:auto;max-width:230px;border:0;background:var(--card2);border-radius:9px;
+    padding:5px 8px;font-size:11.5px;color:var(--text2);cursor:pointer}
+  .model-pill:hover{background:var(--accent-soft);color:var(--text)}
+  .ctx-ring{position:relative;width:38px;height:38px;flex:0 0 38px;display:grid;place-items:center;
+    border-radius:50%;padding:0;transition:background .13s;cursor:pointer}
+  .ctx-ring:hover{background:var(--accent-soft)}
+  .ctx-ring svg{position:absolute;inset:0;width:38px;height:38px;transform:rotate(-90deg);pointer-events:none}
+  .ctx-bg{fill:none;stroke:var(--border);stroke-width:2.2}
+  .ctx-fg{fill:none;stroke:var(--accent);stroke-width:2.6;stroke-linecap:round;
+    transition:stroke-dashoffset .35s ease,stroke .2s}
+  .ctx-ring span{position:relative;z-index:1;font-size:9.5px;font-weight:650;color:var(--muted);
+    font-variant-numeric:tabular-nums}
+  .ctx-ring.warn .ctx-fg{stroke:var(--warn)}
+  .ctx-ring.warn span{color:var(--warn)}
+  .ctx-ring.full .ctx-fg{stroke:var(--err)}
+  .ctx-ring.full span{color:var(--err)}
   .box{
     display:flex;gap:10px;align-items:flex-end;padding:10px 10px 10px 14px;
     background:var(--card);border:1px solid var(--border);border-radius:16px;
@@ -274,9 +306,10 @@
 
   /* ---------- 右：执行时间线 ---------- */
   .panel{
-    flex:0 0 356px;display:flex;flex-direction:column;min-height:0;
+    flex:0 0 340px;display:flex;flex-direction:column;min-height:0;
     background:var(--surface);border-left:1px solid var(--border);
   }
+  .panel.hidden{display:none}
   .panel-head{display:flex;align-items:center;gap:8px;padding:14px 16px 12px;border-bottom:1px solid var(--border2)}
   .panel-head b{font-size:12.5px;font-weight:650;letter-spacing:.2px}
   .panel-head .cnt{margin-left:auto;font-size:10.5px;color:var(--faint);
@@ -489,7 +522,7 @@
   <aside class="rail">
     <div class="brand">
       <img src="avatar_face.png" alt="">
-      <div class="brand-txt"><b>DeepBuddy</b><span>本地 AI 代理</span></div>
+      <div class="brand-txt"><b>DeepBuddy</b><span>本地 AI 工作台</span></div>
     </div>
 
     <button class="new-btn" id="btnNew" onclick="newTask()">
@@ -533,10 +566,6 @@
     </div>
 
     <div class="rail-foot">
-      <div class="field">
-        <label>模型</label>
-        <select id="model" title="模型"></select>
-      </div>
       <button class="ghost" onclick="openModelPanel()" title="启动 llama.cpp 并设置每个模型的上下文窗口（Ctrl+M）">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4h10M3 8h10M3 12h6"/><circle cx="12" cy="12" r="2"/></svg>
         模型与上下文
@@ -564,6 +593,7 @@
       <div class="chat-sub" id="chatSub">说一句话，它自己动手</div>
       <div class="grow"></div>
       <div class="state"><i class="dot" id="dot"></i><span id="stateText">检测后端…</span></div>
+      <button class="chip-btn" id="btnPanel" onclick="togglePanel()" title="显示/隐藏执行时间线">执行明细</button>
       <button class="chip-btn" id="btnStop" onclick="stopTask()" disabled>停止</button>
     </div>
 
@@ -575,32 +605,46 @@
         <span id="expChipName">通用助手</span>
         <span class="x" title="换回通用助手" onclick="setExpert('general');event.stopPropagation();">&times;</span>
       </div>
-      <div class="mode-row" id="modeRow">
-        <button data-mode="agent" class="on" onclick="setMode('agent')" title="直接干活：模型边想边做，危险命令会先问你">⚡ 直接干活</button>
-        <button data-mode="plan" onclick="setMode('plan')" title="先审后做：模型先交计划，你批准了才动手">📋 先审后做</button>
-        <button data-mode="ask" onclick="setMode('ask')" title="只问不碰：只读文件、查资料，不写不改不执行">🔍 只问不碰</button>
-      </div>
-      <div id="atts"></div>
-      <div class="box">
-        <button class="icon-btn" id="btnAttach" onclick="pickAttach()" title="添加附件（图片 / 文件，也可以直接拖进窗口或 Ctrl+V 粘贴）">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 7.2 8.1 12.6a3.2 3.2 0 0 1-4.5-4.5l5.4-5.4a2.1 2.1 0 1 1 3 3L6.6 11a1 1 0 1 1-1.4-1.4l4.8-4.8"/></svg>
-        </button>
-        <textarea id="input" rows="1" placeholder="说说你想让它做什么，例如：把 D:\资料 里的文档按修改时间重命名"></textarea>
-        <button class="send" id="btnSend" onclick="send()" title="发送">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2L7.2 8.8M14 2l-4.1 12-2.7-5.2L2 6.1z"/></svg>
-        </button>
+      <div class="composer-card">
+        <div class="mode-row" id="modeRow">
+          <button data-mode="agent" class="on" onclick="setMode('agent')" title="直接干活：模型边想边做，危险命令会先问你">⚡ 直接干活</button>
+          <button data-mode="plan" onclick="setMode('plan')" title="先审后做：模型先交计划，你批准了才动手">📋 先审后做</button>
+          <button data-mode="ask" onclick="setMode('ask')" title="只问不碰：只读文件、查资料，不写不改不执行">🔍 只问不碰</button>
+        </div>
+        <div id="atts"></div>
+        <div class="composer-input">
+          <button class="icon-btn" id="btnAttach" onclick="pickAttach()" title="添加附件（图片 / 文件，也可以直接拖进窗口或 Ctrl+V 粘贴）">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 7.2 8.1 12.6a3.2 3.2 0 0 1-4.5-4.5l5.4-5.4a2.1 2.1 0 1 1 3 3L6.6 11a1 1 0 1 1-1.4-1.4l4.8-4.8"/></svg>
+          </button>
+          <textarea id="input" rows="1" placeholder="今天想让我帮你做什么？比如：把 D:\资料 里的文档按修改时间重命名"></textarea>
+        </div>
+        <div class="composer-foot">
+          <span class="cfoot-note"><i class="dot ok"></i> 本地执行 · 文件不出网</span>
+          <span class="grow"></span>
+          <select id="model" class="model-pill" title="当前模型"></select>
+          <button class="ctx-ring" id="ctxRing" type="button" onclick="openModelPanel()" title="上下文用量：加载中…">
+            <svg viewBox="0 0 36 36" aria-hidden="true">
+              <circle class="ctx-bg" cx="18" cy="18" r="15" pathLength="100"/>
+              <circle class="ctx-fg" id="ctxArc" cx="18" cy="18" r="15" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
+            </svg>
+            <span id="ctxPct">0%</span>
+          </button>
+          <button class="send" id="btnSend" onclick="send()" title="发送">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2L7.2 8.8M14 2l-4.1 12-2.7-5.2L2 6.1z"/></svg>
+          </button>
+        </div>
       </div>
       <div class="hint">
         <span><kbd>Enter</kbd> 发送</span>
         <span><kbd>Shift</kbd>+<kbd>Enter</kbd> 换行</span>
         <span>回形针或拖文件进窗口可带附件</span>
-        <span>每一步动作都会留在右侧</span>
+        <span>每一步动作都会留在「执行明细」</span>
       </div>
     </div>
   </section>
 
   <!-- ============ 右栏 ============ -->
-  <aside class="panel">
+  <aside class="panel" id="panel">
     <div class="panel-head">
       <b>执行时间线</b>
       <span class="cnt" id="stepCount">0 步</span>
@@ -834,7 +878,53 @@ function setState(kind,text){
 function setStatus(text,busy){
   $('status').textContent=text;
   $('sdot').className='dot'+(busy?' busy':'');
+  parseCtxStatus(text);
 }
+
+/* ---------------- 上下文圈 ---------------- */
+let ctxState={used:0,budget:0,window:0,pct:0};
+function fmtTok(n){
+  n=Number(n||0);
+  if(n>=1000000) return (n/1000000).toFixed(1)+'m';
+  if(n>=1000) return (n/1000).toFixed(n>=10000?0:1)+'k';
+  return String(Math.round(n));
+}
+function updateCtxRing(o){
+  ctxState=Object.assign({},ctxState,o||{});
+  const pct=Math.max(0,Math.min(100,Number(ctxState.pct)||0));
+  const ring=$('ctxRing'); if(!ring) return;
+  const arc=$('ctxArc');
+  if(arc) arc.style.strokeDashoffset=String(100-pct);
+  const shown=$('ctxPct');
+  if(shown) shown.textContent = pct>=100 ? '满' : (pct>=10 ? Math.round(pct) : pct.toFixed(1))+'%';
+  ring.classList.toggle('warn',pct>=75&&pct<95);
+  ring.classList.toggle('full',pct>=95);
+  const budget=ctxState.budget||0, window=ctxState.window||0, used=ctxState.used||0;
+  ring.title='上下文已用 '+Math.round(pct)+'% · '+fmtTok(used)+' / '+fmtTok(budget)+' tok 预算'+
+    (window?('（总窗口 '+fmtTok(window)+' tok）'):'');
+}
+function parseCtxStatus(text){
+  const m=String(text||'').match(/上下文\s*(\d+)%\s*·\s*([\d,]+)\/([\d,]+)\s*tok/);
+  if(!m) return;
+  const used=Number(m[2].replace(/,/g,'')), budget=Number(m[3].replace(/,/g,''));
+  const pct=Number(m[1]) || (budget?used*100/budget:0);
+  updateCtxRing({used:used,budget:budget,pct:pct});
+}
+async function refreshCtxBase(){
+  try{
+    const c=await window.pywebview.api.context_info($('model').value);
+    if(c&&c.ok) updateCtxRing({used:0,pct:0,window:c.window,budget:c.budget,model:c.model});
+  }catch(e){}
+}
+
+/* ---------------- 执行明细面板 ---------------- */
+let panelOpen=false;
+function setPanel(open){
+  panelOpen=!!open;
+  const p=$('panel'); if(p) p.classList.toggle('hidden',!panelOpen);
+  const b=$('btnPanel'); if(b) b.classList.toggle('on',panelOpen);
+}
+function togglePanel(){ setPanel(!panelOpen); }
 function scrollBottom(){const m=$('msgs');m.scrollTop=m.scrollHeight}
 function scrollSteps(){const s=$('steps');s.scrollTop=s.scrollHeight}
 
@@ -842,14 +932,15 @@ function bumpStats(){
   $('statSteps').textContent=nSteps;
   $('statTools').textContent=nTools;
   $('stepCount').textContent=nSteps+' 步';
+  const b=$('btnPanel'); if(b) b.textContent='执行明细'+(nSteps?(' · '+nSteps):'');
 }
 
 /* ---------------- 消息 ---------------- */
 const EMPTY_HTML=
   '<div id="empty">'+
     '<img class="hero" src="avatar_head.png" alt="">'+
-    '<h2>我是 <em>DeepBuddy</em>，你的本地 AI 代理</h2>'+
-    '<p>模型在你自己电脑上跑，我给它的是一双手：读写文件、执行命令、写代码、联网查资料。<br>它每做一步，右边都会留下真实的调用记录。</p>'+
+    '<h2>DeepBuddy，<em>我帮你</em></h2>'+
+    '<p>把任务交给本地 AI：读写文件、执行命令、写代码、联网查资料。<br>它每做一步，都会留在「执行明细」里，随时可查。</p>'+
     '<div class="sugs">'+
       '<button onclick="quickSend(this)">看看桌面都有什么</button>'+
       '<button onclick="quickSend(this)">帮我整理下载文件夹</button>'+
@@ -1044,6 +1135,8 @@ async function send(){
   ATT=[]; renderAtts();
   $('btnSend').disabled=true; $('btnStop').disabled=false;
   setState('busy','运行中…'); setStatus('启动任务…',true);
+  updateCtxRing({used:0,pct:0}); refreshCtxBase();
+  setPanel(true);
   planEl=null; planCard=null;
   const arts=$('arts'); if(arts) arts.remove();
   try{
@@ -1141,6 +1234,9 @@ function newTask(){
   const arts=$('arts'); if(arts) arts.remove();
   $('steps').innerHTML='<div class="empty-steps">还没有动作。<br>发一条任务，它会一步步动手。</div>';
   setStatus('空闲',false);
+  updateCtxRing({used:0,pct:0});
+  refreshCtxBase();
+  setPanel(false);
   loadSessions();
 }
 
@@ -1257,6 +1353,8 @@ async function openSession(id){
   });
   bumpStats();
   setStatus('历史会话（只读回放）',false);
+  setPanel(true);
+  refreshCtxBase();
 }
 
 /* ---------------- 启动 ---------------- */
@@ -1294,6 +1392,7 @@ async function refreshModels(){
     }
     if(prev && [...sel.options].some(o=>o.value===prev)) sel.value=prev;
     else if(r.default && [...sel.options].some(o=>o.value===r.default)) sel.value=r.default;
+    refreshCtxBase();
   }catch(e){ setState('err','初始化失败'); }
 }
 
@@ -1457,6 +1556,8 @@ async function boot(){
   renderEmpty();
   $('steps').innerHTML='<div class="empty-steps">还没有动作。<br>发一条任务，它会一步步动手。</div>';
   bumpStats();
+  setPanel(false);
+  const modelSel=$('model'); if(modelSel) modelSel.addEventListener('change',refreshCtxBase);
   await initTheme();
   loadExperts();
   loadSessions();

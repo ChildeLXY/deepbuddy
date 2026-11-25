@@ -107,6 +107,10 @@ def main():
               "面板里能看到每个模型的上下文")
         check(p["presets"] == [8192, 16384, 32768, 65536, 131072], "上下文预设齐全")
         check(p["exe_candidates"] or p["exe"], "面板给出 llama-server 路径候选")
+        ci = api.context_info("qwen2.5:7b")
+        check(ci.get("ok") is True and ci.get("window") == 20480,
+              "上下文圈基线读的是该模型窗口")
+        check(ci.get("budget") == int(20480 * 0.78), "基线预算按窗口算")
     finally:
         db._llama_status = real_status
         db.ollama_models = real_ollama

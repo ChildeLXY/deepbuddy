@@ -3790,6 +3790,22 @@ class Api:
     def llama_status(self):
         return _llama_status()
 
+    def context_info(self, model=None):
+        """给输入框底部的上下文圈喂数据：总窗口、预算、当前已用。
+
+        已用值以任务运行中的状态行为准（前端从 `_ctx_label` 里解析）；
+        这里返回的是切换模型/空闲时的基线，避免圈显示成未知。
+        """
+        model = str(model or "").strip() or DEFAULT_MODEL
+        try:
+            window = int(_ctx_for_model(model))
+            ctx_budget.set_model_window(model, window)
+            budget = int(ctx_budget.ctx_budget(model))
+        except Exception:
+            window, budget = 32768, 25560
+        return {"ok": True, "model": model, "window": window,
+                "budget": budget, "used": 0, "pct": 0}
+
     def llama_start(self, path=None, n_ctx=32768, exe=None, mmproj=None):
         if exe:
             r = self.set_llama_exe(exe)
