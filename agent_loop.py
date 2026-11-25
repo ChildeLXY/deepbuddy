@@ -20,7 +20,9 @@ import fc_protocol as fc  # 同目录：原生 tools/tool_calls 协议（protoco
 __all__ = ["AgentLoop", "AgentConfig", "extract_json"]
 
 READ_ONLY = {"list_dir", "read_file", "grep", "glob", "web_search",
-             "fetch_url", "poll_process", "finish"}
+             "fetch_url", "poll_process", "finish",
+             "browser_extract", "browser_tabs",
+             "computer_screen", "computer_windows"}
 
 
 def extract_json(text):

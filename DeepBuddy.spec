@@ -1,12 +1,26 @@
 # -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_data_files
+
+datas = [('ui.html', '.'), ('avatar_body.png', '.'), ('avatar_head.png', '.'),
+         ('avatar_face.png', '.'), ('avatar_wm.png', '.')]
+# python-pptx 自带默认模板；imageio-ffmpeg 自带 ffmpeg 二进制；playwright 自带 driver
+datas += collect_data_files('pptx')
+datas += collect_data_files('imageio_ffmpeg')
+datas += collect_data_files('playwright')
 
 
 a = Analysis(
     ['deepbuddy.py'],
     pathex=[],
     binaries=[],
-    datas=[('ui.html', '.'), ('avatar_body.png', '.'), ('avatar_head.png', '.'), ('avatar_face.png', '.'), ('avatar_wm.png', '.')],
-    hiddenimports=['webview.platforms.winforms', 'clr_loader', 'pythonnet', 'certifi', 'PIL', 'docx', 'lxml'],
+    datas=datas,
+    hiddenimports=['webview.platforms.winforms', 'clr_loader', 'pythonnet', 'certifi',
+                   'PIL', 'PIL.ImageTk', 'PIL.ImageDraw', 'docx', 'lxml',
+                   'media_tools', 'browser_tools', 'computer_tools',
+                   'pptx', 'pptx.util', 'pptx.enum.text', 'pptx.enum.shapes',
+                   'pptx.dml.color', 'edge_tts', 'imageio_ffmpeg',
+                   'pyautogui', 'pygetwindow', 'pyperclip', 'mss',
+                   'playwright', 'playwright.sync_api'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

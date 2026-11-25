@@ -114,7 +114,7 @@ def main():
                   for m in last), "原生路径不再往 user 消息里塞工具结果")
 
     print("C. 请求真的带了 tools schema，且按模式取子集")
-    check(len(script.requests[0]["tools"]) == 19, "agent 模式发 16 工具 + plan/check/finish")
+    check(len(script.requests[0]["tools"]) == 49, "agent 模式发 46 工具 + plan/check/finish")
     names = [t["function"]["name"] for t in script.requests[0]["tools"]]
     check("write_file" in names and "finish" in names, "schema 里有写类工具与 finish")
     check(all("parameters" in t["function"] for t in script.requests[0]["tools"]),
@@ -125,8 +125,9 @@ def main():
     ask_names = [t["function"]["name"] for t in script_ask.requests[0]["tools"]]
     check(sorted(ask_names) == sorted(["list_dir", "read_file", "grep", "glob",
                                        "web_search", "fetch_url", "poll_process",
-                                       "finish"]),
-          "ask 模式只发 8 个只读工具")
+                                       "finish", "browser_extract", "browser_tabs",
+                                       "computer_screen", "computer_windows"]),
+          "ask 模式只发 12 个只读工具")
     check("write_docx" not in ask_names, "ask 模式不含写文档工具")
 
     print("D. 并行调用里有一个参数坏掉，不影响另外两个")

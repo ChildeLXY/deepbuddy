@@ -38,16 +38,24 @@ import fc_protocol as fc  # 原生工具调用：schema 生成 + tool_calls 规�
 import sandbox_policy  # 执行边界三档（read-only / workspace-write / full-access）
 import tool_registry  # 工具注册表：可开关 / 统一安全门（P1 接进产线）
 import mcp_client    # MCP 客户端：外部工具生态入口（stdio）
+import media_tools   # PPT / 本地视频 / 配音 / 即梦 AI 视频
+import browser_tools # Playwright 浏览器自动化（持久登录态）
+import computer_tools # 电脑键鼠接管（pyautogui）
 
 import webview
 
-# 冻结成 exe 后，工作目录 = exe 所在目录；日志与 workspace 都跟 exe 走
+# 冻结成 exe 后，程序资源跟 exe 走；但 workspace / 配置 / 日志放在项目根，
+# 不能因为 exe 在 dist\ 下就另开一份工作区（否则资料库和源码模式看到的是两套文件）。
 if getattr(sys, "frozen", False):
     _APP_BASE = os.path.dirname(os.path.abspath(sys.executable))
+    _DATA_BASE = _APP_BASE
+    if os.path.basename(_APP_BASE).lower() == "dist":
+        _DATA_BASE = os.path.dirname(_APP_BASE)
 else:
     _APP_BASE = os.path.dirname(os.path.abspath(__file__))
+    _DATA_BASE = _APP_BASE
 
-_LOG = open(os.path.join(_APP_BASE, "_run.log"), "a", buffering=1, encoding="utf-8")
+_LOG = open(os.path.join(_DATA_BASE, "_run.log"), "a", buffering=1, encoding="utf-8")
 sys.stdout = _LOG
 sys.stderr = _LOG
 try:
@@ -57,12 +65,12 @@ except Exception:
     pass
 
 APP_DIR = _APP_BASE
-WORK_DIR = os.path.join(APP_DIR, "workspace")
+WORK_DIR = os.path.join(_DATA_BASE, "workspace")
 # 拖进窗口/粘贴进来的附件落盘位置（浏览器不给真实路径，先存这里再按路径处理）
 ATTACH_DIR = os.path.join(WORK_DIR, "_attachments")
 # UI 偏好（主题等）落盘到这里：前端是 file:// 页面，localStorage 在部分 WebView2
 # 环境里会被清掉，所以除了 localStorage 再写一一份到磁盘做兜底。
-CONFIG_PATH = os.path.join(APP_DIR, "config.json")
+CONFIG_PATH = os.path.join(_DATA_BASE, "config.json")
 OLLAMA = "http://localhost:11434"
 # Bonsai-2 必须跑在 PrismML 的 llama.cpp fork（llama-server）上：它的权重是三元 +
 # Hadamard 旋转 + 混合注意力的自定义格式，Ollama 内置的 llama.cpp 不认这套架构，
@@ -95,7 +103,9 @@ CONFIRM_TIMEOUT = 120
 # 工作模式（WorkBuddy 的 Agent / Plan / Ask 三态，与 AutoClaw 的无人值守机制融合）：
 #   agent = 直接干活（默认）；plan = 先出计划、用户批准后再动手；ask = 只读咨询，不碰电脑
 READ_ONLY_TOOLS = {"list_dir", "read_file", "grep", "glob", "web_search",
-                   "fetch_url", "poll_process", "finish"}
+                   "fetch_url", "poll_process", "finish",
+                   "browser_extract", "browser_tabs",
+                   "computer_screen", "computer_windows"}
 
 _MODE_PROMPTS = {
     "plan": "\n【先审后做模式（Plan）】\n"
@@ -291,6 +301,33 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
 - stop_process {"id":"进程 id"}                   结束后台进程
 - web_search  {"query":"关键词"}                   联网搜索
 - fetch_url   {"url":"https://..."}               读取网页正文
+- write_pptx  {"path":"文件.pptx","title":"标题","slides":[{"title":"页标题","bullets":["要点"]}]}
+              生成真实 .pptx（深色封面 + 内容页，可带图片/备注）。用户要做 PPT 时用它，
+              不要只给大纲或 Markdown。
+- make_video  {"output":"视频.mp4","slides":[{"title":"封面","subtitle":"副标题"},{"title":"要点","bullets":["一","二"]}]}
+              本地合成 MP4（Pillow + ffmpeg）；可传 audio（BGM）、voiceover（配音文本）、
+              width/height/fps/duration/theme。
+- ai_video    {"prompt":"画面描述","output":"视频.mp4","duration":5,"max_credits":60}
+              调即梦 Seedance 2.5 生成 AI 视频，会消耗积分；调用前会弹确认，不要绕过。
+- text_to_speech {"text":"要读的文字","output":"配音.mp3","voice":"zh-CN-XiaoxiaoNeural"}
+              生成配音，可给 make_video 当 voiceover。
+- browser_open     {"url":"https://..."}           打开可交互浏览器（保留登录态）
+- browser_click    {"selector":"#kw"} 或 {"text":"登录"}   点击
+- browser_type     {"selector":"#kw","text":"...","enter":true}  输入
+- browser_extract  {"selector":"body","max_chars":6000}  读取网页文字
+- browser_screenshot {"path":"网页.png"}            网页截图
+- browser_scroll / browser_press / browser_back / browser_forward / browser_tabs /
+  browser_switch_tab / browser_wait / browser_close  常规浏览器操作
+- computer_screen / computer_windows                看屏幕尺寸/活动窗口/窗口列表
+- computer_screenshot {"path":"桌面.png"}           截桌面
+- computer_click    {"x":100,"y":200}               点鼠标
+- computer_type     {"text":"..."}                  向当前焦点窗口输入（支持中文）
+- computer_hotkey   {"keys":["ctrl","s"]}           组合键
+- computer_open     {"app":"notepad"}               打开程序/文件夹/网址
+- computer_scroll / computer_press / computer_move / computer_activate /
+  computer_wait / computer_clipboard                其余桌面操作
+  规则：操作浏览器优先用 browser_*（按选择器/文字，稳定）；只有操作没有浏览器 API 的
+  桌面程序时才用 computer_*。computer_* 是真实键鼠，点错会影响当前窗口，坐标要谨慎。
 - plan        {"steps":["步骤1","步骤2",…]}        建立任务清单（3~6 步），聊天区实时显示进度
 - check       {"index":n,"status":"doing|done"}   更新清单第 n 步的状态（步骤号从 1 起）
 - propose_plan {"summary":"概述","steps":["步骤1",…]}  提交执行计划等用户批准（先审后做模式下必用）
@@ -333,6 +370,10 @@ _FC_RULES = """【工具调用规则（必须严格遵守）】
 9. paras 和 bullets 里只能放字符串，禁止放对象或 {"paras":[]} 这类键值对。
 10. 改已有文件里的一个片段，用 edit_file（精确替换）；只有新建文件或整篇重写才用 write_file。
     改完用 read_file 读回那几行确认，再说「改好了」。
+11. 用户要做 PPT/视频时，必须调用 write_pptx / make_video / ai_video 真实产出文件；
+    不要把大纲、分镜或 Markdown 当成交付物。
+12. 操作网页优先 browser_*（选择器/文字定位）；只有操作桌面程序时才用 computer_*。
+    浏览器/键鼠动作会把结果留在时间线，别假装点过。
 
 """
 
@@ -1408,6 +1449,10 @@ def _current_tid():
 def _tool_guard(tool, args):
     """按工具类型走对应通道判定，返回 (level, reasons)。"""
     args = args or {}
+    if tool == "ai_video":
+        # 即梦按次消耗积分；模型自己不能“悄悄花钱”。先让用户在确认条上点头，
+        # 再给 CLI 传 --credit-ceiling 兜底（报价超过上限会直接停）。
+        return "confirm", ["调用即梦 Seedance 生成 AI 视频，会消耗积分"]
     if tool in ("run_shell", "start_process"):
         r = cmd_guard.analyze(str(args.get("command") or ""))
         return r["level"], r["reasons"]
@@ -1434,7 +1479,8 @@ def _sandbox_gate(tid, tool, args, pol):
     """
     if tool not in sandbox_policy.WRITE_TOOLS:
         return False, ""
-    level, why = sandbox_policy.check_write(_abs(args.get("path", "")), pol)
+    out_path = args.get("path") or args.get("output") or args.get("out") or ""
+    level, why = sandbox_policy.check_write(_abs(out_path), pol)
     if level == "allow":
         return False, ""
     if level == "deny":
@@ -1442,7 +1488,7 @@ def _sandbox_gate(tid, tool, args, pol):
                       "\n请改到工作区内完成，或用 finish 如实告知用户需要手动执行。")
     ok = _ask_confirm(
         tid, "模型想写到工作区外：\n\n%s\n\n判定依据：%s\n\n允许这次写入吗？"
-             % (args.get("path", ""), why))
+             % (out_path, why))
     if ok:
         return False, ""
     return True, ("用户拒绝在工作区外写入。请回到工作区 %s 内操作，"
@@ -2504,6 +2550,129 @@ def tool_append_docx(args):
     return tool_write_docx(args)
 
 
+# ---------------- 办公 / 媒体 / 自动化工具（v2） ----------------
+# 这些工具放在独立模块里，.deepbuddy 只做「工作目录注入 + 统一参数/安全门」，
+# 避免主文件继续变胖；单元测试也可以直接调模块，不必拉起 GUI。
+def tool_write_pptx(args):
+    return media_tools.write_pptx(args, WORK_DIR)
+
+
+def tool_make_video(args):
+    return media_tools.make_video(args, WORK_DIR)
+
+
+def tool_text_to_speech(args):
+    return media_tools.text_to_speech(args, WORK_DIR)
+
+
+def tool_ai_video(args):
+    return media_tools.ai_video(args, WORK_DIR)
+
+
+def tool_browser_open(args):
+    return browser_tools.tool_browser_open(args, WORK_DIR)
+
+
+def tool_browser_click(args):
+    return browser_tools.tool_browser_click(args, WORK_DIR)
+
+
+def tool_browser_type(args):
+    return browser_tools.tool_browser_type(args, WORK_DIR)
+
+
+def tool_browser_extract(args):
+    return browser_tools.tool_browser_extract(args, WORK_DIR)
+
+
+def tool_browser_screenshot(args):
+    return browser_tools.tool_browser_screenshot(args, WORK_DIR)
+
+
+def tool_browser_scroll(args):
+    return browser_tools.tool_browser_scroll(args, WORK_DIR)
+
+
+def tool_browser_press(args):
+    return browser_tools.tool_browser_press(args, WORK_DIR)
+
+
+def tool_browser_back(args):
+    return browser_tools.tool_browser_back(args, WORK_DIR)
+
+
+def tool_browser_forward(args):
+    return browser_tools.tool_browser_forward(args, WORK_DIR)
+
+
+def tool_browser_tabs(args):
+    return browser_tools.tool_browser_tabs(args, WORK_DIR)
+
+
+def tool_browser_switch_tab(args):
+    return browser_tools.tool_browser_switch_tab(args, WORK_DIR)
+
+
+def tool_browser_wait(args):
+    return browser_tools.tool_browser_wait(args, WORK_DIR)
+
+
+def tool_browser_close(args):
+    return browser_tools.tool_browser_close(args, WORK_DIR)
+
+
+def tool_computer_screen(args):
+    return computer_tools.tool_computer_screen(args, WORK_DIR)
+
+
+def tool_computer_screenshot(args):
+    return computer_tools.tool_computer_screenshot(args, WORK_DIR)
+
+
+def tool_computer_windows(args):
+    return computer_tools.tool_computer_windows(args, WORK_DIR)
+
+
+def tool_computer_activate(args):
+    return computer_tools.tool_computer_activate(args, WORK_DIR)
+
+
+def tool_computer_click(args):
+    return computer_tools.tool_computer_click(args, WORK_DIR)
+
+
+def tool_computer_move(args):
+    return computer_tools.tool_computer_move(args, WORK_DIR)
+
+
+def tool_computer_type(args):
+    return computer_tools.tool_computer_type(args, WORK_DIR)
+
+
+def tool_computer_hotkey(args):
+    return computer_tools.tool_computer_hotkey(args, WORK_DIR)
+
+
+def tool_computer_press(args):
+    return computer_tools.tool_computer_press(args, WORK_DIR)
+
+
+def tool_computer_scroll(args):
+    return computer_tools.tool_computer_scroll(args, WORK_DIR)
+
+
+def tool_computer_open(args):
+    return computer_tools.tool_computer_open(args, WORK_DIR)
+
+
+def tool_computer_wait(args):
+    return computer_tools.tool_computer_wait(args, WORK_DIR)
+
+
+def tool_computer_clipboard(args):
+    return computer_tools.tool_computer_clipboard(args, WORK_DIR)
+
+
 TOOLS = {
     "list_dir": tool_list_dir,
     "read_file": tool_read_file,
@@ -2521,6 +2690,39 @@ TOOLS = {
     "stop_process": tool_stop_process,
     "web_search": tool_web_search,
     "fetch_url": tool_fetch_url,
+    # 办公 / 媒体
+    "write_pptx": tool_write_pptx,
+    "make_video": tool_make_video,
+    "ai_video": tool_ai_video,
+    "text_to_speech": tool_text_to_speech,
+    # 浏览器
+    "browser_open": tool_browser_open,
+    "browser_click": tool_browser_click,
+    "browser_type": tool_browser_type,
+    "browser_extract": tool_browser_extract,
+    "browser_screenshot": tool_browser_screenshot,
+    "browser_scroll": tool_browser_scroll,
+    "browser_press": tool_browser_press,
+    "browser_back": tool_browser_back,
+    "browser_forward": tool_browser_forward,
+    "browser_tabs": tool_browser_tabs,
+    "browser_switch_tab": tool_browser_switch_tab,
+    "browser_wait": tool_browser_wait,
+    "browser_close": tool_browser_close,
+    # 电脑接管
+    "computer_screen": tool_computer_screen,
+    "computer_screenshot": tool_computer_screenshot,
+    "computer_windows": tool_computer_windows,
+    "computer_activate": tool_computer_activate,
+    "computer_click": tool_computer_click,
+    "computer_move": tool_computer_move,
+    "computer_type": tool_computer_type,
+    "computer_hotkey": tool_computer_hotkey,
+    "computer_press": tool_computer_press,
+    "computer_scroll": tool_computer_scroll,
+    "computer_open": tool_computer_open,
+    "computer_wait": tool_computer_wait,
+    "computer_clipboard": tool_computer_clipboard,
 }
 
 
@@ -3026,7 +3228,8 @@ def _exec_tool(tid, tool, args, mode, pol):
     if lv == "confirm":
         ok = _ask_confirm(
             tid, "模型想执行以下动作，需要你确认：\n\n%s\n\n判定依据：%s\n\n允许执行吗？"
-            % (str(args.get("command") or args.get("code") or "")[:400],
+            % (str(args.get("command") or args.get("code") or args.get("prompt")
+                    or args.get("text") or args.get("url") or "")[:400],
                "；".join(why[:3]) or "命中高危特征"))
         if not ok:
             _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
@@ -3058,9 +3261,16 @@ def _exec_tool(tid, tool, args, mode, pol):
     result = str(result)
 
     # 产物追踪（WorkBuddy 的 present_files 本地版）：写出的文件推给前端做卡片
-    if tool in ("write_file", "append_file", "write_docx", "append_docx") \
+    if tool in ("write_file", "append_file", "write_docx", "append_docx",
+                "write_pptx", "make_video", "ai_video", "text_to_speech",
+                "browser_screenshot", "computer_screenshot") \
             and "失败" not in result[:24] and "拦截" not in result[:24]:
-        p = _abs(args.get("path", ""))
+        p = _abs(args.get("path") or args.get("output") or "")
+        if not os.path.isfile(p):
+            m = re.search(r"(?:已生成(?: AI)? ?视频|已生成 PPT|已生成配音|已截图|已截屏)：([^\n]+)",
+                          result)
+            if m:
+                p = _abs(m.group(1).strip())
         if os.path.isfile(p):
             with _LOCK:
                 TASKS[tid].setdefault("files", []).append(p)
@@ -4006,6 +4216,63 @@ class Api:
             return True
         return False
 
+    def open_file(self, path):
+        """资料库用：文件直接交给默认程序打开，文件夹直接打开。"""
+        p = _abs(path or WORK_DIR)
+        if not os.path.exists(p):
+            return False
+        try:
+            os.startfile(p)
+            return True
+        except Exception:
+            return False
+
+    def library(self, tid=None):
+        """资料库数据：当前任务产物 + 工作区最近文件。"""
+        def info(p):
+            try:
+                st = os.stat(p)
+                return {"path": p, "name": os.path.basename(p),
+                        "size": st.st_size, "mtime": int(st.st_mtime),
+                        "is_dir": os.path.isdir(p)}
+            except Exception:
+                return None
+
+        task_files = []
+        try:
+            use_tid = str(tid or "")
+            if not use_tid:
+                # 任务结束后前端会清空当前 taskId，但产物仍属于最近一次任务；
+                # 不传 tid 时回退到「最近一个有产物的任务」，否则资料库永远显示空。
+                for k in reversed(list(TASKS.keys())):
+                    if (TASKS.get(k) or {}).get("files"):
+                        use_tid = k
+                        break
+            seen = set()
+            for p in ((TASKS.get(use_tid) or {}).get("files") or []):
+                if p and p not in seen:
+                    seen.add(p)
+                    it = info(p)
+                    if it:
+                        task_files.append(it)
+        except Exception:
+            pass
+
+        recent = []
+        try:
+            entries = []
+            for name in os.listdir(WORK_DIR):
+                if name.startswith(".") or name in ("browser_profile", "wv2_profile"):
+                    continue
+                it = info(os.path.join(WORK_DIR, name))
+                if it:
+                    entries.append(it)
+            entries.sort(key=lambda x: x["mtime"], reverse=True)
+            recent = entries[:40]
+        except Exception:
+            pass
+        return {"work_dir": WORK_DIR, "task_files": task_files, "recent": recent}
+
     def work_dir(self):
         return WORK_DIR
 
@@ -4035,7 +4302,7 @@ def main():
     os.makedirs(ATTACH_DIR, exist_ok=True)
     # 独立 WebView2 用户数据目录：默认目录被崩溃残留的 msedgewebview2 进程锁住时，
     # 窗口会整片全黑（大肥鱼AI 上踩过一次）。路径用纯英文，避免编码问题。
-    profile = os.path.join(APP_DIR, "wv2_profile")
+    profile = os.path.join(_DATA_BASE, "wv2_profile")
     os.makedirs(profile, exist_ok=True)
     api = Api()
     # 冻结模式下 ui.html 从 PyInstaller 解包目录读取
@@ -4077,5 +4344,11 @@ if __name__ == "__main__":
         # 自己拉起的 llama-server 也要收掉；用户手动开的不归我们管
         try:
             stop_llama()
+        except Exception:
+            pass
+        # Playwright 的 Chromium 是独立进程，退出时必须收掉，否则会残留
+        try:
+            import browser_tools
+            browser_tools.shutdown_browser()
         except Exception:
             pass

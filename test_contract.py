@@ -52,7 +52,7 @@ def main():
 
     print("A. 工具清单与参数契约一一对应")
     check(tools == specs, "TOOLS 与 tool_args.SPECS 完全一致")
-    check(len(tools) == 16, "当前 16 个工具（原 13 + edit_file / grep / glob）")
+    check(len(tools) == 46, "当前 46 个工具（基础 16 + 办公/媒体/浏览器/电脑接管）")
 
     print("B. schema 只发真实存在的工具（+ 协议动作）")
     agent_names = {t["function"]["name"] for t in fc.schema_for("agent")}

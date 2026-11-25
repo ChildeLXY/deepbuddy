@@ -18,8 +18,10 @@ import os
 MODES = ("read-only", "workspace-write", "danger-full-access")
 DEFAULT_MODE = "workspace-write"
 
-# 写类工具（按 args["path"] 判边界）
-WRITE_TOOLS = ("write_file", "append_file", "edit_file", "write_docx", "append_docx")
+# 写类工具（按 args["path"] 或 args["output"] 判边界）
+WRITE_TOOLS = ("write_file", "append_file", "edit_file", "write_docx", "append_docx",
+               "write_pptx", "make_video", "ai_video", "text_to_speech",
+               "browser_screenshot", "computer_screenshot")
 
 
 def normalize_mode(mode):

@@ -86,6 +86,54 @@
   .rail-search input{width:100%;border:0;background:none;outline:none;color:var(--text);font-size:12px}
   .rail-search input::placeholder{color:var(--faint)}
 
+  /* WorkBuddy 式左栏导航：实时任务 / 资料库 / 更多 */
+  .rail-nav{display:flex;flex-direction:column;gap:2px;margin:0 2px 8px}
+  .nav-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;
+    padding:7px 9px;border-radius:9px;font-size:12.5px;color:var(--text2);transition:.13s}
+  .nav-item:hover{background:var(--accent-soft);color:var(--text)}
+  .nav-item.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .nav-item .ni{width:22px;height:22px;flex:0 0 22px;border-radius:6px;display:grid;place-items:center;
+    background:var(--card2);color:var(--muted)}
+  .nav-item:hover .ni,.nav-item.on .ni{background:var(--card);color:var(--accent)}
+  .nav-item .ni svg{width:13px;height:13px}
+  .nav-badge{margin-left:auto;min-width:18px;height:18px;padding:0 5px;border-radius:9px;
+    display:grid;place-items:center;font-size:9.5px;font-weight:650;color:var(--muted);
+    background:var(--card2);font-variant-numeric:tabular-nums}
+  .nav-badge.hot{background:var(--accent);color:var(--on-accent)}
+  .nav-badge.dim{opacity:.45}
+
+  /* 更多菜单 */
+  .more-pop{position:fixed;z-index:60;width:242px;padding:6px;border-radius:12px;
+    background:var(--card);border:1px solid var(--border);box-shadow:0 16px 42px rgba(0,0,0,.22)}
+  .more-pop button{display:flex;align-items:center;width:100%;text-align:left;padding:8px 9px;
+    border-radius:8px;font-size:12px;color:var(--text2)}
+  .more-pop button:hover{background:var(--accent-soft);color:var(--text)}
+  .more-pop .mp-key{margin-left:auto;font-size:9.5px;color:var(--faint);font-family:var(--mono)}
+
+  /* 资料库 */
+  .lib-sec{font-size:11px;color:var(--faint);font-weight:650;letter-spacing:.5px;margin:14px 0 6px}
+  .lib-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:8px 8px;
+    border-radius:9px;color:var(--text2)}
+  .lib-item:hover{background:var(--accent-soft);color:var(--text)}
+  .lib-item .lic{width:26px;height:26px;flex:0 0 26px;border-radius:7px;display:grid;place-items:center;
+    background:var(--card2);color:var(--muted);font-size:12px}
+  .lib-item .ln{min-width:0;display:flex;flex-direction:column;line-height:1.35}
+  .lib-item .ln b{font-size:11.5px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .lib-item .ln span{font-size:9.5px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .lib-empty{padding:24px 8px;text-align:center;color:var(--faint);font-size:11.5px;line-height:1.8}
+  .lib-doc{font-size:12px;color:var(--text2);line-height:1.75}
+  .lib-doc h3{font-size:12.5px;margin:16px 0 6px;color:var(--text)}
+  .lib-doc code{font-size:10.5px;background:var(--card2);border:1px solid var(--border2);
+    border-radius:4px;padding:1px 4px;font-family:var(--mono);color:var(--text2)}
+  .lib-doc ul{margin:4px 0 10px 16px;padding:0}
+  .lib-doc li{margin:3px 0}
+  .lib-doc .warn{color:var(--warn)}
+
+  #toast{position:fixed;left:50%;bottom:34px;transform:translateX(-50%) translateY(8px);
+    z-index:80;padding:9px 14px;border-radius:10px;background:var(--text);color:var(--bg);
+    font-size:11.5px;opacity:0;pointer-events:none;transition:.2s;box-shadow:0 10px 30px rgba(0,0,0,.22)}
+  #toast.on{opacity:1;transform:translateX(-50%)}
+
   .new-btn{
     width:100%;display:flex;align-items:center;justify-content:flex-start;gap:8px;
     padding:8px 10px;border-radius:9px;font-size:12.5px;font-weight:600;color:var(--text);
@@ -473,7 +521,16 @@
     .rail{flex-basis:184px}
     .panel{flex-basis:320px}
     .wm{width:440px}
-  }  /* 模型与上下文弹窗 */
+  }
+  @media (max-width:1280px){
+    .hint{flex-wrap:wrap;gap:6px 10px}
+  }
+  /* 打开执行时间线后中栏只剩 592px：先收起副标题和状态文字，别把按钮挤换行 */
+  .chat.panel-open .chat-sub,
+  .chat.panel-open .state span{display:none}
+  .chat.panel-open .chat-title{max-width:200px}
+  .chat.panel-open .chip-btn{padding:4px 8px}
+  /* 模型与上下文弹窗 */
   .model-mask{position:fixed;inset:0;background:rgba(0,0,0,.38);z-index:60;display:none}
   .model-mask.on{display:block}
   .model-modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.98);
@@ -553,6 +610,22 @@
     <div class="rail-search">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2L13 13"/></svg>
       <input id="sessionSearch" placeholder="搜索任务" oninput="filterSessions()">
+    </div>
+
+    <div class="rail-nav">
+      <button class="nav-item" id="navLive" onclick="showLiveTasks()" title="打开右侧执行时间线">
+        <span class="ni"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3.5h12M2 8h8M2 12.5h5"/><circle cx="13" cy="11.5" r="2.3"/></svg></span>
+        <span>实时任务</span>
+        <span class="nav-badge" id="liveBadge">0</span>
+      </button>
+      <button class="nav-item" id="navLibrary" onclick="openLibrary()" title="查看任务产物与工作区文件">
+        <span class="ni"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3.2h4.2l1.2 1.4H14v8.2H2z"/><path d="M2 4.6h12"/></svg></span>
+        <span>资料库</span>
+      </button>
+      <button class="nav-item" id="navMore" onclick="toggleMoreMenu(event)" title="模型、主题、目录与工具说明">
+        <span class="ni"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="3.2" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.8" cy="8" r="1.1"/></svg></span>
+        <span>更多</span>
+      </button>
     </div>
 
     <button class="expert-btn" onclick="openExpertDrawer()">
@@ -749,12 +822,35 @@
     </div>
   </div>
 
+  <!-- 资料库抽屉：当前任务产物 + 工作区最近文件 -->
+  <div class="drawer-mask" id="libMask" onclick="closeLibrary(event)"></div>
+  <aside class="drawer" id="libDrawer">
+    <div class="drawer-head">
+      <div>
+        <b id="libTitle">资料库</b>
+        <div class="dh-sub">当前任务的产物排在最前，下面是工作区最近文件。<br>点一下直接用默认程序打开。</div>
+      </div>
+      <span class="x" title="关闭" onclick="closeLibrary(event)">&times;</span>
+    </div>
+    <div class="drawer-body" id="libBody"></div>
+  </aside>
+
+  <!-- 「更多」弹出菜单 -->
+  <div class="more-pop" id="moreMenu" hidden>
+    <button onclick="openModelPanel();hideMoreMenu()">模型与上下文 <span class="mp-key">Ctrl+M</span></button>
+    <button onclick="window.pywebview.api.open_work_dir();hideMoreMenu()">打开工作目录</button>
+    <button id="moreTheme" onclick="toggleThemeFromMenu()">切换深色 / 浅色</button>
+    <button onclick="showToolHelp()">浏览器 / 电脑工具说明</button>
+    <button onclick="showShortcuts()">快捷键</button>
+  </div>
+
   <!-- 拖拽附件遮罩 -->
   <div id="drop"><div class="dbox">松手即可添加附件
     <span>图片交给模型看 · 文本读进上下文 · 其它文件给它路径自己处理</span></div></div>
+  <div id="toast"></div>
 
 <script>
-let taskId=null, polling=null, curStep=null;
+let taskId=null, lastTaskId=null, polling=null, curStep=null;
 let nSteps=0, nTools=0;
 let mode='agent';
 let expert='general';
@@ -946,7 +1042,9 @@ let panelOpen=false;
 function setPanel(open){
   panelOpen=!!open;
   const p=$('panel'); if(p) p.classList.toggle('hidden',!panelOpen);
+  const c=$('chat'); if(c) c.classList.toggle('panel-open',panelOpen);
   const b=$('btnPanel'); if(b) b.classList.toggle('on',panelOpen);
+  const nl=$('navLive'); if(nl) nl.classList.toggle('on',panelOpen);
 }
 function togglePanel(){ setPanel(!panelOpen); }
 function scrollBottom(){const m=$('msgs');m.scrollTop=m.scrollHeight}
@@ -957,7 +1055,164 @@ function bumpStats(){
   $('statTools').textContent=nTools;
   $('stepCount').textContent=nSteps+' 步';
   const b=$('btnPanel'); if(b) b.textContent='执行明细'+(nSteps?(' · '+nSteps):'');
+  const lb=$('liveBadge');
+  if(lb){
+    lb.textContent=nSteps;
+    lb.classList.toggle('hot',nSteps>0);
+    lb.classList.toggle('dim',nSteps===0);
+  }
 }
+
+/* ---------------- 左栏导航：实时任务 / 资料库 / 更多 ---------------- */
+let toastTimer=null;
+function toast(msg,ms){
+  const t=$('toast'); if(!t) return;
+  t.textContent=msg||'';
+  t.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>t.classList.remove('on'),ms||2600);
+}
+
+function showLiveTasks(){
+  setPanel(true);
+  if(!nSteps) toast('当前没有正在执行的任务；发一条指令，这里会实时显示每一步。',3200);
+}
+
+function escHtml(s){
+  return String(s==null?'':s).replace(/[&<>"']/g,function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function fmtBytes(n){
+  n=Number(n||0);
+  if(n<1024) return n+' B';
+  if(n<1024*1024) return (n/1024).toFixed(1)+' KB';
+  if(n<1024*1024*1024) return (n/1024/1024).toFixed(1)+' MB';
+  return (n/1024/1024/1024).toFixed(2)+' GB';
+}
+function libIcon(it){
+  if(it&&it.is_dir) return '📁';
+  const n=String((it&&it.name)||'').toLowerCase();
+  if(/\.(mp4|mov|mkv|webm)$/.test(n)) return '🎬';
+  if(/\.(mp3|wav|m4a|flac)$/.test(n)) return '🎧';
+  if(/\.(png|jpg|jpeg|webp|gif|bmp)$/.test(n)) return '🖼️';
+  if(/\.(pptx|ppt)$/.test(n)) return '📊';
+  if(/\.(docx|doc)$/.test(n)) return '📄';
+  if(/\.(xlsx|xls|csv)$/.test(n)) return '📈';
+  return '📄';
+}
+function libItemHtml(it){
+  const t=new Date(Number(it.mtime||0)*1000).toLocaleString();
+  return '<button class="lib-item" data-p="'+escHtml(it.path)+'" onclick="openLibFile(this)">'+
+    '<span class="lic">'+libIcon(it)+'</span>'+
+    '<span class="ln"><b>'+escHtml(it.name)+'</b><span>'+escHtml(fmtBytes(it.size))+' · '+escHtml(t)+' · '+escHtml(it.path)+'</span></span>'+
+  '</button>';
+}
+function openLibFile(btn){
+  const p=btn&&btn.dataset?btn.dataset.p:'';
+  if(!p) return;
+  try{
+    if(window.pywebview&&window.pywebview.api&&window.pywebview.api.open_file)
+      window.pywebview.api.open_file(p);
+    else window.pywebview.api.open_path(p);
+    toast('已用默认程序打开：'+p.split(/[\\/]/).pop(),2200);
+  }catch(e){ toast('打开失败：'+e,3000); }
+}
+function openInfoDrawer(title,html){
+  const lt=$('libTitle'); if(lt) lt.textContent=title||'资料库';
+  const b=$('libBody'); if(b) b.innerHTML='<div class="lib-doc">'+(html||'')+'</div>';
+  $('libMask').classList.add('on'); $('libDrawer').classList.add('on');
+  const nl=$('navLibrary'); if(nl) nl.classList.add('on');
+}
+function closeLibrary(ev){
+  if(ev&&ev.target&&ev.target.id!=='libMask'&&ev.target.id!=='libDrawer'&&
+     !(ev.target.classList&&ev.target.classList.contains('x'))) return;
+  $('libMask').classList.remove('on'); $('libDrawer').classList.remove('on');
+  const nl=$('navLibrary'); if(nl) nl.classList.remove('on');
+}
+async function openLibrary(){
+  const lt=$('libTitle'); if(lt) lt.textContent='资料库';
+  const b=$('libBody'); if(b) b.innerHTML='<div class="lib-empty">正在读取工作区…</div>';
+  $('libMask').classList.add('on'); $('libDrawer').classList.add('on');
+  const nl=$('navLibrary'); if(nl) nl.classList.add('on');
+  let d={};
+  try{ d=await window.pywebview.api.library(taskId||lastTaskId||''); }catch(e){}
+  if(!b) return;
+  let html='';
+  const task=d.task_files||[];
+  html+='<div class="lib-sec">本任务产物</div>';
+  html+=task.length?task.map(libItemHtml).join(''):
+    '<div class="lib-empty">这次任务还没有产出文件。<br>让它做 PPT、视频或写文档，产物会出现在这里。</div>';
+  html+='<div class="lib-sec">工作区最近文件</div>';
+  const recent=d.recent||[];
+  html+=recent.length?recent.map(libItemHtml).join(''):
+    '<div class="lib-empty">工作区还是空的。</div>';
+  b.innerHTML=html;
+}
+
+/* ---------------- 更多菜单 ---------------- */
+function toggleMoreMenu(ev){
+  const m=$('moreMenu'); if(!m) return;
+  if(!m.hidden){ hideMoreMenu(); return; }
+  const r=(ev&&ev.currentTarget)?ev.currentTarget.getBoundingClientRect():null;
+  m.hidden=false;
+  if(r){
+    const left=Math.max(8,Math.min(r.left,window.innerWidth-250));
+    const top=Math.min(r.bottom+6,window.innerHeight-240);
+    m.style.left=left+'px'; m.style.top=top+'px';
+  }
+  const nm=$('navMore'); if(nm) nm.classList.add('on');
+}
+function hideMoreMenu(){
+  const m=$('moreMenu'); if(m) m.hidden=true;
+  const nm=$('navMore'); if(nm) nm.classList.remove('on');
+}
+function toggleThemeFromMenu(){
+  const cur=document.documentElement.dataset.theme==='dark'?'dark':'light';
+  setTheme(cur==='dark'?'light':'dark');
+  hideMoreMenu();
+}
+function showToolHelp(){
+  hideMoreMenu();
+  openInfoDrawer('浏览器 / 电脑工具', `
+    <p>DeepBuddy 现在能真正操作浏览器和桌面，不只是给步骤。</p>
+    <h3>浏览器（推荐优先用）</h3>
+    <ul>
+      <li><code>browser_open</code> 打开网址，登录一次后 cookie 会保留。</li>
+      <li><code>browser_click</code> 按 CSS 选择器或可见文字点击。</li>
+      <li><code>browser_type</code> 输入文字，可回车提交。</li>
+      <li><code>browser_extract</code> 读取页面文字；<code>browser_screenshot</code> 截图落盘。</li>
+      <li>还有滚动、按键、前进/后退、标签页切换、等待、关闭。</li>
+    </ul>
+    <h3>电脑接管</h3>
+    <ul>
+      <li><code>computer_screen</code> / <code>computer_windows</code> 先看屏幕与窗口。</li>
+      <li><code>computer_click</code> / <code>computer_type</code> / <code>computer_hotkey</code> 真键鼠操作。</li>
+      <li><code>computer_open</code> 打开程序、文件夹或网址。</li>
+    </ul>
+    <p class="warn">电脑接管会动真实鼠标键盘。鼠标移到屏幕左上角会触发 FAILSAFE 立即中断；不确定坐标时先截图/看窗口。</p>
+    <h3>媒体</h3>
+    <ul>
+      <li><code>write_pptx</code> 生成 .pptx；<code>make_video</code> 本地合成 MP4。</li>
+      <li><code>ai_video</code> 调即梦 Seedance，会消耗积分，调用前必须确认。</li>
+    </ul>`);
+}
+function showShortcuts(){
+  hideMoreMenu();
+  openInfoDrawer('快捷键', `
+    <ul>
+      <li><code>Enter</code> 发送消息</li>
+      <li><code>Shift + Enter</code> 换行</li>
+      <li><code>Ctrl + M</code> 打开「模型与上下文」</li>
+      <li><code>Ctrl + V</code> 粘贴截图/文件</li>
+      <li>拖文件进窗口也能添加附件</li>
+      <li>鼠标移到屏幕左上角：中断电脑接管（FAILSAFE）</li>
+    </ul>`);
+}
+document.addEventListener('click',function(e){
+  const m=$('moreMenu');
+  if(m&&!m.hidden&&!m.contains(e.target)&&e.target.id!=='navMore') hideMoreMenu();
+});
 
 /* ---------------- 消息 ---------------- */
 const EMPTY_HTML=
@@ -968,6 +1223,8 @@ const EMPTY_HTML=
       '<button data-p="在这个工作目录里写一个 Python 脚本，统计各个文件的字数" onclick="quickSend(this)">写代码</button>'+
       '<button data-p="帮我搜索最新的 AI 本地部署方案，整理成要点" onclick="quickSend(this)">查资料</button>'+
       '<button data-p="帮我做一个表格，统计这个目录下文件的类型和大小" onclick="quickSend(this)">做表格</button>'+
+      '<button data-p="帮我做一份 8 页的 PPT，主题是 DeepBuddy 工具升级，用 write_pptx 生成到工作区" onclick="quickSend(this)">做 PPT</button>'+
+      '<button data-p="帮我用 make_video 做一段 15 秒的图文视频，主题是 DeepBuddy 工作台，带淡入淡出并保存到工作区" onclick="quickSend(this)">做视频</button>'+
     '</div>'+
   '</div>';
 
@@ -1167,7 +1424,7 @@ async function send(){
   try{
     const r=await window.pywebview.api.start(text,$('model').value,atts,mode,expert);
     if(r&&r.error){ addMsg('err',r.error); reset(); return; }
-    taskId=r.task_id; curStep=null;
+    taskId=r.task_id; lastTaskId=taskId; curStep=null;
     polling=setInterval(tick,250);
   }catch(e){ addMsg('err','启动失败：'+e); reset(); }
 }
@@ -1251,6 +1508,7 @@ async function stopTask(){
 
 function newTask(){
   if(taskId) stopTask();
+  lastTaskId=null;
   ATT=[]; renderAtts();
   nSteps=0; nTools=0; bumpStats();
   $('chatTitle').textContent='对话';

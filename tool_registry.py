@@ -24,12 +24,16 @@ import cmd_guard  # noqa: E402
 __all__ = ["Tool", "ToolRegistry", "SecurityPolicy", "ToolBlocked", "READ_ONLY_DEFAULT"]
 
 READ_ONLY_DEFAULT = {"list_dir", "read_file", "grep", "glob", "web_search",
-                     "fetch_url", "poll_process", "finish"}
+                     "fetch_url", "poll_process", "finish",
+                     "browser_extract", "browser_tabs",
+                     "computer_screen", "computer_windows"}
 _SHELL_TOOLS = {"run_shell", "start_process"}
 _CODE_TOOLS = {"run_python": "python"}
 # list_dir 也纳入：列 .ssh/.aws 目录同样等于把凭证清单送进模型上下文
 _FILE_TOOLS = {"list_dir", "read_file", "write_file", "append_file", "edit_file",
-               "grep", "glob", "write_docx", "append_docx"}
+               "grep", "glob", "write_docx", "append_docx",
+               "write_pptx", "make_video", "ai_video", "text_to_speech",
+               "browser_screenshot", "computer_screenshot"}
 
 
 class ToolBlocked(Exception):
@@ -80,7 +84,8 @@ class SecurityPolicy(object):
             tag = "危险" if lv == "danger" else "需确认"
             return "安全策略拦截（%s）：%s" % (tag, why or "命中危险命令特征")
         if tool_name in _FILE_TOOLS:
-            p = args.get("path", "") or args.get("src", "") or args.get("dst", "")
+            p = (args.get("path", "") or args.get("src", "") or
+                 args.get("dst", "") or args.get("output", "") or args.get("out", ""))
             if cmd_guard.is_credential_path(p):
                 return "安全策略拦截：凭证/密钥文件（或所在目录）受保护，禁止读写。"
         return None

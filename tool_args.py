@@ -186,6 +186,190 @@ SPECS = {
         "usage": '{"url":"https://example.com"}',
         "params": {"url": _p(URL_ALIASES, TYPE_STR, True)},
     },
+    # ---------------- 办公 / 媒体 ----------------
+    "write_pptx": {
+        "usage": '{"path":"D:\\\\资料\\\\演示.pptx","title":"标题","slides":[{"title":"页标题","bullets":["要点"]}]}',
+        "params": {
+            "path": _p(PATH_ALIASES, TYPE_PATH, True),
+            "title": _p(["title", "name", "heading"], TYPE_STR, False, ""),
+            "subtitle": _p(["subtitle", "sub", "tagline"], TYPE_STR, False, ""),
+            "slides": _p(["slides", "pages", "sections", "chapters"], TYPE_LIST, False),
+            "content": _p(CONTENT_ALIASES, TYPE_STR, False, ""),
+            "theme": _p(["theme", "style"], TYPE_STR, False, "light"),
+            "aspect": _p(["aspect", "ratio", "size"], TYPE_STR, False, "16:9"),
+        },
+    },
+    "make_video": {
+        "usage": '{"output":"D:\\\\资料\\\\视频.mp4","slides":[{"title":"封面","subtitle":"副标题"},{"title":"要点","bullets":["一","二"]}]}',
+        "params": {
+            "output": _p(["output", "output_path", "out", "path", "file_path", "save_path"],
+                         TYPE_PATH, True),
+            "slides": _p(["slides", "pages", "scenes"], TYPE_LIST, False),
+            "text": _p(["text", "content", "body"], TYPE_STR, False, ""),
+            "title": _p(["title", "name", "heading"], TYPE_STR, False, ""),
+            "subtitle": _p(["subtitle", "sub", "tagline"], TYPE_STR, False, ""),
+            "width": _p(["width", "w"], TYPE_INT, False, 1920),
+            "height": _p(["height", "h"], TYPE_INT, False, 1080),
+            "fps": _p(["fps", "frame_rate"], TYPE_INT, False, 30),
+            "duration": _p(["duration", "seconds", "sec"], TYPE_INT, False, 4),
+            "transition": _p(["transition", "fade"], TYPE_STR, False, "0.4"),
+            "audio": _p(["audio", "bgm", "music", "soundtrack"], TYPE_PATH, False),
+            "voiceover": _p(["voiceover", "narration", "voice_text"], TYPE_STR, False, ""),
+            "voice": _p(["voice", "speaker"], TYPE_STR, False, "zh-CN-XiaoxiaoNeural"),
+            "rate": _p(["rate", "speed"], TYPE_STR, False, "+0%"),
+            "theme": _p(["theme", "style"], TYPE_STR, False, "light"),
+        },
+    },
+    "ai_video": {
+        "usage": '{"prompt":"一只鲸鱼娘在雨夜的城市街头回头，电影感","output":"D:\\\\资料\\\\ai.mp4","duration":5}',
+        "params": {
+            "output": _p(["output", "output_path", "out", "path", "file_path", "save_path"],
+                         TYPE_PATH, True),
+            "prompt": _p(["prompt", "text", "description", "content"], TYPE_STR, True),
+            "model": _p(["model", "model_id"], TYPE_STR, False, "seedance_2.5"),
+            "ratio": _p(["ratio", "aspect"], TYPE_STR, False, "16:9"),
+            "resolution": _p(["resolution", "quality"], TYPE_STR, False, "720p"),
+            "duration": _p(["duration", "seconds", "sec"], TYPE_INT, False, 5),
+            "max_credits": _p(["max_credits", "credit_ceiling", "credits"], TYPE_INT, False, 60),
+            "title": _p(["title", "name"], TYPE_STR, False, "DeepBuddy AI 视频"),
+        },
+    },
+    "text_to_speech": {
+        "usage": '{"text":"欢迎使用 DeepBuddy","output":"D:\\\\资料\\\\配音.mp3"}',
+        "params": {
+            "output": _p(["output", "output_path", "out", "path", "file_path", "save_path"],
+                         TYPE_PATH, True),
+            "text": _p(["text", "content", "body"], TYPE_STR, True),
+            "voice": _p(["voice", "speaker"], TYPE_STR, False, "zh-CN-XiaoxiaoNeural"),
+            "rate": _p(["rate", "speed"], TYPE_STR, False, "+0%"),
+        },
+    },
+    # ---------------- 浏览器 ----------------
+    "browser_open": {
+        "usage": '{"url":"https://www.baidu.com"}',
+        "params": {
+            "url": _p(URL_ALIASES + ["address", "site"], TYPE_STR, True),
+            "timeout": _p(["timeout", "seconds"], TYPE_INT, False, 30),
+        },
+    },
+    "browser_click": {
+        "usage": '{"selector":"#kw"}  或  {"text":"登录"}',
+        "params": {
+            "selector": _p(["selector", "css", "xpath", "locator"], TYPE_STR, False, ""),
+            "text": _p(["text", "label", "contains"], TYPE_STR, False, ""),
+            "timeout": _p(["timeout", "seconds"], TYPE_INT, False, 15),
+        },
+    },
+    "browser_type": {
+        "usage": '{"selector":"#kw","text":"DeepBuddy","enter":true}',
+        "params": {
+            "text": _p(["text", "content", "value"], TYPE_STR, True),
+            "selector": _p(["selector", "css", "xpath", "locator"], TYPE_STR, False, ""),
+            "enter": _p(["enter", "submit"], TYPE_BOOL, False, False),
+            "clear": _p(["clear", "replace"], TYPE_BOOL, False, False),
+            "timeout": _p(["timeout", "seconds"], TYPE_INT, False, 15),
+        },
+    },
+    "browser_extract": {
+        "usage": '{"selector":"body","max_chars":6000}',
+        "params": {
+            "selector": _p(["selector", "css", "xpath", "locator"], TYPE_STR, False, ""),
+            "max_chars": _p(["max_chars", "limit", "chars"], TYPE_INT, False, 6000),
+        },
+    },
+    "browser_screenshot": {
+        "usage": '{"path":"D:\\\\资料\\\\网页.png","full_page":false}',
+        "params": {
+            "path": _p(PATH_ALIASES, TYPE_PATH, False),
+            "full_page": _p(["full_page", "full", "all"], TYPE_BOOL, False, False),
+        },
+    },
+    "browser_scroll": {
+        "usage": '{"dy":600}',
+        "params": {
+            "dy": _p(["dy", "y", "amount"], TYPE_INT, False, 600),
+            "dx": _p(["dx", "x"], TYPE_INT, False, 0),
+        },
+    },
+    "browser_press": {
+        "usage": '{"key":"Enter"}',
+        "params": {"key": _p(["key", "keys"], TYPE_STR, True)},
+    },
+    "browser_back": {"usage": "{}", "params": {}},
+    "browser_forward": {"usage": "{}", "params": {}},
+    "browser_tabs": {"usage": "{}", "params": {}},
+    "browser_switch_tab": {
+        "usage": '{"index":0}',
+        "params": {"index": _p(["index", "tab", "n"], TYPE_INT, False, 0)},
+    },
+    "browser_wait": {
+        "usage": '{"seconds":2}',
+        "params": {
+            "selector": _p(["selector", "css", "xpath"], TYPE_STR, False, ""),
+            "seconds": _p(["seconds", "sec", "wait"], TYPE_INT, False, 2),
+        },
+    },
+    "browser_close": {"usage": "{}", "params": {}},
+    # ---------------- 电脑接管 ----------------
+    "computer_screen": {"usage": "{}", "params": {}},
+    "computer_screenshot": {
+        "usage": '{"path":"D:\\\\资料\\\\桌面.png"}',
+        "params": {"path": _p(PATH_ALIASES, TYPE_PATH, False)},
+    },
+    "computer_windows": {"usage": "{}", "params": {}},
+    "computer_activate": {
+        "usage": '{"title":"记事本"}',
+        "params": {"title": _p(["title", "name", "window"], TYPE_STR, True)},
+    },
+    "computer_click": {
+        "usage": '{"x":100,"y":200,"clicks":1,"button":"left"}',
+        "params": {
+            "x": _p(["x", "left"], TYPE_INT, True),
+            "y": _p(["y", "top"], TYPE_INT, True),
+            "clicks": _p(["clicks", "count"], TYPE_INT, False, 1),
+            "button": _p(["button", "mouse"], TYPE_STR, False, "left"),
+        },
+    },
+    "computer_move": {
+        "usage": '{"x":100,"y":200}',
+        "params": {
+            "x": _p(["x", "left"], TYPE_INT, True),
+            "y": _p(["y", "top"], TYPE_INT, True),
+        },
+    },
+    "computer_type": {
+        "usage": '{"text":"你好，DeepBuddy"}',
+        "params": {
+            "text": _p(["text", "content", "value"], TYPE_STR, True),
+            "method": _p(["method", "mode"], TYPE_STR, False, "paste"),
+        },
+    },
+    "computer_hotkey": {
+        "usage": '{"keys":["ctrl","s"]}  或  {"keys":"ctrl+s"}',
+        "params": {"keys": _p(["keys", "key", "shortcut"], TYPE_LIST, True)},
+    },
+    "computer_press": {
+        "usage": '{"key":"enter"}',
+        "params": {"key": _p(["key", "keys"], TYPE_STR, True)},
+    },
+    "computer_scroll": {
+        "usage": '{"amount":3}',
+        "params": {"amount": _p(["amount", "clicks", "delta"], TYPE_INT, False, 3)},
+    },
+    "computer_open": {
+        "usage": '{"app":"notepad"}  或  {"path":"D:\\\\资料"}',
+        "params": {
+            "app": _p(["app", "application", "name", "target", "path", "file"], TYPE_STR, True),
+        },
+    },
+    "computer_wait": {
+        "usage": '{"seconds":1}',
+        "params": {"seconds": _p(["seconds", "sec", "wait"], TYPE_INT, False, 1)},
+    },
+    "computer_clipboard": {
+        "usage": '{"text":"要复制的内容"}  或  {} 读取剪贴板',
+        "params": {"text": _p(["text", "content", "value"], TYPE_STR, False)},
+    },
 }
 
 
