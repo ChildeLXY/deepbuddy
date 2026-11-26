@@ -105,7 +105,11 @@ def main():
         check(p["ggufs"][0]["active"] is False, "未运行时没有 active")
         check(any(m["id"] == "qwen2.5:7b" and m["ctx"] == 20480 for m in p["models"]),
               "面板里能看到每个模型的上下文")
-        check(p["presets"] == [8192, 16384, 32768, 65536, 131072], "上下文预设齐全")
+        check(p["presets"] == db.CTX_PRESETS, "上下文预设齐全")
+        check(p["ctx_limits"] == {"min": 512, "native": 262144,
+                                  "max": 1010000}, "面板给出 256k 原生 / 1M 实验边界")
+        check("hardware" in p and "ctx_estimate" in p,
+              "面板带显卡矩阵与 KV 估算")
         check(p["exe_candidates"] or p["exe"], "面板给出 llama-server 路径候选")
         ci = api.context_info("qwen2.5:7b")
         check(ci.get("ok") is True and ci.get("window") == 20480,
@@ -129,6 +133,13 @@ def main():
               "Ollama 模型不需要重启")
         check(api.set_model_ctx("m", 100).get("ok") is False, "上下文太小被拒")
         check(api.set_model_ctx("", 8192).get("ok") is False, "缺模型名被拒")
+        r = api.set_model_ctx(gguf + "#cpp", 262144)
+        check(r.get("ok") is True and r.get("n_ctx") == 262144,
+              "256k 原生上限可以保存")
+        r = api.set_model_ctx(gguf + "#cpp", 1010000)
+        check(r.get("ok") is True and r.get("n_ctx") == 1010000,
+              "1M 实验值可以保存")
+        check("KV" in str(r.get("warning") or ""), "1M 保存时带显存/KV 警告")
     finally:
         db._llama_status = real_status
 
@@ -201,7 +212,9 @@ def main():
     check(db.start_llama(gguf, mmproj=os.path.join(tmp, "no-mmproj.gguf")).get("ok") is False,
           "视觉投影不存在时不启动")
     check(db.start_llama(gguf, n_ctx=100).get("ok") is False, "上下文太小不启动")
-    check(db.start_llama(gguf, n_ctx=999999).get("ok") is False, "上下文太大不启动")
+    check(db.start_llama(gguf, n_ctx=1010001).get("ok") is False, "上下文太大不启动")
+    check(db._ctx_estimate(65536, ["--cache-type-k", "q8_0"])["kv_mb"] == 672,
+          "q8 64k KV 估算基准")
     db._llama_status = lambda: {"running": True, "owned": False, "model": "x",
                                 "n_ctx": 8192}
     try:
@@ -210,6 +223,75 @@ def main():
               "端口被外部进程占用时明确拒绝")
     finally:
         db._llama_status = real_status2
+
+    print("\nG. 1M 实验边界与显卡矩阵")
+    qwen = os.path.join(model_dir, "Qwen3.6-35B-A3B-demo.gguf")
+    with open(qwen, "wb") as f:
+        f.write(b"GGUF" + b"\0" * 64)
+    real_hw = db._gpu_inventory
+    real_status3 = db._llama_status
+    real_popen2 = db.subprocess.Popen
+    started2 = {}
+
+    class FakeProc2(object):
+        pid = 7654
+        returncode = None
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+    state = {"up": False}
+
+    def fake_status2():
+        if not state["up"]:
+            return {"running": False, "owned": False, "model": "", "n_ctx": 0}
+        return {"running": True, "owned": True, "model": qwen, "n_ctx": 1010000}
+
+    def fake_popen2(cmd, **kw):
+        started2["cmd"] = list(cmd)
+        state["up"] = True
+        return FakeProc2()
+
+    try:
+        db._llama_status = fake_status2
+        db._gpu_inventory = lambda: {
+            "available": True, "count": 1,
+            "gpus": [{"index": 0, "name": "8G", "total_mb": 8188,
+                      "free_mb": 3000}],
+            "total_mb": 8188, "free_mb": 3000, "names": ["8G"]}
+        r = db.start_llama(qwen, n_ctx=1010000, exe=sys.executable,
+                           mmproj=proj)
+        check(r.get("ok") is False and "显存" in str(r.get("error")),
+              "8GB 显卡上 1M 被显存检查拒绝")
+
+        db._gpu_inventory = lambda: {
+            "available": True, "count": 2,
+            "gpus": [{"index": 0, "name": "A", "total_mb": 24576, "free_mb": 15000},
+                     {"index": 1, "name": "B", "total_mb": 24576, "free_mb": 15000}],
+            "total_mb": 49152, "free_mb": 30000, "names": ["A", "B"]}
+        db.subprocess.Popen = fake_popen2
+        state["up"] = False
+        r = db.start_llama(qwen, n_ctx=1010000, exe=sys.executable,
+                           mmproj=proj)
+        check(r.get("ok") is True, "双卡 30GB 空闲时 1M 可以启动")
+        cmd = started2.get("cmd") or []
+        check("-c" in cmd and "1010000" in cmd, "1M 上下文写进 -c")
+        check("--rope-scaling" in cmd and "yarn" in cmd, "自动补 YaRN")
+        check("--rope-scale" in cmd and "4" in cmd, "YaRN 倍数 4x")
+        check("--yarn-orig-ctx" in cmd and "262144" in cmd,
+              "YaRN 原始窗口 262144")
+        check("KV" in str(r.get("warning") or ""), "1M 启动带 KV/显存提示")
+        db._LLAMA_PROC = None
+    finally:
+        db._gpu_inventory = real_hw
+        db._llama_status = real_status3
+        db.subprocess.Popen = real_popen2
 
     print("\n================================")
     print("模型与上下文测试：通过 %d，失败 %d" % (_passed, _failed))

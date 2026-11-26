@@ -52,7 +52,7 @@ def set_model_window(model, tokens):
         n = int(tokens or 0)
     except Exception:
         return False
-    if not key or n < 512 or n > 262144:
+    if not key or n < 512 or n > 1010000:
         return False
     _WINDOWS_OVERRIDE[key] = n
     return True

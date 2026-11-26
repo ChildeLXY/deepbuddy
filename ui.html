@@ -556,6 +556,8 @@
     border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:12px;outline:none}
   .mm-row select:focus,.mm-row input:focus{border-color:var(--accent)}
   .mm-hint{font-size:10.5px;color:var(--faint);line-height:1.55;margin:-3px 0 9px 96px}
+  .mm-hint.warn{color:var(--warn)}
+  .mm-hint.err{color:var(--err)}
   .mm-presets{display:flex;gap:5px;flex-wrap:wrap;margin:2px 0 8px 96px}
   .mm-presets button{font-size:10.5px;padding:3px 8px;border-radius:7px;border:1px solid var(--border);
     background:var(--surface);color:var(--text2);cursor:pointer}
@@ -798,9 +800,11 @@
         <div class="mm-hint">纯文本模型选“不加载”；视觉模型要选配套 mmproj，否则只能当文本模型用。</div>
         <div class="mm-row">
           <label>上下文</label>
-          <input id="mmCtx" type="number" min="512" max="131072" step="1024" value="32768">
+          <input id="mmCtx" type="number" min="512" max="1010000" step="1024" value="32768"
+                 oninput="mmUpdateCtxHint()">
         </div>
         <div class="mm-presets" id="mmPresets"></div>
+        <div class="mm-hint" id="mmCtxHint"></div>
         <div class="mm-row">
           <label>llama-server</label>
           <input id="mmExe" placeholder="llama-server.exe 的完整路径">
@@ -1745,15 +1749,18 @@ async function refreshModelPanel(){
     else if(lastProj && (p.mmprojs||[]).some(x=>x.path===lastProj)) mp.value=lastProj;
     const box=$('mmPresets'); box.innerHTML='';
     (p.presets||[]).forEach(n=>{
-      const b=document.createElement('button'); b.textContent=(n/1024)+'k';
-      b.onclick=()=>{ $('mmCtx').value=n; }; box.appendChild(b);
+      const b=document.createElement('button');
+      b.textContent=(n>=1000000?'1M 实验':(n/1024)+'k');
+      b.title=n>=1000000?'实验性 1M：需 YaRN 与足够显存':'设置 '+n+' tokens';
+      b.onclick=()=>{ $('mmCtx').value=n; mmUpdateCtxHint(); }; box.appendChild(b);
     });
+    mmUpdateCtxHint();
     const tb=$('mmModels'); tb.innerHTML='';
     (p.models||[]).forEach(m=>{
       const tr=document.createElement('tr');
       const tag=m.kind==='cpp'?'llama.cpp':(m.kind==='cloud'?'云端':'Ollama');
       tr.innerHTML='<td class="mid">'+esc(m.id)+'<span class="mm-tag">'+tag+'</span></td>'+
-        '<td><input type="number" min="512" max="262144" step="1024" value="'+esc(m.ctx)+'"></td>'+
+        '<td><input type="number" min="512" max="1010000" step="1024" value="'+esc(m.ctx)+'"></td>'+
         '<td><button>保存</button></td>';
       tr.querySelector('button').onclick=()=>mmSaveCtx(m.id,tr.querySelector('input'));
       tb.appendChild(tr);
@@ -1767,6 +1774,46 @@ function mmPickGguf(){
   const gg=$('mmGguf'); if(!gg) return;
   const opt=gg.options[gg.selectedIndex];
   if(opt && opt.dataset && opt.dataset.ctx) $('mmCtx').value=opt.dataset.ctx;
+  mmUpdateCtxHint();
+}
+
+function mmGB(mb){
+  return (Number(mb||0)/1024).toFixed(1)+' GB';
+}
+
+function mmUpdateCtxHint(){
+  const hint=$('mmCtxHint'); if(!hint) return;
+  const p=_mmData||{};
+  const lim=p.ctx_limits||{min:512,native:262144,max:1010000};
+  const base=p.ctx_estimate||{kv_mb:672,required_mb:2208,cache_type:'q8_0',kv_in_ram:false};
+  const n=parseInt(($('mmCtx')||{}).value||'0',10)||0;
+  const hw=p.hardware||{};
+  const kv=Math.round((base.kv_mb||672)*(n/65536));
+  const need=kv+1536;
+  const parts=[];
+  if(n<lim.min||n>lim.max){ hint.className='mm-hint err';
+    hint.textContent='上下文要在 '+lim.min+'–'+lim.max+' 之间'; return; }
+  parts.push('预计 KV '+mmGB(kv)+'（'+((base.cache_type||'q8_0'))+'，线性估算）');
+  if(hw.count){
+    if(hw.count===1){
+      parts.push((hw.gpus[0].name||'显卡')+' · 总显存 '+mmGB(hw.total_mb)+' · 空闲 '+mmGB(hw.free_mb));
+    }else{
+      parts.push('显卡矩阵 '+hw.count+' 张 · 总显存 '+mmGB(hw.total_mb)+' · 空闲 '+mmGB(hw.free_mb));
+    }
+  }else{
+    parts.push('未检测到 nvidia-smi，无法预检显存');
+  }
+  if(n>lim.native){
+    parts.push('超过原生 262,144：实验性长上下文，需 YaRN，质量可能下降');
+  }
+  if(base.kv_in_ram){
+    parts.push('KV 已配置在内存（--no-kv-offload），显存压力较小但速度会慢');
+  }else if(hw.count && hw.free_mb<need){
+    parts.push('当前空闲显存低于估算需求 '+mmGB(need)+'，直接启动可能失败');
+  }
+  hint.className='mm-hint'+(n>lim.native||(!base.kv_in_ram&&hw.count&&hw.free_mb<need)?' warn':'');
+  if(n>lim.native && !base.kv_in_ram && hw.count && hw.free_mb<need) hint.className='mm-hint err';
+  hint.textContent=parts.join('；');
 }
 
 function openModelPanel(){
@@ -1789,7 +1836,7 @@ async function mmStart(){
   const mmproj=$('mmProj').value||'';
   const msg=$('mmMsg');
   if(!path){ msg.textContent='先选一个 .gguf 模型文件'; return; }
-  if(!(ctx>=512&&ctx<=131072)){ msg.textContent='上下文要 512–131072 之间'; return; }
+  if(!(ctx>=512&&ctx<=1010000)){ msg.textContent='上下文要 512–1010000 之间'; return; }
   $('mmStart').disabled=true; $('mmStop').disabled=true;
   msg.textContent='启动中…';
   try{
@@ -1826,7 +1873,8 @@ async function mmSaveCtx(model, input){
     const r=await window.pywebview.api.set_model_ctx(model,n);
     if(!r.ok){ msg.textContent=r.error||'保存失败'; return; }
     msg.textContent='已保存 '+model.replace(/#(cpp|cloud)$/,'')+' 上下文 '+n+
-      (r.need_restart?'（该模型正在 llama.cpp 里跑，重启后生效）':'');
+      (r.need_restart?'（该模型正在 llama.cpp 里跑，重启后生效）':'')+
+      (r.warning?' · '+r.warning:'');
   }catch(e){ msg.textContent='保存失败：'+e; }
 }
 

@@ -709,7 +709,7 @@ def _ctx_for_model(model):
     if key in contexts:
         try:
             n = int(contexts[key])
-            if 512 <= n <= 262144:
+            if 512 <= n <= CTX_MAX:
                 return n
         except Exception:
             pass
@@ -718,7 +718,7 @@ def _ctx_for_model(model):
         if bare in contexts:
             try:
                 n = int(contexts[bare])
-                if 512 <= n <= 262144:
+                if 512 <= n <= CTX_MAX:
                     return n
             except Exception:
                 pass
@@ -730,6 +730,149 @@ def _apply_model_ctx(model):
         ctx_budget.set_model_window(model, _ctx_for_model(model))
     except Exception:
         pass
+
+
+# 上下文边界：Qwen3.6 原生 262,144；YaRN 实验上限 1,010,000。
+# 不把 1M 当默认：8GB 显卡连 KV 都放不下，必须按用户硬件放行。
+CTX_MIN = 512
+CTX_NATIVE = 262144
+CTX_MAX = 1010000
+CTX_PRESETS = [8192, 16384, 32768, 65536, 131072, 262144, CTX_MAX]
+
+# 64k q8 KV 实测约 672 MiB；用这个基准做线性估算，只用于启动前预警。
+KV_Q8_64K_MB = 672.0
+CTX_OVERHEAD_MB = 1536.0
+
+
+def _gpu_inventory():
+    """列出显卡矩阵：单卡、多卡、无 nvidia-smi 都返回可读结构。"""
+    empty = {"available": False, "count": 0, "gpus": [],
+             "total_mb": 0, "free_mb": 0, "names": []}
+    exe = shutil.which("nvidia-smi") or "nvidia-smi"
+    try:
+        out = subprocess.run(
+            [exe, "--query-gpu=index,name,memory.total,memory.free",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=8,
+            creationflags=(0x08000000 if os.name == "nt" else 0))
+    except Exception:
+        return empty
+    if out.returncode != 0:
+        return empty
+    gpus = []
+    for line in (out.stdout or "").splitlines():
+        parts = [x.strip() for x in line.split(",", 3)]
+        if len(parts) < 4:
+            continue
+        try:
+            idx = int(parts[0])
+            total = int(float(parts[2]))
+            free = int(float(parts[3]))
+        except Exception:
+            continue
+        gpus.append({"index": idx, "name": parts[1],
+                     "total_mb": total, "free_mb": free})
+    if not gpus:
+        return empty
+    return {"available": True, "count": len(gpus), "gpus": gpus,
+            "total_mb": sum(g["total_mb"] for g in gpus),
+            "free_mb": sum(g["free_mb"] for g in gpus),
+            "names": [g["name"] for g in gpus]}
+
+
+def _extra_list(extra):
+    if isinstance(extra, str):
+        try:
+            extra = shlex.split(extra, posix=False)
+        except Exception:
+            extra = extra.split()
+    return [str(x) for x in (extra or []) if str(x).strip()]
+
+
+def _cache_type(extra):
+    """从额外参数里读 KV 类型；没写就按 llama.cpp 默认 f16 算。"""
+    args = _extra_list(extra)
+    val = ""
+    for i, a in enumerate(args):
+        if a in ("--cache-type-k", "-ctk", "--cache-type-v", "-ctv"):
+            if i + 1 < len(args):
+                val = args[i + 1].lower()
+        elif a.startswith("--cache-type-k=") or a.startswith("--cache-type-v="):
+            val = a.split("=", 1)[1].lower()
+    return val or "f16"
+
+
+def _kv_factor(extra):
+    ct = _cache_type(extra)
+    if ct in ("f32",):
+        return 4.0
+    if ct in ("f16", "bf16"):
+        return 2.0
+    if ct.startswith("q4") or ct.startswith("iq4"):
+        return 0.5
+    if ct.startswith("q5"):
+        return 0.625
+    if ct.startswith("q8") or ct.startswith("f8"):
+        return 1.0
+    return 2.0
+
+
+def _ctx_estimate(n_ctx, extra=None):
+    """按 q8/64k 基准线性估算 KV 与启动所需显存（含模型余量）。"""
+    n = max(1, int(n_ctx or 0))
+    kv_mb = KV_Q8_64K_MB * (n / 65536.0) * _kv_factor(extra)
+    need_mb = kv_mb + CTX_OVERHEAD_MB
+    return {"tokens": n, "kv_mb": int(round(kv_mb)),
+            "required_mb": int(round(need_mb)),
+            "cache_type": _cache_type(extra),
+            "kv_in_ram": _kv_in_ram(extra)}
+
+
+def _kv_in_ram(extra):
+    args = _extra_list(extra)
+    return any(a in ("--no-kv-offload", "-nkvo") for a in args)
+
+
+def _is_qwen36(path):
+    name = os.path.basename(str(path or "")).lower()
+    return ("qwen3.6" in name or "qwen3_6" in name or "qwen3-6" in name)
+
+
+def _has_yarn(extra):
+    args = _extra_list(extra)
+    return any(a == "--rope-scaling" or a.startswith("--rope-scaling=") for a in args)
+
+
+def _prepare_long_context(path, n, extra):
+    """1M 只给明确支持 YaRN 的模型；Qwen3.6 自动补 4x YaRN。
+
+    返回 (ok, reason)。extra 是列表，会被原地追加。
+    """
+    if n <= CTX_NATIVE:
+        return True, ""
+    if _has_yarn(extra):
+        return True, ""
+    if not _is_qwen36(path):
+        return False, ("上下文超过原生 262,144，需要模型支持 YaRN。"
+                       "请在额外参数里配置 --rope-scaling yarn 与 --rope-scale，"
+                       "或改用原生支持长上下文的模型。")
+    extra += ["--rope-scaling", "yarn", "--rope-scale", "4",
+              "--yarn-orig-ctx", "262144"]
+    return True, ""
+
+
+def _ctx_notice(n, extra=None, hw=None):
+    est = _ctx_estimate(n, extra)
+    hw = hw or _gpu_inventory()
+    parts = ["预计 KV %d MB" % est["kv_mb"]]
+    if hw.get("count"):
+        parts.append("显卡 %d 张 / 总显存 %.1f GB / 空闲 %.1f GB" % (
+            hw["count"], hw["total_mb"] / 1024.0, hw["free_mb"] / 1024.0))
+    if n > CTX_NATIVE:
+        parts.append("超过原生 262,144，需 YaRN，长上下文质量可能下降")
+    if not est["kv_in_ram"] and hw.get("count") and hw["free_mb"] < est["required_mb"]:
+        parts.append("当前空闲显存低于估算需求 %d MB" % est["required_mb"])
+    return "；".join(parts)
 
 
 def start_llama(model_path, n_ctx=32768, exe=None, mmproj=None):
@@ -750,8 +893,8 @@ def start_llama(model_path, n_ctx=32768, exe=None, mmproj=None):
         n = int(n_ctx or 0)
     except Exception:
         n = 0
-    if not (512 <= n <= 131072):
-        return {"ok": False, "error": "上下文要 512–131072 之间"}
+    if not (CTX_MIN <= n <= CTX_MAX):
+        return {"ok": False, "error": "上下文要 %s–%s 之间" % (CTX_MIN, CTX_MAX)}
     status = _llama_status()
     if status.get("running"):
         if status.get("owned"):
@@ -777,6 +920,19 @@ def start_llama(model_path, n_ctx=32768, exe=None, mmproj=None):
             extra.append("--jinja")
         if proj and "--mmproj" not in extra:
             cmd += ["--mmproj", proj]
+        long_ok, long_reason = _prepare_long_context(path, n, extra)
+        if not long_ok:
+            return {"ok": False, "error": long_reason}
+        est = _ctx_estimate(n, extra)
+        hw = _gpu_inventory()
+        if (n > CTX_NATIVE and not est["kv_in_ram"] and hw.get("count")
+                and hw["free_mb"] < est["required_mb"]):
+            return {"ok": False, "error":
+                    "上下文 %s 需要约 %.1f GB KV（估算），当前显卡矩阵空闲 %.1f GB"
+                    "（%d 张卡），不足。请降低上下文、改 q4 KV，或换更多显存。"
+                    % (n, est["kv_mb"] / 1024.0, hw["free_mb"] / 1024.0,
+                       hw["count"])}
+        notice = _ctx_notice(n, extra, hw)
         cmd += extra
         log = _llama_log_path()
         try:
@@ -816,7 +972,7 @@ def start_llama(model_path, n_ctx=32768, exe=None, mmproj=None):
             return {"ok": False, "error": "llama-server 启动后立刻退出（退出码 %s）。\n%s"
                                           % (proc.returncode, tail[-500:])}
         return {"ok": True, "starting": not up, "pid": proc.pid,
-                "model": path, "n_ctx": n,
+                "model": path, "n_ctx": n, "warning": notice,
                 "status": _llama_status()}
 
 
@@ -3984,9 +4140,13 @@ class Api:
             rows.append({"id": mid, "kind": kind, "ctx": _ctx_for_model(mid)})
         for mid in cloud_models():
             rows.append({"id": mid, "kind": "cloud", "ctx": _ctx_for_model(mid)})
+        extra = _extra_list(_llama_cfg().get("extra_args"))
         return {"llama": st, "ggufs": ggufs, "models": rows,
                 "mmprojs": _scan_mmproj(),
-                "presets": [8192, 16384, 32768, 65536, 131072],
+                "presets": CTX_PRESETS,
+                "ctx_limits": {"min": CTX_MIN, "native": CTX_NATIVE, "max": CTX_MAX},
+                "ctx_estimate": _ctx_estimate(65536, extra),
+                "hardware": _gpu_inventory(),
                 "model_dirs": cfg.get("model_dirs") or [r"D:\models"],
                 "exe": _llama_exe(),
                 "exe_candidates": [p for p in LLAMA_EXE_CANDIDATES if os.path.isfile(p)],
@@ -4002,8 +4162,8 @@ class Api:
             n = int(n_ctx or 0)
         except Exception:
             return {"ok": False, "error": "上下文必须是整数"}
-        if not (512 <= n <= 262144):
-            return {"ok": False, "error": "上下文要 512–262144 之间"}
+        if not (CTX_MIN <= n <= CTX_MAX):
+            return {"ok": False, "error": "上下文要 %s–%s 之间" % (CTX_MIN, CTX_MAX)}
         cfg = _load_cfg()
         contexts = cfg.get("model_contexts")
         contexts = dict(contexts) if isinstance(contexts, dict) else {}
@@ -4015,7 +4175,11 @@ class Api:
         need_restart = bool(st.get("running") and st.get("owned")
                             and str(st.get("model") or "").replace("/", "\\").lower()
                             == model.replace(CPP_SUFFIX, "").replace("/", "\\").lower())
-        return {"ok": True, "model": model, "n_ctx": n, "need_restart": need_restart}
+        warning = ""
+        if n > CTX_NATIVE:
+            warning = _ctx_notice(n, _llama_cfg().get("extra_args"))
+        return {"ok": True, "model": model, "n_ctx": n,
+                "need_restart": need_restart, "warning": warning}
 
     def set_llama_exe(self, path=None):
         path = str(path or "").strip()
