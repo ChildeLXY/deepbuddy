@@ -11,6 +11,7 @@ DeepBuddy · 统一 agent 循环（架构 P4）
 模型与工具全部可注入，测试用 mock，不依赖真实后端。
 """
 
+import itertools
 import json
 
 import ctx_budget  # 同目录：token 预算 + 工具对安全裁剪 + 结果剪枝
@@ -44,7 +45,7 @@ def extract_json(text):
 
 
 class AgentConfig(object):
-    def __init__(self, model, max_steps=15, mode="act",
+    def __init__(self, model, max_steps=0, mode="act",
                  system_prompt="", expert_prompt="", temperature=0.2,
                  protocol="json"):
         self.model = model
@@ -97,7 +98,9 @@ class AgentLoop(object):
         bad_json = 0
         reps = ctx_budget.RepeatTracker(threshold=2)
 
-        for step in range(1, self.cfg.max_steps + 1):
+        limit = self.cfg.max_steps if self.cfg.max_steps > 0 else 0
+        steps = range(1, limit + 1) if limit > 0 else itertools.count(1)
+        for step in steps:
             if cancel():
                 self._emit("cancel", text="已停止")
                 return {"status": "cancelled", "answer": ""}
@@ -188,7 +191,8 @@ class AgentLoop(object):
             messages.append({"role": "user",
                              "content": "【工具 %s 的执行结果】\n%s" % (tool, note_body)})
 
-        self._emit("error", text="达到最大步数 %d，任务中止。" % self.cfg.max_steps)
+        if limit > 0:
+            self._emit("error", text="达到最大步数 %d，任务中止。" % limit)
         return {"status": "error", "answer": ""}
 
     def _dispatch(self, tool, args):

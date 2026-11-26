@@ -12,6 +12,7 @@ import concurrent.futures
 import fnmatch
 import glob
 import io
+import itertools
 import os
 import pathlib
 import re
@@ -91,7 +92,9 @@ DFY_CLOUD_CONFIG = os.path.join(DFY_DIR, "cloud_config.json")
 # 默认用非思考型指令模型：deepseek-r1 是推理模型，Ollama 0.40.x 里 think=false 不生效，
 # 思维链会吃光输出额度导致 JSON 被截断，且每步要 40~60s，不适合多步 agent 循环。
 DEFAULT_MODEL = r"D:\models\qwen36\Qwen3.6-35B-A3B-Q3_K_M.gguf#cpp"
-MAX_STEPS = 15
+# 0 = 不限制 agent 步数；可在 config.json 的 "agent_max_steps" 覆盖。
+# 之前固定 15 步，复杂长任务（多文件、逐页 PPT、网页流程）很容易被截断。
+MAX_STEPS = 0
 # 单步模型调用的重试次数（指数退避 2/4/8 秒）。0.40.x 云端限流 429 常见，
 # 只重试一次会让高峰期长任务直接死掉。
 MAX_API_RETRY = 3
@@ -3375,6 +3378,28 @@ def _exec_batch(tid, batch, mode, pol):
         return list(ex.map(work, batch))
 
 
+def _step_limit_now():
+    """本次任务允许的最多步数；0 表示不限制。
+
+    config.json 的 "agent_max_steps" 可覆盖默认值（正整数才有效）。
+    """
+    try:
+        raw = _load_cfg().get("agent_max_steps", MAX_STEPS)
+        n = int(raw)
+    except Exception:
+        n = MAX_STEPS
+    return n if n > 0 else 0
+
+
+def _step_numbers(limit):
+    """有限上限用 range，0 用无限计数，保持 for/continue 语义不变。"""
+    return range(1, limit + 1) if limit > 0 else itertools.count(1)
+
+
+def _step_label(step, limit):
+    return ("第 %d/%d 步" % (step, limit)) if limit > 0 else ("第 %d 步" % step)
+
+
 def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
     """原生工具调用主循环（P0-2）。
 
@@ -3391,7 +3416,8 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
     bad = 0
     fake_finish = 0
 
-    for step in range(1, MAX_STEPS + 1):
+    limit = _step_limit_now()
+    for step in _step_numbers(limit):
         if cancel.is_set():
             _emit(tid, "cancel", text="已停止")
             return
@@ -3399,8 +3425,8 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
             _emit(tid, "error", text="任务已运行超过 %d 分钟，为防止无人值守时空转，已暂停。"
                   "可以发「继续」接着做。" % (TASK_TIMEOUT // 60))
             return
-        _emit(tid, "status", text="第 %d/%d 步：思考中…%s" % (
-            step, MAX_STEPS, _ctx_label(messages, model)))
+        _emit(tid, "status", text="%s：思考中…%s" % (
+            _step_label(step, limit), _ctx_label(messages, model)))
         # schema 也占 prompt，先从预算里扣掉，否则裁完仍可能撞窗口
         budget = max(2000, ctx_budget.ctx_budget(model) - reserve)
         try:
@@ -3571,7 +3597,8 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
             _emit(tid, "final", text=fin)
             return
 
-    _emit(tid, "error", text="已达到最大步数（%d 步），任务暂停。可以发「继续」接着做。" % MAX_STEPS)
+    if limit > 0:
+        _emit(tid, "error", text="已达到最大步数（%d 步），任务暂停。可以发「继续」接着做。" % limit)
 
 
 class _LoopRouter(object):
@@ -3623,7 +3650,7 @@ def _run_loop_engine(tid, user_text, model, mode, pol, cancel, deadline, ex):
     system_prompt = (SYSTEM_PROMPT_FC + ex["prompt"] + _MODE_PROMPTS_FC.get(mode, "")
                      + _system_context() + sandbox_policy.render_context(pol))
     cfg = agent_loop.AgentConfig(
-        model, max_steps=MAX_STEPS,
+        model, max_steps=_step_limit_now(),
         mode={"agent": "act"}.get(mode, mode),
         system_prompt=system_prompt, protocol="native")
 
@@ -3712,7 +3739,8 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
         if proto == "native":
             _run_native_loop(tid, messages, model, mode, pol, cancel, deadline)
             return
-        for step in range(1, MAX_STEPS + 1):
+        limit = _step_limit_now()
+        for step in _step_numbers(limit):
             if cancel.is_set():
                 _emit(tid, "cancel", text="已停止")
                 break
@@ -3720,8 +3748,8 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
                 _emit(tid, "error", text="任务已运行超过 %d 分钟，为防止无人值守时空转，已暂停。"
                       "可以发「继续」接着做。" % (TASK_TIMEOUT // 60))
                 break
-            _emit(tid, "status", text="第 %d/%d 步：思考中…%s" % (
-                step, MAX_STEPS, _ctx_label(messages, model)))
+            _emit(tid, "status", text="%s：思考中…%s" % (
+                _step_label(step, limit), _ctx_label(messages, model)))
             fp = _family_params(model)
             try:
                 # AutoClaw 的 API retries：瞬时错误（超时/连接重置/限流 429）指数退避重试。
@@ -3835,7 +3863,8 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
                          "若还有章节没写完，直接用 append_docx 继续补，不要重写整个文档。")
             messages.append({"role": "user", "content": note})
         else:
-            _emit(tid, "error", text="已达到最大步数（%d 步），任务暂停。可以发「继续」接着做。" % MAX_STEPS)
+            if limit > 0:
+                _emit(tid, "error", text="已达到最大步数（%d 步），任务暂停。可以发「继续」接着做。" % limit)
     except TaskCancelled:
         _emit(tid, "cancel", text="已停止")
     except Exception as e:

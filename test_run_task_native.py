@@ -224,6 +224,20 @@ def main():
     check(db.ctx_budget.count_tokens(hist) > db.ctx_budget.count_tokens(trimmed),
           "确实裁掉了内容")
 
+    print("J. 步数上限解除：连续 20 次工具调用仍能收尾")
+    old_limit = db._step_limit_now
+    db._step_limit_now = lambda: 0
+    try:
+        script = Script(
+            [native("", [call("t%d" % i, "list_dir", {"path": DOCS})]) for i in range(20)]
+            + [native("", [call("f1", "finish", {"answer": "20 步之后收尾"})])])
+        tid = run(script)
+        check(len(script.requests) == 21, "20 个工具步 + finish = 21 次模型调用")
+        check(events(tid, "final"), "超过原 15 步后仍能正常收尾")
+        check(not events(tid, "error"), "没有触达最大步数错误")
+    finally:
+        db._step_limit_now = old_limit
+
     print("\n================================")
     if FAIL:
         print("原生工具调用端到端测试：失败 %d 项" % len(FAIL))

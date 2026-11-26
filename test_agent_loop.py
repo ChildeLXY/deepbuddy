@@ -156,6 +156,15 @@ def test_cancel_and_maxsteps():
     check(r2["status"] == "error", "达到最大步数中止")
 
 
+def test_unlimited_steps():
+    # 0 = 不限制：连续 20 次工具调用后仍能继续，而不是在第 15 步被截断
+    reg = MockRegistry(["list_dir"])
+    router = MockRouter([J("list_dir")] * 20 + [J("finish", {"answer": "长任务完成"})])
+    r = AgentLoop(reg, router, cfg(max_steps=0)).run("x")
+    check(r["status"] == "done" and r["answer"] == "长任务完成", "0 步上限不截断")
+    check(len(reg.calls) == 20, "连续执行 20 个工具步骤")
+
+
 if __name__ == "__main__":
     test_extract()
     test_finish_direct()
@@ -164,6 +173,7 @@ if __name__ == "__main__":
     test_ask_mode_and_unknown()
     test_plan_and_check()
     test_cancel_and_maxsteps()
+    test_unlimited_steps()
     print("\n================================")
     print("Agent 循环测试：通过 %d，失败 %d" % (_passed, _failed))
     print("================================")
