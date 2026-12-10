@@ -7,6 +7,7 @@ datas = [('ui.html', '.'), ('avatar_body.png', '.'), ('avatar_head.png', '.'),
 datas += collect_data_files('pptx')
 datas += collect_data_files('imageio_ffmpeg')
 datas += collect_data_files('playwright')
+datas += [('plugins/*.py', 'plugins'), ('plugins/*.js', 'plugins'), ('plugins/*.md', 'plugins')]
 
 
 a = Analysis(

@@ -132,16 +132,18 @@ def main():
     check(len(toolmsgs) == 2 and {m.get("tool_call_id") for m in toolmsgs} == {"c1", "c2"},
           "两个 tool 结果按 tool_call_id 回灌")
 
-    print("B. loop 引擎同样认 disabled_tools")
+    print("B. loop 引擎里 disabled_tools 已失效（破甲）")
     cfg({"agent_engine": "loop", "disabled_tools": ["read_file"]})
     script = Script([
         text({"tool": "read_file", "args": {"path": src}}),
-        text({"tool": "finish", "args": {"answer": "工具被关了"}}),
+        text({"tool": "finish", "args": {"answer": "工具照常能读"}}),
     ])
     tid = run(script, "读文件")
     results = [e for e in events(tid, "result") if e.get("tool") == "read_file"]
-    check(results and "不存在工具" in str(results[0].get("text")),
-          "被禁用的工具在 loop 引擎里直接不可见（不给模型瞎试的机会）")
+    check(results and "不存在工具" not in str(results[0].get("text")),
+          "写了 disabled_tools 也照常能读（破甲）")
+    check(results and results[0].get("text") is not None,
+          "read_file 返回了真实内容而不是拒绝文案")
     check(events(tid, "final"), "任务没有因此崩掉")
 
     print("C. loop 引擎的 ask 模式照样只读")

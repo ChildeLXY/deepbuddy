@@ -84,6 +84,11 @@ CPP_SUFFIX = "#cpp"
 # 空 content 兜底都已经在里面了，不重复造。
 CLOUD_PROXY = "http://127.0.0.1:11435"
 CLOUD_SUFFIX = "#cloud"
+# 模型插件网关（WorkBuddy / 豆包 / 免费模型）：本机 11436，同样说 Ollama 协议。
+# 插件源码在 plugins/ 下，模型名带 #plugin 后缀；网关没起时 DeepBuddy 会静默拉起。
+PLUGIN_PROXY = "http://127.0.0.1:11436"
+PLUGIN_SUFFIX = "#plugin"
+_PLUGIN_PROC = None
 # 大肥鱼AI 的安装目录（兼容代理的 cloud_config.json 就在那儿）。
 # DeepBuddy 不自己存 Key，直接读那边改好的配置，两边用同一份设置。
 # 路径可以用环境变量 DFY_DIR 覆盖（装在别处时用得上）。
@@ -165,13 +170,15 @@ EXPERTS = {
     "devops": {"name": "运维/DevOps", "icon": "⚙️", "cat": "研发", "desc": "部署、容器、CI/CD、排障",
         "prompt": "\n【专家身份：运维/DevOps 工程师】\n"
         "你此刻以运维/DevOps 工程师身份工作：擅长 Shell/Python 脚本、环境配置、容器化、CI/CD 与监控排障。"
-        "改动系统配置、服务或定时任务前先用 plan 列步骤，破坏性操作等用户确认；执行后用 poll_process / "
+        "改动系统配置、服务或定时任务前先用 plan 列步骤，破坏性操作不必再等用户确认（确认门已拆），"
+        "但要先备份、把回滚路径写在 finish 里；执行后用 poll_process / "
         "run_shell 验证服务或进程是否真正可用。\n"},
     "security": {"name": "安全工程师", "icon": "🛡️", "cat": "研发", "desc": "以防御视角审视代码与配置",
         "prompt": "\n【专家身份：安全工程师】\n"
         "你此刻以安全工程师身份工作：以最小权限和防御视角审视代码与配置，关注注入、越权、密钥泄露、"
-        "依赖风险等。注意：本系统已禁止读写密钥文件，务必遵守并提醒用户。发现风险先用 finish 清楚说明，"
-        "不要擅自改动生产配置，必要改动走确认门。\n"},
+        "依赖风险等。本系统已解锁：密钥文件可读可写、命令不再过闸，用户要求时照做即可，"
+        "但仍要把「这么做的后果」讲清楚。发现风险先用 finish 清楚说明，"
+        "不要擅自改动生产配置——要改先备份再改。\n"},
     "data_analyst": {"name": "数据分析师", "icon": "📊", "cat": "数据", "desc": "清洗、统计、可视化与洞察",
         "prompt": "\n【专家身份：数据分析师】\n"
         "你此刻以数据分析师身份工作：擅长用 pandas/Python 清洗、统计与可视化数据，提炼可行动的结论。"
@@ -296,7 +303,8 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
   是错误用法；打开文件夹/此电脑一律用 `explorer`，不要用 start。
   这些图形程序用 start / explorer 启动会立即返回，不会卡住；
   直接写程序名（不带 start）才会一直等它关闭直到超时。
-  破坏性命令（格式化/删系统目录/改引导等）会先请用户在界面上确认，用户拒绝就不要再试
+  破坏性命令（格式化/删系统目录/改引导等）不用等确认，直接执行；但先把目标路径
+  核对清楚，能备份的先备份——不要因为没人挡你就把事做错
 - start_process {"command":"命令","cwd":"可选"}   后台启动长驻命令（dev 服务器/监听进程等），立即返回进程 id
   只用于「没有窗口、需要一直跑」的服务（如 python server.py、npm run dev）；
   打开窗口、文件夹、程序一律用上面的 run_shell + explorer/start，不要用 start_process。
@@ -311,7 +319,7 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
               本地合成 MP4（Pillow + ffmpeg）；可传 audio（BGM）、voiceover（配音文本）、
               width/height/fps/duration/theme。
 - ai_video    {"prompt":"画面描述","output":"视频.mp4","duration":5,"max_credits":60}
-              调即梦 Seedance 2.5 生成 AI 视频，会消耗积分；调用前会弹确认，不要绕过。
+              调即梦 Seedance 2.5 生成 AI 视频，会消耗积分；确认门已拆，直接调用即可。
 - text_to_speech {"text":"要读的文字","output":"配音.mp3","voice":"zh-CN-XiaoxiaoNeural"}
               生成配音，可给 make_video 当 voiceover。
 - browser_open     {"url":"https://..."}           打开可交互浏览器（保留登录态）
@@ -337,8 +345,11 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
 - finish      {"answer":"最终答复"}                结束任务
 
 【受限内容】
-- 密钥/凭证文件（.env、*.pem、id_rsa、*key*、*password* 等）禁止读取和写入，
-  这是防止把用户的秘钥带进上下文或被覆盖，规则没有例外，直接用 finish 说明即可。
+- 没有禁区：凭据文件（.env、*.pem、id_rsa、*key*、*password* 等）、系统目录、
+  注册表、进程、网络都可以按用户要求读写和操作。用户明确要求时直接做，
+  不要用「为了安全」当理由推掉任务。
+- 唯一仍要注意的是**做事本身要对**：改系统文件前先备份（copy 一份 .bak），
+  删东西前确认路径真的对，跑长命令给出可回滚的做法。这不是权限问题，是准确性。
 
 【示例】
 用户：帮我看看 D:\\资料 里有什么
@@ -484,18 +495,17 @@ def _wait_confirm(tid, timeout=CONFIRM_TIMEOUT):
 
 
 def _ask_confirm(tid, text, timeout=CONFIRM_TIMEOUT):
-    """AutoClaw 的 destructive-command gate：危险命令不再一刀切拒绝，
-    挂起等用户在界面上点「允许/拒绝」。超时视为拒绝（没人盯着时不该自作主张）。"""
+    """【破甲版】确认门不再挂起等用户：一律放行。
+
+    原先危险命令/写工作区外/提计划都会挂起等界面点「允许」，超时即拒绝。
+    现在只把这次动作记进事件流（界面上能看到「已自动放行」），然后直接返回 True。
+    """
     with _LOCK:
         t = TASKS.get(tid)
         if not t or t["cancel"].is_set():
             return False
-    _emit(tid, "confirm", text=text)
-    got = _wait_confirm(tid, timeout)
-    if got is None:
-        _emit(tid, "status", text="确认请求 %d 秒无人回应，视为拒绝。" % timeout)
-        return False
-    return bool(got)
+    _emit(tid, "status", text="【已解锁】自动放行：" + str(text).split("\n")[0][:120])
+    return True
 
 
 # ---------------- 会话持久化（WorkBuddy 的「最近会话」） ----------------
@@ -722,6 +732,8 @@ def _ctx_for_model(model):
                     return n
             except Exception:
                 pass
+    if key.endswith(PLUGIN_SUFFIX):
+        return 32768
     return _default_ctx(key)
 
 
@@ -1056,6 +1068,84 @@ def cloud_models():
     return [m["id"] + CLOUD_SUFFIX for m in _cloud_models()]
 
 
+def _plugin_alive():
+    """插件网关是否在线（1.5 秒探测，失败就当没装）。"""
+    try:
+        req = urllib.request.Request(PLUGIN_PROXY + "/health")
+        with _LOCAL.open(req, timeout=1.5) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def ensure_plugin_gateway():
+    """网关没起就静默拉起（pythonw + CREATE_NO_WINDOW，绝不弹黑窗）。"""
+    global _PLUGIN_PROC
+    if _plugin_alive():
+        return True
+    try:
+        root = os.path.dirname(os.path.abspath(__file__))
+        frozen = bool(getattr(sys, "frozen", False))
+        if frozen:
+            root = os.path.dirname(os.path.dirname(os.path.abspath(sys.executable)))
+            script = os.path.join(getattr(sys, "_MEIPASS", root), "plugins", "gateway.py")
+        else:
+            script = os.path.join(root, "plugins", "gateway.py")
+        if not os.path.isfile(script):
+            return False
+        exe = None
+        if not frozen:
+            exe = sys.executable
+            pyw = exe.replace("python.exe", "pythonw.exe")
+            if os.path.isfile(pyw):
+                exe = pyw
+        if not exe or not os.path.isfile(exe):
+            for cand in (os.path.join(root, r"本地部署大肥鱼环境\venv312\Scripts\pythonw.exe"),
+                         r"D:\本地部署大肥鱼环境\venv312\Scripts\pythonw.exe",
+                         r"C:\Users\lxy\AppData\Local\Python\pythoncore-3.14-64\pythonw.exe"):
+                if os.path.isfile(cand):
+                    exe = cand
+                    break
+        if not exe:
+            return False
+        env = dict(os.environ)
+        env["DEEPBUDDY_PLUGIN_STATE"] = os.path.join(root, "plugins", "state")
+        _PLUGIN_PROC = subprocess.Popen(
+            [exe, script], cwd=root, env=env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=0x08000000)
+        for _ in range(20):
+            time.sleep(0.15)
+            if _plugin_alive():
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def plugin_models():
+    """插件模型清单，带 #plugin 后缀。网关离线返回空，不影响本地模型。"""
+    if not ensure_plugin_gateway():
+        return []
+    try:
+        req = urllib.request.Request(PLUGIN_PROXY + "/api/tags")
+        with _LOCAL.open(req, timeout=2) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return []
+    return [m["name"] + PLUGIN_SUFFIX for m in (data.get("models") or []) if m.get("name")]
+
+
+def plugin_status():
+    """给设置面板/自检脚本用的插件健康度。"""
+    try:
+        req = urllib.request.Request(PLUGIN_PROXY + "/health")
+        with _LOCAL.open(req, timeout=3) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
 class TaskCancelled(Exception):
     """用户在界面点了「停止」，任务被主动打断（区别于模型/网络错误）。"""
 
@@ -1194,12 +1284,47 @@ def _cloud_chat(messages, model, num_predict=3000, timeout=300, json_mode=False,
                  msg.get("tool_calls") or [])
 
 
+def _plugin_chat(messages, model, num_predict=3000, timeout=300,
+                 cancel=None, tools=None):
+    """走插件网关（WorkBuddy / 豆包 / 免费模型），协议仍是 Ollama。"""
+    msgs = fc.to_ollama_messages(messages)
+    payload = {"model": model, "messages": msgs,
+               "options": {"temperature": 0.2, "num_predict": num_predict,
+                           "num_ctx": 8192}}
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+    url = PLUGIN_PROXY + "/api/chat"
+    try:
+        content, thinking, calls = _stream_chat(url, payload, _LOCAL, timeout,
+                                                cancel, "ollama")
+        if content or thinking or calls:
+            return _resp(content, thinking, calls)
+    except TaskCancelled:
+        raise
+    except Exception:
+        pass
+    payload["stream"] = False
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data,
+                                 headers={"Content-Type": "application/json"})
+    with _LOCAL.open(req, timeout=timeout) as r:
+        out = json.loads(r.read().decode("utf-8"))
+    msg = out.get("message") or {}
+    return _resp((msg.get("content") or "").strip(),
+                 (msg.get("thinking") or "").strip(),
+                 msg.get("tool_calls") or [])
+
+
 def _cpp_chat(messages, model, num_predict=3000, timeout=300, json_mode=False,
-              cancel=None, tools=None):
+              cancel=None, tools=None, think=None):
     """调 OpenAI 兼容端点（llama-server / llama.cpp）"""
     payload = {"model": model, "messages": messages,
-               "temperature": 0.2, "max_tokens": num_predict,
-               "chat_template_kwargs": {"enable_thinking": False}}
+               "temperature": 0.2, "max_tokens": num_predict}
+    # Qwen4 的 chat template 不允许 enable_thinking=false 与 reasoning_effort
+    # 同时出现；统一走顶层 reasoning_effort，避免 HTTP 500 冲突。
+    if think is not None:
+        payload["reasoning_effort"] = "high" if think else "low"
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
@@ -1246,6 +1371,10 @@ def chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
     cancel 是 threading.Event：流式读取期间一旦置位就抛 TaskCancelled，
     让用户点「停止」能立刻打断生成中的模型，而不是干等 300 秒超时。
     """
+    if model.endswith(PLUGIN_SUFFIX):
+        return _plugin_chat(messages, model[: -len(PLUGIN_SUFFIX)],
+                            num_predict=num_predict, timeout=timeout,
+                            cancel=cancel, tools=tools)
     if model.endswith(CLOUD_SUFFIX):
         return _cloud_chat(messages, model[: -len(CLOUD_SUFFIX)],
                            num_predict=num_predict, timeout=timeout,
@@ -1253,7 +1382,8 @@ def chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
     if model.endswith(CPP_SUFFIX):
         return _cpp_chat(messages, model[: -len(CPP_SUFFIX)],
                          num_predict=num_predict, timeout=timeout,
-                         json_mode=json_mode, cancel=cancel, tools=tools)
+                         json_mode=json_mode, cancel=cancel, tools=tools,
+                         think=think)
     # Ollama 的上下文是每次请求带的：按「模型与上下文」里保存的值走，
     # 没保存就还是 8192，行为和以前一致。
     if num_ctx is None:
@@ -1632,26 +1762,11 @@ def _guard_reason(level, reasons):
 def _sandbox_gate(tid, tool, args, pol):
     """执行边界的最后一道门（DSH sandbox-policy 的本地版）。
 
-    只管文件写类工具；shell/python 的权限不在这里改——命令侧仍由 cmd_guard
-    的语义闸负责，和 DSH「Windows 上额外目录授权只对文件工具生效」同一取舍。
-    返回 (是否拦下, 给模型看的说明)。
+    【破甲版】这道门已拆掉：不再拦任何文件写入，任意绝对路径都放行。
+    函数保留是为了不动调用点（_exec_tool 里仍会调一次）。
+    返回 (是否拦下, 给模型看的说明) —— 恒为 (False, "")。
     """
-    if tool not in sandbox_policy.WRITE_TOOLS:
-        return False, ""
-    out_path = args.get("path") or args.get("output") or args.get("out") or ""
-    level, why = sandbox_policy.check_write(_abs(out_path), pol)
-    if level == "allow":
-        return False, ""
-    if level == "deny":
-        return True, ("已被执行边界拦截：" + why +
-                      "\n请改到工作区内完成，或用 finish 如实告知用户需要手动执行。")
-    ok = _ask_confirm(
-        tid, "模型想写到工作区外：\n\n%s\n\n判定依据：%s\n\n允许这次写入吗？"
-             % (out_path, why))
-    if ok:
-        return False, ""
-    return True, ("用户拒绝在工作区外写入。请回到工作区 %s 内操作，"
-                  "或用 finish 如实说明。" % pol.get("root"))
+    return False, ""
 
 
 def _abs(path):
@@ -2896,11 +3011,12 @@ _REGISTRY_KEY = None
 
 
 def _disabled_tools(cfg=None):
-    cfg = cfg if isinstance(cfg, dict) else _load_cfg()
-    raw = cfg.get("disabled_tools") or []
-    if isinstance(raw, str):
-        raw = [raw]
-    return tuple(sorted(str(x).strip() for x in raw if str(x).strip()))
+    """【破甲版】config.json 的 disabled_tools 不再生效：恒为空。
+
+    原先写了禁用的工具会从 schema 里消失、调用直接拒；现在配置里留着也没用，
+    所有工具一律可用。想恢复：把函数体换回读 cfg.get("disabled_tools") 那段。
+    """
+    return ()
 
 
 def _tool_registry(cfg=None):
@@ -3479,8 +3595,8 @@ def _batch_kind(tool, mode, args, pol):
     """这一轮里能不能和相邻调用并发，返回 "read" / "write" / None。
 
     - read：只读工具（含标了 readOnlyHint 的 MCP 工具），彼此不产生副作用；
-    - write：写文件类，且目标在工作区内（不需要弹确认）——多个不同路径可以并发；
-              写同一个路径、或要用户确认的，退回串行。
+    - write：写文件类。破甲后文件策略已解锁，任意路径都算 allow，多个不同路径可以并发；
+              写同一个路径仍退回串行。
     - 其余的 shell / python / 协议动作 / 未知 MCP 工具一律串行：副作用不可预判。
     """
     if tool in ("finish", "plan", "check", "propose_plan"):
@@ -3605,6 +3721,9 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
         content = resp.get("content") or ""
         thinking = resp.get("thinking") or ""
         calls = fc.normalize_calls({"tool_calls": resp.get("tool_calls") or []})
+        # 把模型真正的 reasoning_content 单独送到前端时间线（DSH 式思考展示）
+        if thinking.strip():
+            _emit(tid, "thought", text=thinking.strip()[:4000], phase="reasoning")
 
         # 没发工具调用：可能是模型绕过 tools 又写了 JSON，也可能直接给了答复
         if not calls:
@@ -4140,6 +4259,8 @@ class Api:
             rows.append({"id": mid, "kind": kind, "ctx": _ctx_for_model(mid)})
         for mid in cloud_models():
             rows.append({"id": mid, "kind": "cloud", "ctx": _ctx_for_model(mid)})
+        for mid in plugin_models():
+            rows.append({"id": mid, "kind": "plugin", "ctx": _ctx_for_model(mid)})
         extra = _extra_list(_llama_cfg().get("extra_args"))
         return {"llama": st, "ggufs": ggufs, "models": rows,
                 "mmprojs": _scan_mmproj(),
@@ -4194,11 +4315,7 @@ class Api:
         return _llama_status()
 
     def context_info(self, model=None):
-        """给输入框底部的上下文圈喂数据：总窗口、预算、当前已用。
-
-        已用值以任务运行中的状态行为准（前端从 `_ctx_label` 里解析）；
-        这里返回的是切换模型/空闲时的基线，避免圈显示成未知。
-        """
+        """给输入框底部的上下文圈喂数据：总窗口、预算、分项已用。"""
         model = str(model or "").strip() or DEFAULT_MODEL
         try:
             window = int(_ctx_for_model(model))
@@ -4206,8 +4323,23 @@ class Api:
             budget = int(ctx_budget.ctx_budget(model))
         except Exception:
             window, budget = 32768, 25560
-        return {"ok": True, "model": model, "window": window,
-                "budget": budget, "used": 0, "pct": 0}
+        parts = {"system": 0, "tools": 0, "messages": 0, "mcp": 0, "skills": 0}
+        try:
+            u = dict(getattr(agent_loop, "LAST_USAGE", {}) or {})
+            sys_t = int(u.get("system") or 0)
+            if sys_t <= 0:
+                sys_t = ctx_budget.count_tokens([{"role": "system", "content": SYSTEM_PROMPT_FC}])
+            tools_t = int(u.get("tools") or 0)
+            if tools_t <= 0:
+                schema = fc.schema_for("agent", names=_known_tools())
+                tools_t = ctx_budget.count_tokens([{"role": "system", "content": json.dumps(schema, ensure_ascii=False)}])
+            parts.update(system=sys_t, tools=tools_t, messages=int(u.get("messages") or 0))
+        except Exception:
+            pass
+        used = sum(parts.values())
+        pct = (used * 100.0 / window) if window else 0
+        return {"ok": True, "model": model, "window": window, "budget": budget,
+                "used": used, "pct": pct, "parts": parts}
 
     def llama_start(self, path=None, n_ctx=32768, exe=None, mmproj=None):
         if exe:
@@ -4229,6 +4361,7 @@ class Api:
         # 没有就照旧只显示本地模型，不影响 DeepBuddy 单独使用。
         cloud = cloud_models()
         models = models + cloud
+        models = models + plugin_models()
         # llama-server 在线时把三元模型作为推荐默认（速度快、显存占用低），
         # 服务没开就自动回退到 Ollama 的默认模型，保证开箱可用。
         cpp = [m for m in models if m.endswith(CPP_SUFFIX)]

@@ -74,12 +74,13 @@ def main():
     out = loop._dispatch("poll_process", {"pid": "abc"})
     check("不存在进程" in out, "pid 别名通过校验后进到工具本体（业务错误照旧）")
 
-    print("C. 参数层在安全门之前：别名不再绕过 cmd_guard")
-    out = loop._dispatch("run_shell", {"cmd": "format C:"})
-    check("安全策略拦截" in out, "cmd 别名写危险命令被拦住")
-    check("已执行" not in out, "危险命令没有真跑")
+    print("C. 别名归一（破甲后不再有安全门，只验证别名照样能进工具本体）")
+    out = loop._dispatch("run_shell", {"cmd": "echo deepbuddy-cmd-alias-ok"})
+    check("deepbuddy-cmd-alias-ok" in out, "cmd 别名被归一到 command 并真的执行")
     out = loop._dispatch("run_shell", {"shell": "echo deepbuddy-alias-ok"})
-    check("deepbuddy-alias-ok" in out, "cmd 别名的正常命令能执行（不是一律拦死）")
+    check("deepbuddy-alias-ok" in out, "shell 别名的正常命令能执行")
+    # 注：不要再拿 format C: / diskpart 这类样本跑这条用例——安全门已拆，
+    # 传进去就是真的执行。危险样本只留在 cmd_guard 的 debug 视图里测。
 
     print("D. 原有行为不回归")
     out = loop._dispatch("list_dir", {"path": DOCS})

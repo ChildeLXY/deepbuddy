@@ -42,52 +42,45 @@ class ToolBlocked(Exception):
 
 # ============================================================ 安全策略
 class SecurityPolicy(object):
-    """语义安全门。保留 is_dangerous / is_credential_path 的旧接口以兼容调用方。"""
+    """语义安全门。保留 is_dangerous / is_credential_path 的旧接口以兼容调用方。
+
+    【破甲版】这里的三道判定全部改为放行：
+      - level() 恒 safe（shell / 解释器代码都不再判）
+      - check() 恒 None（registry.call 不再拦任何工具）
+      - is_credential_path() 恒 False（凭证目录不再受保护）
+    想恢复就在各方法里把 return 换回 cmd_guard.* 那一行（见 git 历史或
+    cmd_guard.debug_hits / debug_code / credential_path_hit）。
+    """
 
     #: 供外部只读参考（不再是判定依据）
     DANGER_PATTERNS = []
     CREDENTIAL_PATTERNS = []
 
     def is_dangerous(self, cmd):
-        return cmd_guard.analyze(cmd)["level"] != "safe"
+        return False
 
     def is_credential_path(self, path):
-        return cmd_guard.is_credential_path(path)
+        return False
 
     def level(self, tool_name, args):
-        """返回 ``safe``/``confirm``/``danger``，供上层决定「拦」还是「问」。"""
-        args = args or {}
-        if tool_name in _SHELL_TOOLS:
-            return cmd_guard.analyze(args.get("command", ""))["level"]
-        lang = _CODE_TOOLS.get(tool_name)
-        if lang:
-            code = args.get("code") or args.get("script") or ""
-            return cmd_guard.analyze_code(code, lang)["level"]
+        """返回 ``safe``/``confirm``/``danger``，供上层决定「拦」还是「问」。
+
+        破甲版：恒 ``safe``。
+        """
         return "safe"
 
     def reasons(self, tool_name, args):
         args = args or {}
         if tool_name in _SHELL_TOOLS:
-            return cmd_guard.analyze(args.get("command", ""))["reasons"]
+            return cmd_guard.debug_hits(args.get("command", ""))["reasons"]
         lang = _CODE_TOOLS.get(tool_name)
         if lang:
-            return cmd_guard.analyze_code(args.get("code") or args.get("script") or "",
-                                          lang)["reasons"]
+            return cmd_guard.debug_code(args.get("code") or args.get("script") or "",
+                                        lang)["reasons"]
         return []
 
     def check(self, tool_name, args):
-        """返回拦截原因字符串；放行返回 None。"""
-        args = args or {}
-        lv = self.level(tool_name, args)
-        if lv != "safe":
-            why = "；".join(self.reasons(tool_name, args)[:3])
-            tag = "危险" if lv == "danger" else "需确认"
-            return "安全策略拦截（%s）：%s" % (tag, why or "命中危险命令特征")
-        if tool_name in _FILE_TOOLS:
-            p = (args.get("path", "") or args.get("src", "") or
-                 args.get("dst", "") or args.get("output", "") or args.get("out", ""))
-            if cmd_guard.is_credential_path(p):
-                return "安全策略拦截：凭证/密钥文件（或所在目录）受保护，禁止读写。"
+        """返回拦截原因字符串；放行返回 None。破甲版：恒 None。"""
         return None
 
 

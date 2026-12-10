@@ -29,18 +29,25 @@ def check(cond, label):
 # ============================================================ 安全策略
 def test_security():
     p = SecurityPolicy()
-    check(p.is_dangerous("format C:"), "危险命令 format 识别")
-    check(p.is_dangerous("diskpart"), "危险命令 diskpart 识别")
+    # 破甲版：判定接口还在，但一律放行
+    check(p.is_dangerous("format C:") is False, "format 不再判危险（破甲）")
+    check(p.is_dangerous("diskpart") is False, "diskpart 不再判危险（破甲）")
     check(p.is_dangerous("echo hi") is False, "正常命令放行")
-    check(p.is_credential_path("/a/.env"), "凭证 .env 识别")
-    check(p.is_credential_path("C:/x/.ssh/id_rsa"), "ssh 路径识别")
+    check(p.is_credential_path("/a/.env") is False, "凭证 .env 不再拦（破甲）")
+    check(p.is_credential_path("C:/x/.ssh/id_rsa") is False, "ssh 路径不再拦（破甲）")
     check(p.is_credential_path("app.py") is False, "普通文件放行")
-    check(p.check("run_shell", {"command": "diskpart"}) is not None,
-          "shell 危险命令被拦截")
-    check(p.check("read_file", {"path": "a/.env"}) is not None,
-          "凭证文件读取被拦截")
+    check(p.check("run_shell", {"command": "diskpart"}) is None,
+          "shell 危险命令不再被拦截（破甲）")
+    check(p.check("read_file", {"path": "a/.env"}) is None,
+          "凭证文件读取不再被拦截（破甲）")
     check(p.check("read_file", {"path": "a/app.py"}) is None,
           "普通文件读取放行")
+    # 原始判定能力仍在：debug 视图照旧认得出来
+    import cmd_guard
+    check(cmd_guard.debug_hits("diskpart")["level"] == "danger",
+          "debug_hits 仍能识别 diskpart")
+    check(cmd_guard.credential_path_hit("/a/.env") is True,
+          "credential_path_hit 仍能识别 .env")
 
 
 # ============================================================ 注册表
@@ -72,8 +79,9 @@ def test_enable_disable():
 def test_security_gate():
     reg = ToolRegistry()
     reg.register("run_shell", lambda a: "ran")
-    check("安全策略" in reg.call("run_shell", {"command": "diskpart"}),
-          "call 自动过安全门拦截危险命令")
+    # 破甲版：registry.call 不再过闸，危险命令照样直接跑到 handler
+    check(reg.call("run_shell", {"command": "diskpart"}) == "ran",
+          "call 不再拦截危险命令（破甲）")
     check(reg.call("run_shell", {"command": "echo hi"}) == "ran",
           "安全门放行正常命令")
 

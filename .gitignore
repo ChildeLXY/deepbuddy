@@ -46,3 +46,9 @@ desktop.ini
 
 # ---------- 6. WebView2 运行时浏览器 profile（缓存/Cookie，68MB 不入库）----------
 wv2_profile/
+
+# ---------- 7. PyInstaller 分次构建目录（每个 130MB+，不入库）----------
+build_plugin*/
+
+# ---------- 8. 插件运行时状态（Edge profile / 缓存）----------
+plugins/state/

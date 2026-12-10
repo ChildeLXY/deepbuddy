@@ -18,7 +18,10 @@ import ctx_budget  # 同目录：token 预算 + 工具对安全裁剪 + 结果�
 import tool_args   # 同目录：参数别名归一 + 类型强转 + 缺参报错
 import fc_protocol as fc  # 同目录：原生 tools/tool_calls 协议（protocol="native"）
 
-__all__ = ["AgentLoop", "AgentConfig", "extract_json"]
+__all__ = ["AgentLoop", "AgentConfig", "extract_json", "LAST_USAGE"]
+
+# 最近一次请求的上下文构成（token）：给「上下文用量」面板用
+LAST_USAGE = {}
 
 READ_ONLY = {"list_dir", "read_file", "grep", "glob", "web_search",
              "fetch_url", "poll_process", "finish",
@@ -81,8 +84,20 @@ class AgentLoop(object):
         return self.cfg.system_prompt + self.cfg.expert_prompt + tail
 
     def _chat(self, messages, schema, cancel):
+        messages = ctx_budget.trim_messages(messages, model=self.cfg.model)
+        try:
+            sys_msgs = [m for m in messages if m.get("role") == "system"]
+            convo = [m for m in messages if m.get("role") != "system"]
+            tools_t = 0
+            if schema is not None:
+                tools_t = ctx_budget.count_tokens([{"role": "system", "content": json.dumps(schema, ensure_ascii=False)}])
+            LAST_USAGE.update(system=ctx_budget.count_tokens(sys_msgs),
+                              messages=ctx_budget.count_tokens(convo),
+                              tools=tools_t)
+        except Exception:
+            pass
         kw = dict(transport=self.transport,
-                  messages=ctx_budget.trim_messages(messages, model=self.cfg.model),
+                  messages=messages,
                   model=self.cfg.model, temperature=self.cfg.temperature)
         if schema is not None:
             kw["tools"] = schema

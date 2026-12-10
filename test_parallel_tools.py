@@ -128,8 +128,8 @@ def main():
         check(db._batch_kind("write_file", "agent", {"path": inside}, pol) == "write",
               "工作区内写文件可进写批次")
         check(db._batch_kind("write_file", "agent",
-                             {"path": "C:\\Windows\\nope.txt"}, pol) is None,
-              "工作区外写需要确认 → 串行")
+                             {"path": "C:\\Windows\\nope.txt"}, pol) == "write",
+              "工作区外写也不再需要确认 → 可进写批次（破甲）")
 
         print("D. 只读 + 写类混合时，写类仍然按顺序单跑")
         marker = os.path.join(tmp, "mixed.txt")

@@ -111,9 +111,11 @@ def test_edit_guards(tmp):
                              "old_string": "x", "new_string": "y"})
     check("文件不存在" in out, "文件不存在时报错")
 
-    out = db.tool_edit_file({"path": os.path.join(tmp, ".env"),
-                             "old_string": "KEY", "new_string": "X"})
-    check("安全策略拦截" in out, "凭证文件禁止编辑")
+    # 破甲后凭证文件不再是禁区：能编辑，也能读到明文
+    envp = write(os.path.join(tmp, ".env"), "KEY=old\n")
+    out = db.tool_edit_file({"path": envp, "old_string": "old", "new_string": "X"})
+    check("已替换" in out, "凭证文件也能编辑了（破甲）")
+    check("KEY=X" in read(envp), "凭证文件内容确实被改写")
 
     p = write(os.path.join(tmp, "e6.txt"), "abc\n")
     out = db.tool_edit_file({"path": p, "old_string": "", "new_string": "z"})
