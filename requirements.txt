@@ -1,0 +1,31 @@
+# DeepBuddy 运行依赖
+# 验证环境：Windows 10/11 + Python 3.12
+# 安装：python -m pip install -r requirements.txt
+# 浏览器自动化首次还需：python -m playwright install chromium
+
+# --- GUI 外壳（Edge WebView2，Win10/11 自带运行时）---
+pywebview>=6.2
+
+# --- 浏览器自动化 ---
+playwright>=1.45
+
+# --- 桌面键鼠 / 窗口 / 剪贴板 ---
+PyAutoGUI>=0.9.54
+PyGetWindow>=0.0.9
+pyperclip>=1.8
+
+# --- 语音合成（TTS）---
+edge-tts>=7.0
+
+# --- Office 文档 ---
+python-docx>=1.1
+python-pptx>=1.0
+
+# --- 图像 / 视频 / 截图 ---
+pillow>=10.0
+numpy>=1.26
+mss>=9.0
+imageio-ffmpeg>=0.5
+
+# --- 证书 ---
+certifi>=2024.0

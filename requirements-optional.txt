@@ -1,0 +1,4 @@
+# 仅素材生成脚本需要（avatar_cut.py / avatar2_cut.py 抠图），运行主程序不需要
+# 安装：python -m pip install -r requirements-optional.txt
+scipy>=1.11
+rembg>=2.0

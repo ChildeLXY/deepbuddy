@@ -1,0 +1,27 @@
+{
+  "theme": "light",
+  "ollama": "http://localhost:11434",
+  "llama_cpp": {
+    "exe": "C:\\llama-cpp\\llama-server.exe",
+    "last_model": "",
+    "last_ctx": 32768,
+    "last_mmproj": "",
+    "n_gpu_layers": -1,
+    "extra_args": [],
+    "jinja": true
+  },
+  "model_dirs": [
+    "D:\\models"
+  ],
+  "model_contexts": {},
+  "disabled_tools": [],
+  "mcp_servers": {},
+  "scan_max_files": 20000,
+  "scan_max_file_mb": 4,
+  "scan_skip_dirs": [
+    "node_modules",
+    ".git",
+    "__pycache__",
+    ".venv"
+  ]
+}
