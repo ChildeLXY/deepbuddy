@@ -4558,6 +4558,8 @@ class Api:
                 hint = "***" if key else ""
             out.append({"id": str(p.get("id")), "name": p.get("name") or p.get("id"),
                         "base_url": p.get("base_url") or "", "models": models,
+                        "preset": str(p.get("preset") or ""),
+                        "protocol": str(p.get("protocol") or "openai"),
                         "enabled": bool(p.get("enabled", True)),
                         "has_key": bool(key), "key_hint": hint})
         return out
@@ -4608,6 +4610,8 @@ class Api:
         rec["id"] = pid
         rec["name"] = name
         rec["base_url"] = base
+        rec["preset"] = str(data.get("preset") or rec.get("preset") or "")
+        rec["protocol"] = str(data.get("protocol") or rec.get("protocol") or "openai")
         rec["enabled"] = bool(data.get("enabled", rec.get("enabled", True)))
         if key:
             rec["api_key"] = key
@@ -4688,6 +4692,38 @@ class Api:
             return {"ok": True, "msg": "连通正常，%s 已能对话" % model}
         except Exception as e:
             return {"ok": False, "error": (detail or str(e))[:300]}
+
+    def api_provider_fetch_models(self, data=None):
+        """拉取某个端点 /v1/models 的模型清单，给「添加提供商」的候选勾选用。"""
+        data = data if isinstance(data, dict) else {}
+        pid = str(data.get("id") or "").strip()
+        base = str(data.get("base_url") or "").strip()
+        key = str(data.get("api_key") or "").strip()
+        if pid and not base:
+            p = _api_provider(pid) or {}
+            base = base or str(p.get("base_url") or "")
+            key = key or str(p.get("api_key") or "")
+        if not base:
+            return {"ok": False, "error": "先填 API 地址"}
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers["Authorization"] = "Bearer " + key
+        try:
+            req = urllib.request.Request(_api_models_endpoint(base), headers=headers)
+            with _LOCAL.open(req, timeout=15) as r:
+                out = json.loads(r.read().decode("utf-8"))
+        except Exception as e:
+            return {"ok": False, "error": ("拉取模型列表失败：" + str(e))[:300]}
+        names, seen = [], set()
+        for m in (out.get("data") or []):
+            mid = m.get("id") if isinstance(m, dict) else m
+            mid = str(mid or "").strip()
+            if mid and mid not in seen:
+                seen.add(mid)
+                names.append(mid)
+        if not names:
+            return {"ok": False, "error": "端点没有返回模型列表，请手动填模型名"}
+        return {"ok": True, "models": names[:300], "count": len(names)}
 
     def guard_status(self):
         """破甲面板：把真实的执行边界摊开给人看（后端现算，不是界面上的字）。"""

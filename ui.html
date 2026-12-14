@@ -662,22 +662,97 @@
   .mm-tag{font-size:9.5px;padding:1px 6px;border-radius:5px;background:var(--card2);
     color:var(--muted);border:1px solid var(--border2);margin-left:5px}
 
-  /* ===== API 接入列表 ===== */
-  .api-list{display:flex;flex-direction:column;gap:7px;margin-bottom:11px}
-  .api-item{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:9px;
-    border:1px solid var(--border2);background:var(--surface)}
+  /* ===== API 接入 / 模型提供商（参照 DSH 的模型设置） ===== */
+  .api-intro{font-size:11px;color:var(--faint);margin:-2px 0 9px;line-height:1.6}
+  .api-list{display:flex;flex-direction:column;gap:7px;margin-bottom:9px}
+  .api-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;
+    border:1px solid var(--border2);background:var(--surface);transition:border-color .15s}
+  .api-item:hover{border-color:color-mix(in srgb,var(--accent) 35%,var(--border2))}
+  .api-av{width:26px;height:26px;border-radius:8px;flex:0 0 auto;display:flex;
+    align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;
+    background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 55%,#7a5cff));
+    box-shadow:0 1px 4px rgba(0,0,0,.18)}
   .api-item .ai-main{flex:1;min-width:0}
-  .api-item .ai-name{font-size:12px;color:var(--text);font-weight:600}
-  .api-item .ai-sub{font-size:10.5px;color:var(--faint);margin-top:2px;
+  .api-item .ai-name{font-size:12px;color:var(--text);font-weight:600;display:flex;
+    align-items:center;gap:6px;flex-wrap:wrap}
+  .api-item .ai-tag{font-size:9px;font-weight:500;padding:1px 5px;border-radius:4px;
+    background:var(--card2);border:1px solid var(--border2);color:var(--muted)}
+  .api-item .ai-sub{font-size:10.5px;color:var(--faint);margin-top:3px;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .api-item .ai-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
-  .api-item .ai-chip{font-size:9.5px;padding:1px 6px;border-radius:5px;
-    background:var(--card2);border:1px solid var(--border2);color:var(--text2)}
+  .api-item .ai-cred{display:flex;align-items:center;gap:5px;font-size:10px;
+    color:var(--muted);margin-top:4px}
+  .api-item .ai-dot{width:6px;height:6px;border-radius:50%;background:var(--err);flex:0 0 auto}
+  .api-item .ai-dot.ok{background:#3ecf6e;box-shadow:0 0 0 3px rgba(62,207,110,.13)}
+  .api-item .ai-dot.miss{background:var(--err);box-shadow:0 0 0 3px rgba(255,80,80,.10)}
   .api-item button{padding:4px 9px;border-radius:7px;border:1px solid var(--border);
     background:var(--surface);color:var(--text2);font-size:10.5px;cursor:pointer;flex:0 0 auto}
   .api-item button:hover{border-color:var(--accent);color:var(--accent)}
   .api-item button.del:hover{border-color:var(--err);color:var(--err)}
-  .api-empty{font-size:11px;color:var(--faint);padding:2px 0 8px}
+  .api-empty{font-size:10.5px;color:var(--faint);padding:8px 10px;border:1px dashed var(--border2);
+    border-radius:9px;line-height:1.6}
+  .api-addbtn{width:100%;padding:7px 10px;border-radius:9px;border:1px dashed var(--border);
+    background:transparent;color:var(--text2);font-size:11px;cursor:pointer;transition:.15s}
+  .api-addbtn:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+
+  /* 添加提供商 子弹窗 */
+  .apidlg-mask{position:fixed;inset:0;background:rgba(6,8,14,.62);backdrop-filter:blur(3px);
+    display:none;align-items:center;justify-content:center;z-index:3200}
+  .apidlg-mask.on{display:flex}
+  .apidlg{width:min(560px,92vw);max-height:min(80vh,720px);display:flex;flex-direction:column;
+    background:var(--surface);border:1px solid var(--border);border-radius:14px;
+    box-shadow:0 24px 70px rgba(0,0,0,.45);overflow:hidden}
+  .apidlg-head{display:flex;align-items:center;justify-content:space-between;padding:13px 15px;
+    border-bottom:1px solid var(--border2)}
+  .apidlg-head b{font-size:13px;color:var(--text)}
+  .apidlg-head .x{cursor:pointer;color:var(--faint);font-size:16px;line-height:1}
+  .apidlg-head .x:hover{color:var(--text)}
+  .apidlg-body{padding:14px 15px;overflow:auto;display:flex;flex-direction:column;gap:12px}
+  .apidlg-foot{padding:11px 15px;border-top:1px solid var(--border2);display:flex;
+    align-items:center;gap:8px;justify-content:flex-end}
+  .apidlg-foot .grow{flex:1}
+  .apidlg-foot button{padding:6px 14px;border-radius:8px;border:1px solid var(--border);
+    background:var(--surface);color:var(--text2);font-size:11.5px;cursor:pointer}
+  .apidlg-foot button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .apidlg-foot button:disabled{opacity:.55;cursor:default}
+  .apimode{display:flex;flex-direction:column;gap:9px;margin-top:2px}
+  .apimode-card{text-align:left;padding:12px 13px;border-radius:11px;border:1px solid var(--border2);
+    background:var(--card2);cursor:pointer;transition:.15s}
+  .apimode-card:hover{border-color:var(--accent);background:var(--accent-soft)}
+  .apimode-card b{display:block;font-size:12.5px;color:var(--text);margin-bottom:4px}
+  .apimode-card span{font-size:10.5px;color:var(--faint);line-height:1.6}
+  .apicat{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .apicat-item{text-align:left;padding:10px 11px;border-radius:10px;border:1px solid var(--border2);
+    background:var(--surface);cursor:pointer;transition:.15s}
+  .apicat-item:hover{border-color:var(--accent);background:var(--accent-soft)}
+  .apicat-item[disabled]{opacity:.5;cursor:default}
+  .apicat-item b{display:block;font-size:11.5px;color:var(--text)}
+  .apicat-item span{display:block;font-size:9.5px;color:var(--faint);margin-top:3px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .apifield{display:flex;flex-direction:column;gap:5px}
+  .apifield label{font-size:10.5px;color:var(--muted)}
+  .apifield input{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;
+    border:1px solid var(--border);background:var(--card2);color:var(--text);font-size:11.5px;outline:none}
+  .apifield input:focus{border-color:var(--accent)}
+  .apikey-wrap{position:relative;display:flex}
+  .apikey-wrap input{padding-right:58px}
+  .apikey-wrap button{position:absolute;right:6px;top:50%;transform:translateY(-50%);
+    border:0;background:transparent;color:var(--faint);font-size:10px;cursor:pointer;padding:2px 4px}
+  .apikey-wrap button:hover{color:var(--accent)}
+  .apihint{font-size:9.5px;color:var(--faint);line-height:1.6}
+  .apifetch{display:flex;align-items:center;gap:8px}
+  .apifetch button{padding:5px 10px;border-radius:7px;border:1px solid var(--border);
+    background:var(--surface);color:var(--text2);font-size:10.5px;cursor:pointer}
+  .apifetch button:hover{border-color:var(--accent);color:var(--accent)}
+  .apicands{max-height:190px;overflow:auto;border:1px solid var(--border2);border-radius:9px;
+    padding:6px 8px;display:flex;flex-direction:column;gap:2px}
+  .apicands label{display:flex;align-items:center;gap:7px;font-size:10.5px;color:var(--text2);
+    padding:3px 4px;border-radius:6px;cursor:pointer}
+  .apicands label:hover{background:var(--accent-soft)}
+  .apicands .empty{font-size:10px;color:var(--faint);padding:6px 4px}
+  .apicands .apicand-search{width:100%;box-sizing:border-box;margin-bottom:5px;padding:5px 8px;
+    border-radius:7px;border:1px solid var(--border2);background:var(--card2);
+    color:var(--text);font-size:10.5px;outline:none;position:sticky;top:0}
+  .apicands .apicand-search:focus{border-color:var(--accent)}
 
   /* ===== DSH 式思考 / 工具卡片 ===== */
   @keyframes wbStepIn{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
@@ -1209,31 +1284,11 @@
       </div>
 
       <div class="mm-section">
-        <div class="mm-title">API 接入（OpenAI 兼容，可加多个）</div>
+        <div class="mm-title">模型提供商</div>
+        <div class="api-intro">填入各提供商的 API 密钥即可使用其模型。</div>
         <div class="api-list" id="apiList"></div>
-        <div class="mm-row">
-          <label>名称</label>
-          <input id="apiName" placeholder="例如 DeepSeek 官方 / 硅基流动 / 自建中转">
-        </div>
-        <div class="mm-row">
-          <label>Base URL</label>
-          <input id="apiBase" placeholder="https://api.deepseek.com">
-        </div>
-        <div class="mm-row">
-          <label>API Key</label>
-          <input id="apiKey" type="password" autocomplete="off" placeholder="sk-…（编辑时留空表示不改）">
-        </div>
-        <div class="mm-row">
-          <label>模型名</label>
-          <input id="apiModels" placeholder="deepseek-chat, deepseek-reasoner（逗号分隔）">
-        </div>
-        <div class="mm-hint">填到 /v1 之前即可（带 /v1 也认）。保存后模型自动进顶部下拉框，标「API」；上下文在下表里逐个设。</div>
-        <div class="mm-actions">
-          <button class="primary" id="apiSaveBtn" onclick="apiSave()">保存接入</button>
-          <button id="apiTestBtn" onclick="apiTest()">测试连通</button>
-          <button id="apiNewBtn" onclick="apiReset()">新建</button>
-          <span class="mm-msg" id="apiMsg"></span>
-        </div>
+        <button class="api-addbtn" id="apiAddBtn" onclick="apiOpenAdd()">＋ 添加模型提供商</button>
+        <div class="mm-hint">添加后模型自动进顶部下拉框；每个模型的上下文在下表里单独设。</div>
       </div>
 
       <div class="mm-section">
@@ -1243,6 +1298,18 @@
           <tbody id="mmModels"></tbody>
         </table>
       </div>
+    </div>
+  </div>
+
+  <!-- 添加模型提供商：参照 DSH 的两步式（先选添加方式，再填配置） -->
+  <div class="apidlg-mask" id="apiDlgMask" onclick="apiCloseDlg(event)">
+    <div class="apidlg" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+      <div class="apidlg-head">
+        <b id="apiDlgTitle">添加模型提供商</b>
+        <span class="x" title="关闭" onclick="apiCloseDlg(event)">&times;</span>
+      </div>
+      <div class="apidlg-body" id="apiDlgBody"></div>
+      <div class="apidlg-foot" id="apiDlgFoot"></div>
     </div>
   </div>
 
@@ -2246,6 +2313,12 @@ const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 async function refreshModels(){
   const sel=$('model'); const prev=sel.value;
   try{
+    if(!Object.keys(_apiNameById||{}).length){
+      try{
+        const pl=await window.pywebview.api.api_provider_list();
+        (pl||[]).forEach(p=>{ _apiNameById[p.id]=p.name||p.id; });
+      }catch(e){}
+    }
     const r=await window.pywebview.api.list_models();
     sel.innerHTML='';
     (r.models||[]).forEach(m=>{
@@ -2255,7 +2328,11 @@ async function refreshModels(){
       const disp=m.replace(/#(cloud|cpp)$/,'').replace(/#api:[^#]+$/,'');
       if(/#cloud$/.test(m)) tag=' · 云端';
       else if(/#cpp$/.test(m)) tag=' · 本地 llama.cpp';
-      else if(/#api:/.test(m)) tag=' · API';
+      else if(/#api:/.test(m)){
+        const pid=m.split('#api:').pop();
+        const pname=_apiNameById&&_apiNameById[pid];
+        tag=pname?(' · '+pname):' · API';
+      }
       else if(/^bonsai|ternary/i.test(disp)) tag=' · 三元权重';
       else if(/r1|reason/i.test(disp)) tag=' · 思考型(慢)';
       o.textContent=disp+tag;
@@ -2400,112 +2477,332 @@ function mmUpdateCtxHint(){
   hint.textContent=parts.join('；');
 }
 
-/* ---------------- API 接入（自定义 OpenAI 兼容服务） ---------------- */
-let _apiList=[], _apiEditId=null;
+/* ---------------- 模型提供商（参照 DSH 的模型设置：列表 + 两步式添加） ---------------- */
+let _apiList=[], _apiEditId=null, _apiForm=null, _apiCand=[], _apiCandFilter='';
+let _apiStep='mode', _apiNameById={};
 
-function apiMsg(t,cls){
-  const el=$('apiMsg'); if(!el) return;
-  el.textContent=t||'';
-  el.style.color = cls==='err'?'var(--err)':(cls==='ok'?'#5ad07a':'');
+const API_PRESETS=[
+  {key:'deepseek',  name:'DeepSeek',        base:'https://api.deepseek.com',                              models:['deepseek-chat','deepseek-reasoner'], note:'官方 OpenAI 兼容端点'},
+  {key:'openai',    name:'OpenAI',          base:'https://api.openai.com/v1',                              models:['gpt-4o-mini','gpt-4o'],              note:'官方端点，需要外网'},
+  {key:'moonshot',  name:'Kimi（Moonshot）', base:'https://api.moonshot.cn/v1',                            models:['kimi-k2-0905-preview'],              note:'月之暗面开放平台'},
+  {key:'zhipu',     name:'智谱 GLM',        base:'https://open.bigmodel.cn/api/paas/v4',                   models:['glm-4.6'],                           note:'bigmodel 开放平台'},
+  {key:'dashscope', name:'通义千问（百炼）', base:'https://dashscope.aliyuncs.com/compatible-mode/v1',     models:['qwen-max','qwen-plus'],              note:'阿里云兼容模式'},
+  {key:'siliconflow',name:'硅基流动',       base:'https://api.siliconflow.cn/v1',                          models:['deepseek-ai/DeepSeek-V3.2'],         note:'多模型聚合'},
+  {key:'openrouter',name:'OpenRouter',      base:'https://openrouter.ai/api/v1',                           models:[],                                    note:'聚合平台，模型很多'},
+  {key:'volc',      name:'火山方舟',        base:'https://ark.cn-beijing.volces.com/api/v3',               models:[],                                    note:'豆包 / 火山模型'}
+];
+
+function apiPresetName(key){
+  const p=API_PRESETS.find(x=>x.key===key);
+  return p?p.name:'';
 }
 
 function renderApiList(list){
   _apiList=list||[];
+  _apiNameById={};
+  _apiList.forEach(p=>{ _apiNameById[p.id]=p.name||p.id; });
   const box=$('apiList'); if(!box) return;
   box.innerHTML='';
   if(!_apiList.length){
     const d=document.createElement('div'); d.className='api-empty';
-    d.textContent='还没接入任何 API。填下面表单就能加一个（OpenAI 兼容端点都行）。';
+    d.textContent='还没添加提供商。点下面「添加模型提供商」，选一个内置目录，或者连自己的中转站 / 本地服务。';
     box.appendChild(d); return;
   }
   _apiList.forEach(p=>{
     const row=document.createElement('div'); row.className='api-item';
+
+    const av=document.createElement('div'); av.className='api-av';
+    av.textContent=(p.name||p.id||'?').trim().slice(0,1).toUpperCase();
+
     const main=document.createElement('div'); main.className='ai-main';
     const nm=document.createElement('div'); nm.className='ai-name';
-    nm.textContent=(p.name||p.id)+((p.enabled===false)?'（已停用）':'')+(p.has_key?'':' · 无 Key');
-    const sub=document.createElement('div'); sub.className='ai-sub'; sub.textContent=p.base_url||'';
-    const chips=document.createElement('div'); chips.className='ai-chips';
-    (p.models||[]).forEach(m=>{
-      const c=document.createElement('span'); c.className='ai-chip'; c.textContent=m; chips.appendChild(c);
-    });
-    main.appendChild(nm); main.appendChild(sub);
-    if((p.models||[]).length) main.appendChild(chips);
+    const nmText=document.createElement('span'); nmText.textContent=p.name||p.id;
+    nm.appendChild(nmText);
+    const tagTxt=p.preset?apiPresetName(p.preset):'自定义';
+    const tag=document.createElement('span'); tag.className='ai-tag'; tag.textContent=tagTxt||'自定义';
+    nm.appendChild(tag);
+    if(p.enabled===false){ const off=document.createElement('span'); off.className='ai-tag'; off.textContent='已停用'; nm.appendChild(off); }
+
+    const sub=document.createElement('div'); sub.className='ai-sub';
+    const n=(p.models||[]).length;
+    sub.textContent=(p.base_url||'')+(n?(' · '+n+' 个模型'):' · 还没填模型');
+
+    const cred=document.createElement('div'); cred.className='ai-cred';
+    const dot=document.createElement('span'); dot.className='ai-dot '+(p.has_key?'ok':'miss');
+    const credTxt=document.createElement('span');
+    credTxt.textContent=p.has_key?('API 密钥已配置（'+p.key_hint+'）'):'API 密钥缺失';
+    cred.appendChild(dot); cred.appendChild(credTxt);
+
+    main.appendChild(nm); main.appendChild(sub); main.appendChild(cred);
+
     const bEdit=document.createElement('button'); bEdit.textContent='编辑';
     bEdit.onclick=()=>apiEdit(p.id);
-    const bTest=document.createElement('button'); bTest.textContent='测试';
-    bTest.onclick=()=>apiTest(p.id);
     const bDel=document.createElement('button'); bDel.className='del'; bDel.textContent='删除';
     bDel.onclick=()=>apiDel(p.id);
-    row.appendChild(main); row.appendChild(bEdit); row.appendChild(bTest); row.appendChild(bDel);
+
+    row.appendChild(av); row.appendChild(main); row.appendChild(bEdit); row.appendChild(bDel);
     box.appendChild(row);
   });
+}
+
+/* ---------- 子弹窗：三步走（选择添加方式 → 目录 / 表单） ---------- */
+function apiDlgEl(){ return $('apiDlgMask'); }
+
+function apiOpenAdd(){
+  _apiEditId=null; _apiForm=null; _apiCand=[]; _apiCandFilter=''; _apiStep='mode';
+  $('apiDlgTitle').textContent='添加模型提供商';
+  apiDlgEl().classList.add('on');
+  apiRenderDlg();
 }
 
 function apiEdit(id){
   const p=_apiList.find(x=>x.id===id); if(!p) return;
   _apiEditId=id;
-  $('apiName').value=p.name||'';
-  $('apiBase').value=p.base_url||'';
-  $('apiKey').value='';
-  $('apiKey').placeholder=p.has_key?('已存 '+p.key_hint+'，留空不改'):'sk-…';
-  $('apiModels').value=(p.models||[]).join(', ');
-  apiMsg('正在编辑 '+p.name+'，改完点「保存接入」','');
+  _apiForm={ id:id, name:p.name||'', base:p.base_url||'', key:'', hasKey:!!p.has_key,
+             keyHint:p.key_hint||'', preset:p.preset||'custom',
+             models:(p.models||[]).slice() };
+  _apiCand=[]; _apiCandFilter=''; _apiStep='editor';
+  $('apiDlgTitle').textContent='编辑 '+(p.name||p.id);
+  apiDlgEl().classList.add('on');
+  apiRenderDlg();
 }
 
-function apiReset(){
-  _apiEditId=null;
-  ['apiName','apiBase','apiKey','apiModels'].forEach(k=>{ const el=$(k); if(el) el.value=''; });
-  const k=$('apiKey'); if(k) k.placeholder='sk-…（编辑时留空表示不改）';
-  apiMsg('','');
+function apiCloseDlg(e){
+  if(e && e.target!==apiDlgEl()) return;
+  apiDlgEl().classList.remove('on');
+  _apiForm=null; _apiCand=[];
 }
 
-async function apiSave(){
-  const data={ id:_apiEditId||'', name:($('apiName').value||'').trim(),
-    base_url:($('apiBase').value||'').trim(),
-    api_key:($('apiKey').value||'').trim(),
-    models:($('apiModels').value||'').trim() };
-  if(!data.name){ apiMsg('先填名称','err'); return; }
-  if(!data.base_url){ apiMsg('先填 Base URL','err'); return; }
-  if(!data.models){ apiMsg('先填模型名','err'); return; }
-  const btn=$('apiSaveBtn'); if(btn) btn.disabled=true;
-  apiMsg('保存中…','');
+function apiRenderDlg(){
+  const body=$('apiDlgBody'), foot=$('apiDlgFoot');
+  if(!body||!foot) return;
+  body.innerHTML=''; foot.innerHTML='';
+  if(_apiStep==='mode') return apiRenderMode(body,foot);
+  if(_apiStep==='catalog') return apiRenderCatalog(body,foot);
+  return apiRenderEditor(body,foot);
+}
+
+function apiRenderMode(body,foot){
+  const lb=document.createElement('div'); lb.className='apifield'; lb.innerHTML='<label>添加方式</label>';
+  body.appendChild(lb);
+
+  const wrap=document.createElement('div'); wrap.className='apimode';
+
+  const c1=document.createElement('button'); c1.className='apimode-card'; c1.type='button';
+  c1.innerHTML='<b>第三方模型提供商</b><span>从内置目录里选 DeepSeek、OpenAI、Kimi、智谱、通义千问等，填上 API 密钥就能用。</span>';
+  c1.onclick=()=>{ _apiStep='catalog'; apiRenderDlg(); };
+
+  const c2=document.createElement('button'); c2.className='apimode-card'; c2.type='button';
+  c2.innerHTML='<b>自定义模型 API</b><span>连接中转站、自部署服务，或其他兼容 OpenAI 协议的接口，需要自己填 API 地址和模型。</span>';
+  c2.onclick=()=>{
+    _apiForm={ id:'', name:'', base:'', key:'', hasKey:false, keyHint:'', preset:'custom', models:[] };
+    _apiCand=[]; _apiCandFilter=''; _apiStep='editor';
+    $('apiDlgTitle').textContent='添加模型提供商';
+    apiRenderDlg();
+  };
+
+  wrap.appendChild(c1); wrap.appendChild(c2);
+  body.appendChild(wrap);
+
+  const f1=document.createElement('button'); f1.textContent='取消'; f1.onclick=()=>apiCloseDlg();
+  foot.appendChild(f1);
+}
+
+function apiRenderCatalog(body,foot){
+  const lb=document.createElement('div'); lb.className='apifield'; lb.innerHTML='<label>选一个提供商</label>';
+  body.appendChild(lb);
+
+  const grid=document.createElement('div'); grid.className='apicat';
+  API_PRESETS.forEach(p=>{
+    const added=_apiList.some(x=>x.preset===p.key);
+    const b=document.createElement('button'); b.className='apicat-item'; b.type='button';
+    b.disabled=added;
+    const t=document.createElement('b'); t.textContent=p.name+(added?'（已添加）':'');
+    const s=document.createElement('span'); s.textContent=p.note;
+    b.appendChild(t); b.appendChild(s);
+    b.onclick=()=>{
+      _apiForm={ id:'', name:p.name, base:p.base, key:'', hasKey:false, keyHint:'',
+                 preset:p.key, models:(p.models||[]).slice() };
+      _apiCand=[]; _apiCandFilter=''; _apiStep='editor';
+      $('apiDlgTitle').textContent='添加 '+p.name;
+      apiRenderDlg();
+    };
+    grid.appendChild(b);
+  });
+  body.appendChild(grid);
+
+  const back=document.createElement('button'); back.textContent='返回'; back.onclick=()=>{ _apiStep='mode'; apiRenderDlg(); };
+  const cancel=document.createElement('button'); cancel.textContent='取消'; cancel.onclick=()=>apiCloseDlg();
+  foot.appendChild(back); foot.appendChild(cancel);
+}
+
+function apiField(labelTxt, inputEl, hintTxt){
+  const f=document.createElement('div'); f.className='apifield';
+  const l=document.createElement('label'); l.textContent=labelTxt;
+  f.appendChild(l); f.appendChild(inputEl);
+  if(hintTxt){ const h=document.createElement('div'); h.className='apihint'; h.textContent=hintTxt; f.appendChild(h); }
+  return f;
+}
+
+function apiRenderEditor(body,foot){
+  const F=_apiForm||(_apiForm={ id:'', name:'', base:'', key:'', hasKey:false, keyHint:'', preset:'custom', models:[] });
+
+  const nameIn=document.createElement('input'); nameIn.id='apiFName'; nameIn.value=F.name||'';
+  nameIn.placeholder='例如 DeepSeek 官方 / 硅基流动 / 自建中转';
+  nameIn.oninput=()=>{ F.name=nameIn.value; };
+  body.appendChild(apiField('名称', nameIn));
+
+  const baseIn=document.createElement('input'); baseIn.id='apiFBase'; baseIn.value=F.base||'';
+  baseIn.placeholder='https://api.deepseek.com（填到 /v1 之前也行，带 /v1 也认）';
+  baseIn.oninput=()=>{ F.base=baseIn.value; };
+  body.appendChild(apiField('API 地址', baseIn));
+
+  const keyWrap=document.createElement('div'); keyWrap.className='apikey-wrap';
+  const keyIn=document.createElement('input'); keyIn.id='apiFKey'; keyIn.type='password';
+  keyIn.autocomplete='off';
+  keyIn.placeholder=F.hasKey?('留空 = 继续用已保存的 '+(F.keyHint||'密钥')):'sk-…';
+  keyIn.oninput=()=>{ F.key=keyIn.value; };
+  const eye=document.createElement('button'); eye.type='button'; eye.textContent='显示';
+  eye.onclick=()=>{
+    const show=keyIn.type==='password';
+    keyIn.type=show?'text':'password'; eye.textContent=show?'隐藏':'显示';
+  };
+  keyWrap.appendChild(keyIn); keyWrap.appendChild(eye);
+  body.appendChild(apiField('API 密钥', keyWrap, F.hasKey?'已保存过密钥，留空表示不修改。':''));
+
+  const modelIn=document.createElement('input'); modelIn.id='apiFModels'; modelIn.value=(F.models||[]).join(', ');
+  modelIn.placeholder='deepseek-chat, deepseek-reasoner（逗号分隔，也可点下面拉取）';
+  modelIn.oninput=()=>{ F.models=(modelIn.value||'').split(/[,，;；\s]+/).filter(Boolean); };
+  body.appendChild(apiField('模型', modelIn));
+
+  const bar=document.createElement('div'); bar.className='apifetch';
+  const fetchBtn=document.createElement('button'); fetchBtn.type='button'; fetchBtn.id='apiFetchBtn';
+  fetchBtn.textContent='从端点拉取模型';
+  fetchBtn.onclick=()=>apiFetchModels(fetchBtn);
+  bar.appendChild(fetchBtn);
+  const tip=document.createElement('span'); tip.className='apihint'; tip.textContent='需要先填 API 地址和密钥';
+  bar.appendChild(tip);
+  body.appendChild(bar);
+
+  const cands=document.createElement('div'); cands.className='apicands'; cands.id='apiCands';
+  if(_apiCand.length){
+    const search=document.createElement('input');
+    search.className='apicand-search';
+    search.placeholder='搜索模型…'; search.value=_apiCandFilter||'';
+    search.oninput=()=>{ _apiCandFilter=search.value; apiRenderCands(); };
+    cands.appendChild(search);
+    const list=document.createElement('div'); list.id='apiCandList';
+    cands.appendChild(list);
+  }else{
+    const e=document.createElement('div'); e.className='empty';
+    e.textContent='拉取后这里会出现模型清单，勾选即可加入上面的模型框。';
+    cands.appendChild(e);
+  }
+  body.appendChild(cands);
+  if(_apiCand.length) apiRenderCands();
+
+  const testBtn=document.createElement('button'); testBtn.type='button'; testBtn.textContent='测试连通';
+  testBtn.onclick=()=>apiTestInline(testBtn);
+  const cancel=document.createElement('button'); cancel.textContent='取消'; cancel.onclick=()=>apiCloseDlg();
+  const save=document.createElement('button'); save.className='primary'; save.textContent='保存'; save.id='apiSaveBtn';
+  save.onclick=()=>apiSaveProvider(save);
+
+  const msg=document.createElement('span'); msg.className='apihint'; msg.id='apiDlgMsg'; msg.style.flex='1';
+  foot.appendChild(msg); foot.appendChild(testBtn); foot.appendChild(cancel); foot.appendChild(save);
+}
+
+function apiRenderCands(){
+  const box=$('apiCandList'); if(!box) return;
+  const F=_apiForm||{}; box.innerHTML='';
+  const kw=(_apiCandFilter||'').toLowerCase();
+  const list=_apiCand.filter(m=>!kw||m.toLowerCase().includes(kw)).slice(0,200);
+  if(!list.length){
+    const e=document.createElement('div'); e.className='empty'; e.textContent='没有匹配的模型'; box.appendChild(e); return;
+  }
+  list.forEach(m=>{
+    const lb=document.createElement('label');
+    const cb=document.createElement('input'); cb.type='checkbox';
+    cb.checked=(F.models||[]).includes(m);
+    cb.onchange=()=>{
+      const set=new Set(F.models||[]);
+      if(cb.checked) set.add(m); else set.delete(m);
+      F.models=[...set];
+      const mi=$('apiFModels'); if(mi) mi.value=F.models.join(', ');
+    };
+    const sp=document.createElement('span'); sp.textContent=m;
+    lb.appendChild(cb); lb.appendChild(sp); box.appendChild(lb);
+  });
+}
+
+async function apiFetchModels(btn){
+  const F=_apiForm||{};
+  const msg=$('apiDlgMsg');
+  if(!F.base){ if(msg){ msg.textContent='先填 API 地址'; msg.style.color='var(--err)'; } return; }
+  btn.disabled=true; const old=btn.textContent; btn.textContent='拉取中…';
   try{
-    const r=await window.pywebview.api.api_provider_save(data);
-    if(!r||!r.ok){ apiMsg('保存失败：'+((r&&r.error)||'未知错误'),'err'); return; }
-    apiReset();
-    apiMsg('已保存 '+r.saved+' 个模型，已进下拉框','ok');
+    const r=await window.pywebview.api.api_provider_fetch_models({ id:_apiEditId||'', base_url:F.base, api_key:F.key||'' });
+    if(!r||!r.ok){
+      if(msg){ msg.textContent=(r&&r.error)||'拉取失败'; msg.style.color='var(--err)'; }
+    }else{
+      _apiCand=r.models||[]; _apiCandFilter='';
+      if(msg){ msg.textContent='拉到 '+_apiCand.length+' 个模型，勾选即可'; msg.style.color='#5ad07a'; }
+      apiRenderDlg();
+    }
+  }catch(e){
+    if(msg){ msg.textContent='拉取失败：'+e; msg.style.color='var(--err)'; }
+  }finally{ btn.disabled=false; btn.textContent=old; }
+}
+
+async function apiTestInline(btn){
+  const F=_apiForm||{};
+  const msg=$('apiDlgMsg');
+  btn.disabled=true; const old=btn.textContent; btn.textContent='测试中…';
+  try{
+    const r=await window.pywebview.api.api_provider_test({
+      id:_apiEditId||'', base_url:F.base||'', api_key:F.key||'',
+      model:((F.models||[])[0]||'') });
+    if(msg){
+      msg.textContent=(r&&r.ok)?(r.msg||'连通正常'):('连不通：'+((r&&r.error)||'未知错误'));
+      msg.style.color=(r&&r.ok)?'#5ad07a':'var(--err)';
+    }
+  }catch(e){ if(msg){ msg.textContent='连不通：'+e; msg.style.color='var(--err)'; } }
+  finally{ btn.disabled=false; btn.textContent=old; }
+}
+
+async function apiSaveProvider(btn){
+  const F=_apiForm||{};
+  const msg=$('apiDlgMsg');
+  const name=(F.name||'').trim(), base=(F.base||'').trim();
+  const models=(F.models||[]).filter(Boolean);
+  if(!name){ if(msg){msg.textContent='先填名称';msg.style.color='var(--err)';} return; }
+  if(!base){ if(msg){msg.textContent='先填 API 地址';msg.style.color='var(--err)';} return; }
+  if(!models.length){ if(msg){msg.textContent='至少留一个模型';msg.style.color='var(--err)';} return; }
+  btn.disabled=true; const old=btn.textContent; btn.textContent='保存中…';
+  try{
+    const r=await window.pywebview.api.api_provider_save({
+      id:_apiEditId||'', name:name, base_url:base, api_key:(F.key||'').trim(),
+      preset:F.preset||'', protocol:'openai', models:models.join(',') });
+    if(!r||!r.ok){
+      if(msg){ msg.textContent='保存失败：'+((r&&r.error)||'未知错误'); msg.style.color='var(--err)'; }
+      return;
+    }
+    apiDlgEl().classList.remove('on'); _apiForm=null; _apiCand=[];
     await refreshModels();
     await refreshModelPanel();
-  }catch(e){ apiMsg('保存失败：'+e,'err'); }
-  finally{ if(btn) btn.disabled=false; }
-}
-
-async function apiTest(id){
-  const data = id ? { id:id } : { id:_apiEditId||'',
-    base_url:($('apiBase').value||'').trim(),
-    api_key:($('apiKey').value||'').trim(),
-    model:(($('apiModels').value||'').split(/[,，\s]+/)[0]||'') };
-  const btn=$('apiTestBtn'); if(btn) btn.disabled=true;
-  apiMsg('测试中…','');
-  try{
-    const r=await window.pywebview.api.api_provider_test(data);
-    if(r&&r.ok){ apiMsg(r.msg||'连通正常','ok'); }
-    else{ apiMsg('连不通：'+((r&&r.error)||'未知错误'),'err'); }
-  }catch(e){ apiMsg('连不通：'+e,'err'); }
-  finally{ if(btn) btn.disabled=false; }
+  }catch(e){ if(msg){ msg.textContent='保存失败：'+e; msg.style.color='var(--err)'; } }
+  finally{ btn.disabled=false; btn.textContent=old; }
 }
 
 async function apiDel(id){
   const p=_apiList.find(x=>x.id===id);
-  if(!window.confirm('删除接入「'+((p&&p.name)||id)+'」？它下面的模型会从下拉框消失。')) return;
+  if(!window.confirm('删除「'+((p&&p.name)||id)+'」？\n它的配置和保存的 API 密钥都会被移除，模型也会从下拉框消失。')) return;
   try{
     const r=await window.pywebview.api.api_provider_delete(id);
-    if(!r||!r.ok){ apiMsg('删除失败：'+((r&&r.error)||'未知错误'),'err'); return; }
-    apiMsg('已删除','ok');
-    if(_apiEditId===id) apiReset();
+    if(!r||!r.ok){ window.alert('删除失败：'+((r&&r.error)||'未知错误')); return; }
+    if(_apiEditId===id){ apiDlgEl().classList.remove('on'); _apiForm=null; }
     await refreshModels();
     await refreshModelPanel();
-  }catch(e){ apiMsg('删除失败：'+e,'err'); }
+  }catch(e){ window.alert('删除失败：'+e); }
 }
 
 const WB_META={

@@ -129,6 +129,21 @@ check("带 Authorization", auth == "Bearer sk-test-123456", auth)
 t = db.Api().api_provider_test({"id": pid})
 check("测试连通拿模型列表", t.get("ok") and t.get("models") == ["fake-chat", "fake-reasoner"], t)
 
+# ---------------------------------------------------------------- 4b. 拉取模型清单（添加提供商时勾选）
+fm = db.Api().api_provider_fetch_models({"id": pid})
+check("fetch_models 返回全量清单", fm.get("ok") and fm.get("models") == ["fake-chat", "fake-reasoner"], fm)
+fm2 = db.Api().api_provider_fetch_models({"base_url": BASE, "api_key": "sk-test-123456"})
+check("fetch_models 支持未保存的地址", fm2.get("ok") and len(fm2.get("models") or []) == 2, fm2)
+fm3 = db.Api().api_provider_fetch_models({"base_url": ""})
+check("fetch_models 缺地址报错", (not fm3.get("ok")) and "地址" in (fm3.get("error") or ""), fm3)
+
+# ---------------------------------------------------------------- 4c. preset / protocol 持久化
+db.Api().api_provider_save({"id": pid, "name": "假模型", "base_url": BASE,
+                            "api_key": "", "preset": "deepseek", "models": "fake-chat,fake-reasoner"})
+row = [x for x in db.Api().api_provider_list() if x["id"] == pid][0]
+check("preset 回显", row.get("preset") == "deepseek", row)
+check("protocol 默认 openai", row.get("protocol") == "openai", row)
+
 # ---------------------------------------------------------------- 5. 非流式回退
 class NoStream(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
