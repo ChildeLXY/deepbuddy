@@ -201,14 +201,14 @@ WebView2 运行时缺失。安装 [Microsoft Edge WebView2 Runtime](https://deve
 
 不想自己配环境，可以直接用打包好的安装包（Windows x64，单文件，不用装 Python）：
 
-- Gitee 发行版（推荐，国内直连）：<https://gitee.com/liu-xingyuec/deepbuddy/releases/tag/v1.1.0>
+- Gitee 发行版（推荐，国内直连）：<https://gitee.com/liu-xingyuec/deepbuddy/releases/tag/v1.1.1>
 - 官网镜像：<https://dabaifan.cn/download/DeepBuddy.exe>
 
 v1.0.1 起是**单文件直下**，下载完直接双击运行，不用再合并分卷。
 
-大小 83.70 MB（87,766,560 字节），SHA256：`cf8ac50403149ea8c827c071fde1e491c0e2ca6b560ad5f9f14335d7d0e6d9f6`
+大小 83.70 MB（87,770,921 字节），SHA256：`8ceeaa60399602f65e545f1ef909324d13a3ff32c73105b57b5723730e4a8b5c`
 
-> v1.1.0 更新：新增「API 接入」（可加多个 OpenAI 兼容服务，保存后进模型下拉框并标 · API）；修复多轮对话（同一会话连续追问会带上历史，不再每句话新开任务）；修复全屏 / 宽屏下正文被压成竖条。
+> v1.1.1 更新：「模型提供商」界面按 DSH 的做法重做——列表卡片显示密钥状态，添加时分「第三方模型提供商（内置目录）」和「自定义模型 API」两种方式，支持一键拉取端点模型清单勾选。
 
 ---
 
