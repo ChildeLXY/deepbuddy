@@ -198,9 +198,14 @@ WebView2 运行时缺失。安装 [Microsoft Edge WebView2 Runtime](https://deve
 
 ## 十、下载
 
-不想自己配环境，可以直接用打包好的安装包（Windows x64）：
+不想自己配环境，可以直接用打包好的安装包（Windows x64，单文件，不用装 Python）：
 
-<https://dabaifan.cn/download/DeepBuddy.exe>
+- Gitee 发行版（推荐，国内直连）：<https://gitee.com/liu-xingyuec/deepbuddy/releases/tag/v1.0.0>
+- 官网镜像：<https://dabaifan.cn/download/DeepBuddy.exe>
+
+Gitee 发行版里是分卷：把 `DeepBuddy.exe.001`、`DeepBuddy.exe.002` 和 `合并解压.bat` 下到同一个文件夹，双击 `合并解压.bat` 合并出 `DeepBuddy.exe` 再运行。
+
+合并后大小 83.7 MB，SHA256：`23d4944784430ad2f2425860724c68f6bfb060c87acf619fdf646081698b1a75`（发行版里的 `SHA256校验.txt` 有校验方法）。
 
 ---
 
