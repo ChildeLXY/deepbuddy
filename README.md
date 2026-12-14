@@ -200,12 +200,14 @@ WebView2 运行时缺失。安装 [Microsoft Edge WebView2 Runtime](https://deve
 
 不想自己配环境，可以直接用打包好的安装包（Windows x64，单文件，不用装 Python）：
 
-- Gitee 发行版（推荐，国内直连）：<https://gitee.com/liu-xingyuec/deepbuddy/releases/tag/v1.0.0>
+- Gitee 发行版（推荐，国内直连）：<https://gitee.com/liu-xingyuec/deepbuddy/releases/tag/v1.0.1>
 - 官网镜像：<https://dabaifan.cn/download/DeepBuddy.exe>
 
-Gitee 发行版里是分卷：把 `DeepBuddy.exe.001`、`DeepBuddy.exe.002` 和 `合并解压.bat` 下到同一个文件夹，双击 `合并解压.bat` 合并出 `DeepBuddy.exe` 再运行。
+v1.0.1 起是**单文件直下**，下载完直接双击运行，不用再合并分卷。
 
-合并后大小 83.7 MB，SHA256：`23d4944784430ad2f2425860724c68f6bfb060c87acf619fdf646081698b1a75`（发行版里的 `SHA256校验.txt` 有校验方法）。
+大小 83.69 MB（87,754,919 字节），SHA256：`ff60bfcc3560f38ed3f7f54e14369e1650b93d642d5988405f6ab749ffc6d18b`
+
+> v1.0.1 修复：全屏 / 宽屏窗口下正文列被压成竖条（消息区内边距的百分比计算错误）。
 
 ---
 
