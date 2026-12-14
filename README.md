@@ -37,6 +37,7 @@ DeepBuddy 是一个 Windows 桌面端的本地 Agent 客户端。前端是单文
 | 文档 | Word（python-docx）、PPT（python-pptx）、PDF 处理 |
 | 媒体 | 图片处理、TTS 配音（edge-tts）、视频抽帧与合成（ffmpeg） |
 | 协议 | Ollama / OpenAI 兼容统一 provider 层、MCP 双向、工具 schema 自动生成 |
+| 接入 | 界面里直接加多个自带 Key 的 API（OpenAI 兼容：官方 / 中转 / 自建），存本地配置，模型自动进下拉框 |
 
 ## 三、系统要求
 

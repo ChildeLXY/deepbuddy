@@ -100,6 +100,10 @@ CLOUD_SUFFIX = "#cloud"
 PLUGIN_PROXY = "http://127.0.0.1:11436"
 PLUGIN_SUFFIX = "#plugin"
 _PLUGIN_PROC = None
+# 自定义 API 接入：任意 OpenAI 兼容服务（官方 API / 中转 / 自建 / 本地 vLLM 等），
+# 用户在「模型与上下文」里自己填 Base URL + Key + 模型名，存在 config.json 的
+# api_providers 里。下拉框里的模型带 "#api:<provider_id>" 后缀，路由时剥掉。
+API_SUFFIX = "#api:"
 # 大肥鱼AI 的安装目录（兼容代理的 cloud_config.json 就在那儿）。
 # DeepBuddy 不自己存 Key，直接读那边改好的配置，两边用同一份设置。
 # 路径可以用环境变量 DFY_DIR 覆盖（装在别处时用得上）。
@@ -788,6 +792,8 @@ def _default_ctx(model):
         return 32768
     if m.endswith("#cloud"):
         return 131072
+    if API_SUFFIX in m:
+        return 65536      # 第三方 API 一般 64k 起步；具体以用户在表格里保存的为准
     return 8192
 
 
@@ -1217,6 +1223,101 @@ def plugin_models():
     return [m["name"] + PLUGIN_SUFFIX for m in (data.get("models") or []) if m.get("name")]
 
 
+# ---------------- 自定义 API 接入（OpenAI 兼容，可多个） ----------------
+def _api_providers():
+    """config.json 里的 api_providers 原样列表（只做类型过滤，不校验内容）。"""
+    cfg = _load_cfg()
+    raw = cfg.get("api_providers")
+    if not isinstance(raw, list):
+        return []
+    return [p for p in raw if isinstance(p, dict) and str(p.get("id") or "").strip()]
+
+
+def _api_provider(pid):
+    pid = str(pid or "").strip()
+    for p in _api_providers():
+        if str(p.get("id")) == pid:
+            return p
+    return None
+
+
+def api_models():
+    """所有启用中的 API 模型，带 #api:<id> 后缀进下拉框。"""
+    out = []
+    for p in _api_providers():
+        if not p.get("enabled", True):
+            continue
+        for m in (p.get("models") or []):
+            mid = m.get("id") if isinstance(m, dict) else m
+            mid = str(mid or "").strip()
+            if mid:
+                out.append(mid + API_SUFFIX + str(p.get("id")))
+    return out
+
+
+def _api_split(model):
+    """把 'xxx#api:pid' 拆成 ('xxx', 'pid')；不是 API 模型返回 (model, '')."""
+    s = str(model or "")
+    i = s.rfind(API_SUFFIX)
+    if i < 0:
+        return s, ""
+    return s[:i], s[i + len(API_SUFFIX):]
+
+
+def _api_endpoint(base):
+    """Base URL → /v1/chat/completions。填到 /v1 也认，不重复拼。"""
+    b = str(base or "").strip().rstrip("/")
+    if b.endswith("/v1"):
+        return b + "/chat/completions"
+    return b + "/v1/chat/completions"
+
+
+def _api_models_endpoint(base):
+    b = str(base or "").strip().rstrip("/")
+    if b.endswith("/v1"):
+        return b + "/models"
+    return b + "/v1/models"
+
+
+def _api_chat(messages, model, pid, num_predict=3000, timeout=300,
+              json_mode=False, cancel=None, tools=None):
+    """直接调第三方 OpenAI 兼容端点（不走本地代理，Key 由用户自己填）。"""
+    p = _api_provider(pid)
+    if not p:
+        raise RuntimeError("API 接入不存在：%s" % pid)
+    url = _api_endpoint(p.get("base_url"))
+    payload = {"model": model, "messages": messages,
+               "temperature": 0.2, "max_tokens": num_predict}
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+    elif json_mode:
+        payload["response_format"] = {"type": "json_object"}
+    headers = {"Content-Type": "application/json"}
+    key = str(p.get("api_key") or "").strip()
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    try:
+        content, thinking, calls = _stream_chat(url, payload, _LOCAL, timeout,
+                                                cancel, "openai", headers=headers)
+        if content or thinking or calls:
+            return _resp(content, thinking, calls)
+    except TaskCancelled:
+        raise
+    except Exception:
+        pass   # 不支持流式的端点回退到普通请求
+    payload["stream"] = False
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers)
+    with _LOCAL.open(req, timeout=timeout) as r:
+        out = json.loads(r.read().decode("utf-8"))
+    ch = (out.get("choices") or [{}])[0]
+    msg = ch.get("message") or {}
+    return _resp((msg.get("content") or "").strip(),
+                 (msg.get("reasoning_content") or msg.get("reasoning") or "").strip(),
+                 msg.get("tool_calls") or [])
+
+
 def plugin_status():
     """给设置面板/自检脚本用的插件健康度。"""
     try:
@@ -1258,7 +1359,7 @@ def _acc_tool_call(slots, idx, tc):
         slot["function"]["arguments"] += str(args)
 
 
-def _stream_chat(url, payload, opener, timeout, cancel, provider):
+def _stream_chat(url, payload, opener, timeout, cancel, provider, headers=None):
     """可中断的流式模型请求：逐段读取，每段之间检查 cancel。
 
     这是「停止」按钮能真正生效的关键——stream=False 时 urllib 会一直阻塞到
@@ -1276,8 +1377,10 @@ def _stream_chat(url, payload, opener, timeout, cancel, provider):
     payload = dict(payload)
     payload["stream"] = True
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(url, data=data,
-                                 headers={"Content-Type": "application/json"})
+    hdrs = {"Content-Type": "application/json"}
+    if headers:
+        hdrs.update(headers)      # 第三方 API 要带 Authorization
+    req = urllib.request.Request(url, data=data, headers=hdrs)
     try:
         with opener.open(req, timeout=timeout) as r:
             for raw in r:
@@ -1459,6 +1562,11 @@ def chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
     cancel 是 threading.Event：流式读取期间一旦置位就抛 TaskCancelled，
     让用户点「停止」能立刻打断生成中的模型，而不是干等 300 秒超时。
     """
+    if API_SUFFIX in model:
+        bare, pid = _api_split(model)
+        return _api_chat(messages, bare, pid, num_predict=num_predict,
+                         timeout=timeout, json_mode=json_mode,
+                         cancel=cancel, tools=tools)
     if model.endswith(PLUGIN_SUFFIX):
         return _plugin_chat(messages, model[: -len(PLUGIN_SUFFIX)],
                             num_predict=num_predict, timeout=timeout,
@@ -4349,6 +4457,8 @@ class Api:
             rows.append({"id": mid, "kind": "cloud", "ctx": _ctx_for_model(mid)})
         for mid in plugin_models():
             rows.append({"id": mid, "kind": "plugin", "ctx": _ctx_for_model(mid)})
+        for mid in api_models():
+            rows.append({"id": mid, "kind": "api", "ctx": _ctx_for_model(mid)})
         extra = _extra_list(_llama_cfg().get("extra_args"))
         return {"llama": st, "ggufs": ggufs, "models": rows,
                 "mmprojs": _scan_mmproj(),
@@ -4398,6 +4508,154 @@ class Api:
         if not _save_cfg({"llama_cpp": dict(cfg, exe=path)}):
             return {"ok": False, "error": "写入 config.json 失败"}
         return {"ok": True, "exe": path}
+
+    # ---------- API 接入（自定义 OpenAI 兼容服务） ----------
+    def api_provider_list(self):
+        """给 UI 的接入列表：Key 只回显掩码，明文不出后端。"""
+        out = []
+        for p in _api_providers():
+            key = str(p.get("api_key") or "")
+            models = []
+            for m in (p.get("models") or []):
+                mid = m.get("id") if isinstance(m, dict) else m
+                if str(mid or "").strip():
+                    models.append(str(mid).strip())
+            if len(key) > 8:
+                hint = key[:4] + "***" + key[-4:]
+            else:
+                hint = "***" if key else ""
+            out.append({"id": str(p.get("id")), "name": p.get("name") or p.get("id"),
+                        "base_url": p.get("base_url") or "", "models": models,
+                        "enabled": bool(p.get("enabled", True)),
+                        "has_key": bool(key), "key_hint": hint})
+        return out
+
+    def api_provider_save(self, data=None):
+        """新增或更新一个接入。data: {id?, name, base_url, api_key, models|models_text}"""
+        data = data if isinstance(data, dict) else {}
+        name = str(data.get("name") or "").strip()
+        base = str(data.get("base_url") or "").strip().rstrip("/")
+        key = str(data.get("api_key") or "").strip()
+        raw = data.get("models")
+        if isinstance(raw, str):
+            parts = [x.strip() for x in re.split(r"[,，;；\s]+", raw) if x.strip()]
+        else:
+            parts = [str(x).strip() for x in (raw or []) if str(x).strip()]
+        if not name:
+            return {"ok": False, "error": "名称不能为空"}
+        if not (base.startswith("http://") or base.startswith("https://")):
+            return {"ok": False, "error": "Base URL 要以 http:// 或 https:// 开头"}
+        if not parts:
+            return {"ok": False, "error": "至少填一个模型名"}
+        if len(set(parts)) != len(parts):
+            seen, uniq = set(), []
+            for x in parts:
+                if x not in seen:
+                    seen.add(x)
+                    uniq.append(x)
+            parts = uniq
+        lst = [dict(p) for p in _api_providers()]
+        pid = str(data.get("id") or "").strip()
+        idx = next((i for i, p in enumerate(lst) if str(p.get("id")) == pid), -1) if pid else -1
+        if not pid:
+            # 用名字生成 id（中文等非安全字符退回随机短 id），重名自动加序号
+            slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-").lower()
+            if not slug:
+                slug = "api-" + uuid.uuid4().hex[:6]
+            pid = slug
+            n = 2
+            while any(str(p.get("id")) == pid for p in lst):
+                pid = "%s-%d" % (slug, n)
+                n += 1
+        if idx < 0:
+            old = None
+            rec = {"id": pid}
+        else:
+            old = lst[idx]
+            rec = dict(old)
+        rec["id"] = pid
+        rec["name"] = name
+        rec["base_url"] = base
+        rec["enabled"] = bool(data.get("enabled", rec.get("enabled", True)))
+        if key:
+            rec["api_key"] = key
+        elif old and old.get("api_key"):
+            rec["api_key"] = old.get("api_key")   # 留空 = 不改已存的 Key
+        rec["models"] = [{"id": m} for m in parts]
+        if idx < 0:
+            lst.append(rec)
+        else:
+            lst[idx] = rec
+        if not _save_cfg({"api_providers": lst}):
+            return {"ok": False, "error": "写入 config.json 失败"}
+        return {"ok": True, "id": pid, "saved": len(parts),
+                "models": [m + API_SUFFIX + pid for m in parts]}
+
+    def api_provider_delete(self, pid=None):
+        pid = str(pid or "").strip()
+        if not pid:
+            return {"ok": False, "error": "缺少接入 id"}
+        lst = [dict(p) for p in _api_providers()]
+        keep = [p for p in lst if str(p.get("id")) != pid]
+        if len(keep) == len(lst):
+            return {"ok": False, "error": "没有这个接入"}
+        cfg = _load_cfg()
+        contexts = cfg.get("model_contexts")
+        if isinstance(contexts, dict):
+            contexts = {k: v for k, v in contexts.items()
+                        if not (isinstance(k, str) and k.endswith(API_SUFFIX + pid))}
+        if not _save_cfg({"api_providers": keep, "model_contexts": contexts or {}}):
+            return {"ok": False, "error": "写入 config.json 失败"}
+        return {"ok": True}
+
+    def api_provider_test(self, data=None):
+        """连通性测试：先拉 /v1/models，拿不到就发一条 1 token 的 ping。"""
+        data = data if isinstance(data, dict) else {}
+        pid = str(data.get("id") or "").strip()
+        base = str(data.get("base_url") or "").strip()
+        key = str(data.get("api_key") or "").strip()
+        model = str(data.get("model") or "").strip()
+        if pid and not base:
+            p = _api_provider(pid) or {}
+            base = base or str(p.get("base_url") or "")
+            key = key or str(p.get("api_key") or "")
+            if not model and p.get("models"):
+                first = p["models"][0]
+                model = str(first.get("id") if isinstance(first, dict) else first)
+        if not base:
+            return {"ok": False, "error": "先填 Base URL"}
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers["Authorization"] = "Bearer " + key
+        try:
+            req = urllib.request.Request(_api_models_endpoint(base), headers=headers)
+            with _LOCAL.open(req, timeout=12) as r:
+                out = json.loads(r.read().decode("utf-8"))
+            names = [m.get("id") for m in (out.get("data") or []) if m.get("id")]
+            if names:
+                return {"ok": True, "msg": "连通正常，端点返回 %d 个模型" % len(names),
+                        "models": names[:20]}
+        except Exception as e:
+            detail = str(e)
+        else:
+            detail = ""
+        if not model:
+            return {"ok": False, "error": "端点没有返回模型列表，请手动填模型名后再测"}
+        try:
+            r = _api_chat([{"role": "user", "content": "ping"}], model, pid or "",
+                          num_predict=8, timeout=25) if pid else None
+            if r is None:
+                # 未保存的接入：临时走一次裸请求
+                payload = {"model": model, "messages": [{"role": "user", "content": "ping"}],
+                           "max_tokens": 8, "stream": False}
+                req = urllib.request.Request(
+                    _api_endpoint(base), data=json.dumps(payload).encode("utf-8"),
+                    headers=headers)
+                with _LOCAL.open(req, timeout=25) as resp:
+                    json.loads(resp.read().decode("utf-8"))
+            return {"ok": True, "msg": "连通正常，%s 已能对话" % model}
+        except Exception as e:
+            return {"ok": False, "error": (detail or str(e))[:300]}
 
     def guard_status(self):
         """破甲面板：把真实的执行边界摊开给人看（后端现算，不是界面上的字）。"""
@@ -4468,6 +4726,8 @@ class Api:
         cloud = cloud_models()
         models = models + cloud
         models = models + plugin_models()
+        # 用户自己接的 OpenAI 兼容 API（可多个），带 #api:<id> 后缀
+        models = models + api_models()
         # llama-server 在线时把三元模型作为推荐默认（速度快、显存占用低），
         # 服务没开就自动回退到 Ollama 的默认模型，保证开箱可用。
         cpp = [m for m in models if m.endswith(CPP_SUFFIX)]

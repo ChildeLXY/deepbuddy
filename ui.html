@@ -662,6 +662,23 @@
   .mm-tag{font-size:9.5px;padding:1px 6px;border-radius:5px;background:var(--card2);
     color:var(--muted);border:1px solid var(--border2);margin-left:5px}
 
+  /* ===== API 接入列表 ===== */
+  .api-list{display:flex;flex-direction:column;gap:7px;margin-bottom:11px}
+  .api-item{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:9px;
+    border:1px solid var(--border2);background:var(--surface)}
+  .api-item .ai-main{flex:1;min-width:0}
+  .api-item .ai-name{font-size:12px;color:var(--text);font-weight:600}
+  .api-item .ai-sub{font-size:10.5px;color:var(--faint);margin-top:2px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .api-item .ai-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+  .api-item .ai-chip{font-size:9.5px;padding:1px 6px;border-radius:5px;
+    background:var(--card2);border:1px solid var(--border2);color:var(--text2)}
+  .api-item button{padding:4px 9px;border-radius:7px;border:1px solid var(--border);
+    background:var(--surface);color:var(--text2);font-size:10.5px;cursor:pointer;flex:0 0 auto}
+  .api-item button:hover{border-color:var(--accent);color:var(--accent)}
+  .api-item button.del:hover{border-color:var(--err);color:var(--err)}
+  .api-empty{font-size:11px;color:var(--faint);padding:2px 0 8px}
+
   /* ===== DSH 式思考 / 工具卡片 ===== */
   @keyframes wbStepIn{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
   .step{animation:wbStepIn .28s var(--wb-ease) both}
@@ -1188,6 +1205,34 @@
           <button class="primary" id="mmStart" onclick="mmStart()">启动 llama.cpp</button>
           <button id="mmStop" onclick="mmStop()">停止</button>
           <span class="mm-msg" id="mmMsg"></span>
+        </div>
+      </div>
+
+      <div class="mm-section">
+        <div class="mm-title">API 接入（OpenAI 兼容，可加多个）</div>
+        <div class="api-list" id="apiList"></div>
+        <div class="mm-row">
+          <label>名称</label>
+          <input id="apiName" placeholder="例如 DeepSeek 官方 / 硅基流动 / 自建中转">
+        </div>
+        <div class="mm-row">
+          <label>Base URL</label>
+          <input id="apiBase" placeholder="https://api.deepseek.com">
+        </div>
+        <div class="mm-row">
+          <label>API Key</label>
+          <input id="apiKey" type="password" autocomplete="off" placeholder="sk-…（编辑时留空表示不改）">
+        </div>
+        <div class="mm-row">
+          <label>模型名</label>
+          <input id="apiModels" placeholder="deepseek-chat, deepseek-reasoner（逗号分隔）">
+        </div>
+        <div class="mm-hint">填到 /v1 之前即可（带 /v1 也认）。保存后模型自动进顶部下拉框，标「API」；上下文在下表里逐个设。</div>
+        <div class="mm-actions">
+          <button class="primary" id="apiSaveBtn" onclick="apiSave()">保存接入</button>
+          <button id="apiTestBtn" onclick="apiTest()">测试连通</button>
+          <button id="apiNewBtn" onclick="apiReset()">新建</button>
+          <span class="mm-msg" id="apiMsg"></span>
         </div>
       </div>
 
@@ -2206,9 +2251,10 @@ async function refreshModels(){
       const o=document.createElement('option'); o.value=m;
       let tag='';
       /* #cloud / #cpp 是路由后缀，只给后端看，不显示给用户 */
-      const disp=m.replace(/#(cloud|cpp)$/,'');
+      const disp=m.replace(/#(cloud|cpp)$/,'').replace(/#api:[^#]+$/,'');
       if(/#cloud$/.test(m)) tag=' · 云端';
       else if(/#cpp$/.test(m)) tag=' · 本地 llama.cpp';
+      else if(/#api:/.test(m)) tag=' · API';
       else if(/^bonsai|ternary/i.test(disp)) tag=' · 三元权重';
       else if(/r1|reason/i.test(disp)) tag=' · 思考型(慢)';
       o.textContent=disp+tag;
@@ -2291,13 +2337,17 @@ async function refreshModelPanel(){
     const tb=$('mmModels'); tb.innerHTML='';
     (p.models||[]).forEach(m=>{
       const tr=document.createElement('tr');
-      const tag=m.kind==='cpp'?'llama.cpp':(m.kind==='cloud'?'云端':(m.kind==='plugin'?'插件':'Ollama'));
+      const tag=m.kind==='cpp'?'llama.cpp':(m.kind==='cloud'?'云端':(m.kind==='plugin'?'插件':(m.kind==='api'?'API':'Ollama')));
       tr.innerHTML='<td class="mid">'+esc(m.id)+'<span class="mm-tag">'+tag+'</span></td>'+
         '<td><input type="number" min="512" max="1010000" step="1024" value="'+esc(m.ctx)+'"></td>'+
         '<td><button>保存</button></td>';
       tr.querySelector('button').onclick=()=>mmSaveCtx(m.id,tr.querySelector('input'));
       tb.appendChild(tr);
     });
+    try{
+      const list=await window.pywebview.api.api_provider_list();
+      renderApiList(list||[]);
+    }catch(e){ renderApiList([]); }
   }catch(e){
     $('mmStatus').textContent='读取模型信息失败：'+e;
   }
@@ -2347,6 +2397,114 @@ function mmUpdateCtxHint(){
   hint.className='mm-hint'+(n>lim.native||(!base.kv_in_ram&&hw.count&&hw.free_mb<need)?' warn':'');
   if(n>lim.native && !base.kv_in_ram && hw.count && hw.free_mb<need) hint.className='mm-hint err';
   hint.textContent=parts.join('；');
+}
+
+/* ---------------- API 接入（自定义 OpenAI 兼容服务） ---------------- */
+let _apiList=[], _apiEditId=null;
+
+function apiMsg(t,cls){
+  const el=$('apiMsg'); if(!el) return;
+  el.textContent=t||'';
+  el.style.color = cls==='err'?'var(--err)':(cls==='ok'?'#5ad07a':'');
+}
+
+function renderApiList(list){
+  _apiList=list||[];
+  const box=$('apiList'); if(!box) return;
+  box.innerHTML='';
+  if(!_apiList.length){
+    const d=document.createElement('div'); d.className='api-empty';
+    d.textContent='还没接入任何 API。填下面表单就能加一个（OpenAI 兼容端点都行）。';
+    box.appendChild(d); return;
+  }
+  _apiList.forEach(p=>{
+    const row=document.createElement('div'); row.className='api-item';
+    const main=document.createElement('div'); main.className='ai-main';
+    const nm=document.createElement('div'); nm.className='ai-name';
+    nm.textContent=(p.name||p.id)+((p.enabled===false)?'（已停用）':'')+(p.has_key?'':' · 无 Key');
+    const sub=document.createElement('div'); sub.className='ai-sub'; sub.textContent=p.base_url||'';
+    const chips=document.createElement('div'); chips.className='ai-chips';
+    (p.models||[]).forEach(m=>{
+      const c=document.createElement('span'); c.className='ai-chip'; c.textContent=m; chips.appendChild(c);
+    });
+    main.appendChild(nm); main.appendChild(sub);
+    if((p.models||[]).length) main.appendChild(chips);
+    const bEdit=document.createElement('button'); bEdit.textContent='编辑';
+    bEdit.onclick=()=>apiEdit(p.id);
+    const bTest=document.createElement('button'); bTest.textContent='测试';
+    bTest.onclick=()=>apiTest(p.id);
+    const bDel=document.createElement('button'); bDel.className='del'; bDel.textContent='删除';
+    bDel.onclick=()=>apiDel(p.id);
+    row.appendChild(main); row.appendChild(bEdit); row.appendChild(bTest); row.appendChild(bDel);
+    box.appendChild(row);
+  });
+}
+
+function apiEdit(id){
+  const p=_apiList.find(x=>x.id===id); if(!p) return;
+  _apiEditId=id;
+  $('apiName').value=p.name||'';
+  $('apiBase').value=p.base_url||'';
+  $('apiKey').value='';
+  $('apiKey').placeholder=p.has_key?('已存 '+p.key_hint+'，留空不改'):'sk-…';
+  $('apiModels').value=(p.models||[]).join(', ');
+  apiMsg('正在编辑 '+p.name+'，改完点「保存接入」','');
+}
+
+function apiReset(){
+  _apiEditId=null;
+  ['apiName','apiBase','apiKey','apiModels'].forEach(k=>{ const el=$(k); if(el) el.value=''; });
+  const k=$('apiKey'); if(k) k.placeholder='sk-…（编辑时留空表示不改）';
+  apiMsg('','');
+}
+
+async function apiSave(){
+  const data={ id:_apiEditId||'', name:($('apiName').value||'').trim(),
+    base_url:($('apiBase').value||'').trim(),
+    api_key:($('apiKey').value||'').trim(),
+    models:($('apiModels').value||'').trim() };
+  if(!data.name){ apiMsg('先填名称','err'); return; }
+  if(!data.base_url){ apiMsg('先填 Base URL','err'); return; }
+  if(!data.models){ apiMsg('先填模型名','err'); return; }
+  const btn=$('apiSaveBtn'); if(btn) btn.disabled=true;
+  apiMsg('保存中…','');
+  try{
+    const r=await window.pywebview.api.api_provider_save(data);
+    if(!r||!r.ok){ apiMsg('保存失败：'+((r&&r.error)||'未知错误'),'err'); return; }
+    apiReset();
+    apiMsg('已保存 '+r.saved+' 个模型，已进下拉框','ok');
+    await refreshModels();
+    await refreshModelPanel();
+  }catch(e){ apiMsg('保存失败：'+e,'err'); }
+  finally{ if(btn) btn.disabled=false; }
+}
+
+async function apiTest(id){
+  const data = id ? { id:id } : { id:_apiEditId||'',
+    base_url:($('apiBase').value||'').trim(),
+    api_key:($('apiKey').value||'').trim(),
+    model:(($('apiModels').value||'').split(/[,，\s]+/)[0]||'') };
+  const btn=$('apiTestBtn'); if(btn) btn.disabled=true;
+  apiMsg('测试中…','');
+  try{
+    const r=await window.pywebview.api.api_provider_test(data);
+    if(r&&r.ok){ apiMsg(r.msg||'连通正常','ok'); }
+    else{ apiMsg('连不通：'+((r&&r.error)||'未知错误'),'err'); }
+  }catch(e){ apiMsg('连不通：'+e,'err'); }
+  finally{ if(btn) btn.disabled=false; }
+}
+
+async function apiDel(id){
+  const p=_apiList.find(x=>x.id===id);
+  if(!window.confirm('删除接入「'+((p&&p.name)||id)+'」？它下面的模型会从下拉框消失。')) return;
+  try{
+    const r=await window.pywebview.api.api_provider_delete(id);
+    if(!r||!r.ok){ apiMsg('删除失败：'+((r&&r.error)||'未知错误'),'err'); return; }
+    apiMsg('已删除','ok');
+    if(_apiEditId===id) apiReset();
+    await refreshModels();
+    await refreshModelPanel();
+  }catch(e){ apiMsg('删除失败：'+e,'err'); }
 }
 
 const WB_META={
