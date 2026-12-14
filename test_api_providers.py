@@ -92,6 +92,15 @@ check("_api_split 正常", db._api_split("gpt-4o-mini#api:myprov") == ("gpt-4o-m
 check("_api_split 非 API 模型", db._api_split("qwen.gguf#cpp") == ("qwen.gguf#cpp", ""))
 check("_api_endpoint 普通", db._api_endpoint("https://api.deepseek.com") == "https://api.deepseek.com/v1/chat/completions")
 check("_api_endpoint 带 /v1", db._api_endpoint("https://x.cn/v1/") == "https://x.cn/v1/chat/completions")
+check("_api_endpoint 方舟 /api/v3",
+      db._api_endpoint("https://ark.cn-beijing.volces.com/api/v3") ==
+      "https://ark.cn-beijing.volces.com/api/v3/chat/completions")
+check("_api_endpoint Coding Plan",
+      db._api_endpoint("https://ark.cn-beijing.volces.com/api/coding/v3") ==
+      "https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions")
+check("_api_models_endpoint 方舟",
+      db._api_models_endpoint("https://ark.cn-beijing.volces.com/api/v3") ==
+      "https://ark.cn-beijing.volces.com/api/v3/models")
 
 # ---------------------------------------------------------------- 2. 增删改查
 r = db.Api().api_provider_save({"name": "假服务", "base_url": BASE, "api_key": "sk-test-123456",
@@ -170,6 +179,116 @@ check("非流式回退", out2.get("content") == "非流式回答", out2)
 # ---------------------------------------------------------------- 6. 上下文默认值
 check("API 模型默认上下文 64k", db._ctx_for_model("x" + db.API_SUFFIX + pid) == 65536,
       db._ctx_for_model("x" + db.API_SUFFIX + pid))
+
+# ---------------------------------------------------------------- 6b. DeepSeek V4.1 Flash
+ARK_ID = "deepseek-v4-1-flash-economy-261017"
+check("识别官方 Flash 名", db._is_ds_flash("deepseek-flash"))
+check("识别方舟 Flash 名", db._is_ds_flash(ARK_ID), ARK_ID)
+check("Flash 默认 1M 上下文", db._default_ctx(ARK_ID + db.API_SUFFIX + pid) == 1000000,
+      db._default_ctx(ARK_ID + db.API_SUFFIX + pid))
+check("Flash 输出上限兜到 32k", db._api_output_cap(ARK_ID, 3000) == 32768, db._api_output_cap(ARK_ID, 3000))
+check("普通模型不改输出上限", db._api_output_cap("gpt-4o-mini", 3000) == 3000)
+
+ds = db.Api().api_provider_save({"name": "方舟 Flash", "base_url": BASE, "api_key": "ark-test",
+                                 "models": ARK_ID, "reasoning": ""})
+dsid = ds["id"]
+pl = db._api_payload([{"role": "user", "content": "hi"}], ARK_ID, dsid, tools=[{"type": "function"}])
+check("Agent 请求自动拉满思考", pl.get("reasoning_effort") == "max", pl.get("reasoning_effort"))
+check("Flash 请求体 max_tokens 至少 32k", pl.get("max_tokens") == 32768, pl.get("max_tokens"))
+
+db.Api().api_provider_save({"id": dsid, "name": "方舟 Flash", "base_url": BASE, "api_key": "",
+                            "models": ARK_ID, "reasoning": "disabled"})
+pl2 = db._api_payload([{"role": "user", "content": "hi"}], ARK_ID, dsid)
+check("可显式关闭思考", pl2.get("thinking") == {"type": "disabled"}, pl2)
+check("关闭思考时不带 reasoning_effort", "reasoning_effort" not in pl2, pl2)
+
+db.Api().api_provider_save({"id": dsid, "name": "方舟 Flash", "base_url": BASE, "api_key": "",
+                            "models": ARK_ID, "reasoning": "max"})
+check("reasoning 回显", [x for x in db.Api().api_provider_list() if x["id"] == dsid][0].get("reasoning") == "max")
+db.Api().api_provider_delete(dsid)
+
+# ---------------------------------------------------------------- 6c. 端点不认 reasoning_effort 时自动摘参重试
+class ReasoningStrict(http.server.BaseHTTPRequestHandler):
+    hits = 0
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        ReasoningStrict.hits += 1
+        n = int(self.headers.get("Content-Length") or 0)
+        payload = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+        if "reasoning_effort" in payload or "thinking" in payload:
+            body = json.dumps({"error": {"message": "unsupported parameter: reasoning_effort"}}).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if payload.get("stream"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for piece in ("摘参", "后正常"):
+                chunk = {"choices": [{"delta": {"content": piece}}]}
+                self.wfile.write(("data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n").encode())
+                self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+            return
+        body = json.dumps({"choices": [{"message": {"content": "摘参后正常"}}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+srv3 = socketserver.TCPServer(("127.0.0.1", 0), ReasoningStrict)
+threading.Thread(target=srv3.serve_forever, daemon=True).start()
+p3 = db.Api().api_provider_save({"name": "严格端点", "base_url": "http://127.0.0.1:%d" % srv3.server_address[1],
+                                 "api_key": "", "models": "deepseek-flash", "reasoning": "max"})
+out3 = db.chat([{"role": "user", "content": "hi"}], model="deepseek-flash" + db.API_SUFFIX + p3["id"])
+check("400 时自动摘掉思考参数重试", out3.get("content") == "摘参后正常", out3)
+check("确实重试了一次", ReasoningStrict.hits == 2, ReasoningStrict.hits)
+srv3.shutdown()
+
+# ---------------------------------------------------------------- 6d. 方舟 /api/v3 路径 + 请求参数
+class FakeArk(http.server.BaseHTTPRequestHandler):
+    seen = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        payload = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+        FakeArk.seen.append((self.path, self.headers.get("Authorization"), payload))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for piece in ("方舟", "通了"):
+            chunk = {"choices": [{"delta": {"content": piece}}]}
+            self.wfile.write(("data: " + json.dumps(chunk, ensure_ascii=False) + "\n\n").encode())
+            self.wfile.flush()
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+srv4 = socketserver.TCPServer(("127.0.0.1", 0), FakeArk)
+threading.Thread(target=srv4.serve_forever, daemon=True).start()
+p4 = db.Api().api_provider_save({
+    "name": "假方舟", "base_url": "http://127.0.0.1:%d/api/v3" % srv4.server_address[1],
+    "api_key": "ark-test", "models": ARK_ID, "reasoning": ""}) 
+out4 = db.chat([{"role": "user", "content": "hi"}],
+               model=ARK_ID + db.API_SUFFIX + p4["id"],
+               tools=[{"type": "function", "function": {"name": "t"}}])
+path4, auth4, body4 = FakeArk.seen[0]
+check("方舟请求打到 /api/v3/chat/completions", path4 == "/api/v3/chat/completions", path4)
+check("方舟请求带 Bearer", auth4 == "Bearer ark-test", auth4)
+check("方舟请求思考拉满", body4.get("reasoning_effort") == "max", body4.get("reasoning_effort"))
+check("方舟请求 max_tokens 兜底", body4.get("max_tokens") == 32768, body4.get("max_tokens"))
+check("方舟流式内容拼接", out4.get("content") == "方舟通了", out4)
+srv4.shutdown()
 
 # ---------------------------------------------------------------- 7. 删除并清理上下文
 db.Api().set_model_ctx("fake-chat" + db.API_SUFFIX + pid, 32768)

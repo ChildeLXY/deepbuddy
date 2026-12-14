@@ -26,6 +26,7 @@ import threading
 import subprocess
 import urllib.parse
 import urllib.request
+import urllib.error
 import webbrowser
 import platform
 
@@ -801,7 +802,10 @@ def _default_ctx(model):
     if m.endswith("#cloud"):
         return 131072
     if API_SUFFIX in m:
-        return 65536      # 第三方 API 一般 64k 起步；具体以用户在表格里保存的为准
+        # DeepSeek V4.1 Flash 原生 1M 上下文；其余第三方 API 一般 64k 起步
+        if _is_ds_flash(m):
+            return 1000000
+        return 65536      # 具体以用户在表格里保存的为准
     return 8192
 
 
@@ -1272,19 +1276,82 @@ def _api_split(model):
     return s[:i], s[i + len(API_SUFFIX):]
 
 
-def _api_endpoint(base):
-    """Base URL → /v1/chat/completions。填到 /v1 也认，不重复拼。"""
+def _api_root(base):
+    """Base URL → API 根路径。
+
+    兼容三种写法：
+      https://api.deepseek.com          → …/v1
+      https://x.cn/v1                   → …/v1（已带版本，不重复拼）
+      https://ark.cn-beijing.volces.com/api/v3 → …/api/v3（火山方舟）
+      https://…/api/coding/v3           → …/api/coding/v3（Coding Plan）
+    """
     b = str(base or "").strip().rstrip("/")
-    if b.endswith("/v1"):
-        return b + "/chat/completions"
-    return b + "/v1/chat/completions"
+    if re.search(r"/v\d+$", b):
+        return b
+    return b + "/v1"
+
+
+def _api_endpoint(base):
+    """Base URL → …/chat/completions。"""
+    return _api_root(base) + "/chat/completions"
 
 
 def _api_models_endpoint(base):
-    b = str(base or "").strip().rstrip("/")
-    if b.endswith("/v1"):
-        return b + "/models"
-    return b + "/v1/models"
+    return _api_root(base) + "/models"
+
+
+_DS_FLASH_NAMES = ("deepseek-flash", "deepseek-v4-flash", "deepseek-v4.1-flash",
+                   "deepseek-v4-1-flash", "deepseek-v4.1-flash-economy")
+
+
+def _is_deepseek_model(model):
+    return "deepseek" in str(model or "").lower()
+
+
+def _is_ds_flash(model):
+    m = str(model or "").lower()
+    return any(k in m for k in _DS_FLASH_NAMES)
+
+
+def _api_output_cap(model, num_predict):
+    """DeepSeek V4.1 Flash 默认开思考，思考内容也吃 max_tokens。
+
+    外部调用方习惯传 3000（本地模型的默认值），思考链一长就会把输出截断，
+    表现反而是"比 DSH 弱"。这里给 Flash 兜一个 32k 的输出上限：上限只是
+    允许值，不强制生成，不会拖慢普通回答。
+    """
+    n = int(num_predict or 0)
+    if _is_ds_flash(model):
+        return max(n, 32768)
+    return n
+
+
+def _api_payload(messages, model, pid, num_predict=3000, json_mode=False, tools=None):
+    """拼 OpenAI 兼容请求体；DeepSeek 的思考模式参数单独处理。
+
+    reasoning 是提供商级配置：disabled / low / high / max / 空（自动）。
+    自动时，带 tools 的 Agent 请求发 reasoning_effort=max——DeepSeek 对
+    Claude Code、OpenCode 这类 Agent 客户端会自动拉满，DeepBuddy 的
+    system 提示词不一定被识别成 Agent，显式指定才能和 DSH 对齐。
+    """
+    p = _api_provider(pid) or {}
+    payload = {"model": model, "messages": messages,
+               "temperature": 0.2,
+               "max_tokens": _api_output_cap(model, num_predict)}
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+    elif json_mode:
+        payload["response_format"] = {"type": "json_object"}
+    if _is_deepseek_model(model):
+        want = str(p.get("reasoning") or "").strip().lower()
+        if want == "disabled":
+            payload["thinking"] = {"type": "disabled"}
+        elif want in ("low", "high", "max"):
+            payload["reasoning_effort"] = want
+        elif tools:
+            payload["reasoning_effort"] = "max"
+    return payload
 
 
 def _api_chat(messages, model, pid, num_predict=3000, timeout=300,
@@ -1294,20 +1361,37 @@ def _api_chat(messages, model, pid, num_predict=3000, timeout=300,
     if not p:
         raise RuntimeError("API 接入不存在：%s" % pid)
     url = _api_endpoint(p.get("base_url"))
-    payload = {"model": model, "messages": messages,
-               "temperature": 0.2, "max_tokens": num_predict}
-    if tools:
-        payload["tools"] = tools
-        payload["tool_choice"] = "auto"
-    elif json_mode:
-        payload["response_format"] = {"type": "json_object"}
+    payload = _api_payload(messages, model, pid, num_predict=num_predict,
+                           json_mode=json_mode, tools=tools)
     headers = {"Content-Type": "application/json"}
     key = str(p.get("api_key") or "").strip()
     if key:
         headers["Authorization"] = "Bearer " + key
+
+    def _call_stream(body):
+        return _stream_chat(url, body, _LOCAL, timeout, cancel, "openai",
+                            headers=headers)
+
     try:
-        content, thinking, calls = _stream_chat(url, payload, _LOCAL, timeout,
-                                                cancel, "openai", headers=headers)
+        try:
+            content, thinking, calls = _call_stream(payload)
+        except urllib.error.HTTPError as e:
+            # 有的 OpenAI 兼容端点不认 reasoning_effort / thinking，400 时
+            # 摘掉这两个参数再试一次，避免整条接入直接不可用。
+            if e.code in (400, 422) and ("reasoning_effort" in payload or "thinking" in payload):
+                detail = ""
+                try:
+                    detail = e.read().decode("utf-8", "ignore")
+                except Exception:
+                    pass
+                if "reasoning" in detail.lower() or "thinking" in detail.lower():
+                    payload.pop("reasoning_effort", None)
+                    payload.pop("thinking", None)
+                    content, thinking, calls = _call_stream(payload)
+                else:
+                    raise
+            else:
+                raise
         if content or thinking or calls:
             return _resp(content, thinking, calls)
     except TaskCancelled:
@@ -4560,6 +4644,7 @@ class Api:
                         "base_url": p.get("base_url") or "", "models": models,
                         "preset": str(p.get("preset") or ""),
                         "protocol": str(p.get("protocol") or "openai"),
+                        "reasoning": str(p.get("reasoning") or ""),
                         "enabled": bool(p.get("enabled", True)),
                         "has_key": bool(key), "key_hint": hint})
         return out
@@ -4612,6 +4697,9 @@ class Api:
         rec["base_url"] = base
         rec["preset"] = str(data.get("preset") or rec.get("preset") or "")
         rec["protocol"] = str(data.get("protocol") or rec.get("protocol") or "openai")
+        if "reasoning" in data:
+            rv = str(data.get("reasoning") or "").strip().lower()
+            rec["reasoning"] = rv if rv in ("", "disabled", "low", "high", "max") else ""
         rec["enabled"] = bool(data.get("enabled", rec.get("enabled", True)))
         if key:
             rec["api_key"] = key

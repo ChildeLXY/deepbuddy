@@ -2482,14 +2482,16 @@ let _apiList=[], _apiEditId=null, _apiForm=null, _apiCand=[], _apiCandFilter='';
 let _apiStep='mode', _apiNameById={};
 
 const API_PRESETS=[
-  {key:'deepseek',  name:'DeepSeek',        base:'https://api.deepseek.com',                              models:['deepseek-chat','deepseek-reasoner'], note:'官方 OpenAI 兼容端点'},
+  {key:'deepseek',  name:'DeepSeek',        base:'https://api.deepseek.com',                              models:['deepseek-flash'],                    note:'官方端点 · V4.1 Flash · 1M 上下文'},
   {key:'openai',    name:'OpenAI',          base:'https://api.openai.com/v1',                              models:['gpt-4o-mini','gpt-4o'],              note:'官方端点，需要外网'},
   {key:'moonshot',  name:'Kimi（Moonshot）', base:'https://api.moonshot.cn/v1',                            models:['kimi-k2-0905-preview'],              note:'月之暗面开放平台'},
   {key:'zhipu',     name:'智谱 GLM',        base:'https://open.bigmodel.cn/api/paas/v4',                   models:['glm-4.6'],                           note:'bigmodel 开放平台'},
   {key:'dashscope', name:'通义千问（百炼）', base:'https://dashscope.aliyuncs.com/compatible-mode/v1',     models:['qwen-max','qwen-plus'],              note:'阿里云兼容模式'},
   {key:'siliconflow',name:'硅基流动',       base:'https://api.siliconflow.cn/v1',                          models:['deepseek-ai/DeepSeek-V3.2'],         note:'多模型聚合'},
   {key:'openrouter',name:'OpenRouter',      base:'https://openrouter.ai/api/v1',                           models:[],                                    note:'聚合平台，模型很多'},
-  {key:'volc',      name:'火山方舟',        base:'https://ark.cn-beijing.volces.com/api/v3',               models:[],                                    note:'豆包 / 火山模型'}
+  {key:'volc',      name:'火山方舟',        base:'https://ark.cn-beijing.volces.com/api/v3',              models:['deepseek-v4-1-flash-261017','deepseek-v4-1-flash-economy-261017'], note:'DeepSeek V4.1 Flash · 1M 上下文'},
+  {key:'volc-coding',name:'火山方舟 Coding Plan',base:'https://ark.cn-beijing.volces.com/api/coding/v3',   models:['deepseek-v4.1-flash','deepseek-v4.1-flash-economy'], note:'订阅套餐专属地址 · DSH 同款通道'},
+  {key:'volc-plan', name:'火山方舟 Agent Plan',base:'https://ark.cn-beijing.volces.com/api/plan/v3',     models:['deepseek-v4.1-flash','deepseek-v4.1-flash-economy'], note:'Agent 套餐专属地址 · 1M 上下文'}
 ];
 
 function apiPresetName(key){
@@ -2559,7 +2561,7 @@ function apiEdit(id){
   const p=_apiList.find(x=>x.id===id); if(!p) return;
   _apiEditId=id;
   _apiForm={ id:id, name:p.name||'', base:p.base_url||'', key:'', hasKey:!!p.has_key,
-             keyHint:p.key_hint||'', preset:p.preset||'custom',
+             keyHint:p.key_hint||'', preset:p.preset||'custom', reasoning:p.reasoning||'',
              models:(p.models||[]).slice() };
   _apiCand=[]; _apiCandFilter=''; _apiStep='editor';
   $('apiDlgTitle').textContent='编辑 '+(p.name||p.id);
@@ -2595,7 +2597,7 @@ function apiRenderMode(body,foot){
   const c2=document.createElement('button'); c2.className='apimode-card'; c2.type='button';
   c2.innerHTML='<b>自定义模型 API</b><span>连接中转站、自部署服务，或其他兼容 OpenAI 协议的接口，需要自己填 API 地址和模型。</span>';
   c2.onclick=()=>{
-    _apiForm={ id:'', name:'', base:'', key:'', hasKey:false, keyHint:'', preset:'custom', models:[] };
+    _apiForm={ id:'', name:'', base:'', key:'', hasKey:false, keyHint:'', preset:'custom', reasoning:'', models:[] };
     _apiCand=[]; _apiCandFilter=''; _apiStep='editor';
     $('apiDlgTitle').textContent='添加模型提供商';
     apiRenderDlg();
@@ -2671,9 +2673,22 @@ function apiRenderEditor(body,foot){
   body.appendChild(apiField('API 密钥', keyWrap, F.hasKey?'已保存过密钥，留空表示不修改。':''));
 
   const modelIn=document.createElement('input'); modelIn.id='apiFModels'; modelIn.value=(F.models||[]).join(', ');
-  modelIn.placeholder='deepseek-chat, deepseek-reasoner（逗号分隔，也可点下面拉取）';
+  modelIn.placeholder='deepseek-flash（逗号分隔，也可点下面拉取）';
   modelIn.oninput=()=>{ F.models=(modelIn.value||'').split(/[,，;；\s]+/).filter(Boolean); };
   body.appendChild(apiField('模型', modelIn));
+
+  const thinkSel=document.createElement('select'); thinkSel.id='apiFReasoning';
+  [['','自动（Agent 请求按最高强度，和 DSH 一致）'],
+   ['disabled','关闭思考（响应最快）'],
+   ['low','低'],
+   ['high','高（官方默认）'],
+   ['max','最高']].forEach(([v,t])=>{
+    const o=document.createElement('option'); o.value=v; o.textContent=t; thinkSel.appendChild(o);
+  });
+  thinkSel.value=F.reasoning||'';
+  thinkSel.onchange=()=>{ F.reasoning=thinkSel.value; };
+  body.appendChild(apiField('思考强度', thinkSel,
+    'DeepSeek V4.1 系列生效；关掉思考最快，开最高最稳。其他提供商会忽略这项。'));
 
   const bar=document.createElement('div'); bar.className='apifetch';
   const fetchBtn=document.createElement('button'); fetchBtn.type='button'; fetchBtn.id='apiFetchBtn';
@@ -2781,7 +2796,8 @@ async function apiSaveProvider(btn){
   try{
     const r=await window.pywebview.api.api_provider_save({
       id:_apiEditId||'', name:name, base_url:base, api_key:(F.key||'').trim(),
-      preset:F.preset||'', protocol:'openai', models:models.join(',') });
+      preset:F.preset||'', protocol:'openai', reasoning:F.reasoning||'',
+      models:models.join(',') });
     if(!r||!r.ok){
       if(msg){ msg.textContent='保存失败：'+((r&&r.error)||'未知错误'); msg.style.color='var(--err)'; }
       return;
