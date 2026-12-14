@@ -100,6 +100,9 @@ SPECS = {
             "max_results": _p(["max_results", "limit", "max", "top"], TYPE_INT, False, 50),
             # 结果分页（P2 收尾）：跳过前 N 处命中，配合 max_results 往后翻
             "offset": _p(["offset", "skip", "from_hit", "start_hit"], TYPE_INT, False, 0),
+            # 上下文行：命中行前后各带 N 行，省掉「grep 完再 read_file」的往返
+            "context": _p(["context", "ctx", "before_after", "surrounding"],
+                          TYPE_INT, False, 0),
             "ignore_case": _p(["ignore_case", "case_insensitive", "icase"],
                               TYPE_BOOL, False, False),
         },

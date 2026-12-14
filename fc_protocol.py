@@ -30,13 +30,17 @@ READ_ONLY = ("list_dir", "read_file", "grep", "glob", "web_search",
 
 # 工具描述：一行一个，进 schema 用。写得比散文短，省 token 也够模型判断。
 TOOL_DESC = {
-    "list_dir": "列出目录内容（含条目大小）；大目录用 offset/limit 分页，一次别全要。",
+    "list_dir": "列出目录内容（含条目大小）；大目录用 offset/limit 分页，一次别全要。"
+                "已经知道要找什么内容时，直接 grep，不要先 list_dir 再逐个读。",
     "read_file": "读取文本文件：默认读头部；可用 offset/limit 按行区间读，"
-                 "或 start_char/max_chars 按字符续读超长单行文件。",
+                 "或 start_char/max_chars 按字符续读超长单行文件。"
+                 "只找某段内容时先用 grep 拿到行号，再用 offset/limit 精读那几十行。",
     "write_file": "覆盖写入文本文件；已存在时自动备份为 .dbak。",
     "append_file": "在文本文件末尾追加内容。",
     "edit_file": "精确替换文件里的一段文本（改一行用这个，别重写整个文件）。",
-    "grep": "在目录里按内容搜索，返回 文件:行号: 命中行。",
+    "grep": "在文件内容里搜字符串/错误码/函数名，返回 文件:行号: 命中行；"
+            "带 context=2 会多给命中行前后各两行，通常看完就能直接改，不用再 read_file。"
+            "大文件、日志、陌生代码库里找东西，第一步就用它定位，不要整文件翻页读。",
     "glob": "按文件名通配符查找文件（支持 ** 递归）。",
     "write_docx": "生成 Word 文档（.docx）。长文档先写骨架，再用 append_docx 分次补。",
     "append_docx": "往已存在的 .docx 尾部追加章节，不重写整个文档。",

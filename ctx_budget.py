@@ -153,6 +153,39 @@ def is_dependent(m):
     return is_tool_result(m) or is_system_notice(m)
 
 
+def _action_digest(msgs, max_items=8):
+    """把被裁掉的中间步骤压成一行「已做过什么」。
+
+    对应 DSH 的 compaction：裁剪不能只丢一句「省略了 N 条」——那样模型会忘了
+    自己改过哪些文件、跑过什么命令，于是重复劳动或直接编造结果。这里用确定性
+    摘要（不调模型）保留动作序列：工具名 + 关键参数 + 最后一条结果摘要。
+    """
+    items = []
+    for m in msgs or []:
+        role = m.get("role")
+        if role == "assistant":
+            for c in (m.get("tool_calls") or []):
+                fn = (c or {}).get("function") or {}
+                name = str(fn.get("name") or "").strip()
+                if not name:
+                    continue
+                arg = str(fn.get("arguments") or "").replace("\n", " ").strip()
+                items.append("%s(%s)" % (name, arg[:50]) if arg else name)
+        elif role == "tool":
+            name = str(m.get("name") or "tool").strip()
+            txt = str(m.get("content") or "").replace("\n", " ").strip()
+            if txt:
+                items.append("%s→%s" % (name, txt[:40]))
+    # 连续重复的动作只留一次（模型最常犯的错就是原地打转）
+    out = []
+    for it in items:
+        if not out or out[-1] != it:
+            out.append(it)
+    if len(out) > max_items:
+        out = out[-max_items:]
+    return "；".join(out)
+
+
 def trim_messages(messages, budget_tokens=None, model=None, describe=False):
     """按 token 预算裁剪对话，只在成对边界下刀。
 
@@ -160,6 +193,7 @@ def trim_messages(messages, budget_tokens=None, model=None, describe=False):
     - 超预算：保留 system + 首条任务，从尾部按 token 累加，切点若落在
       「工具结果 / 系统提示」上，就把它的上一条调用一起拉进来，
       最后插入一条省略提示。
+    - 省略提示里带上被丢步骤的动作摘要（DSH compaction 的可读版）。
     - describe=True 时额外返回 (used, budget) 供 UI 展示。
     """
     if not messages:
@@ -188,8 +222,14 @@ def trim_messages(messages, budget_tokens=None, model=None, describe=False):
         return (messages, used, budget) if describe else messages
 
     head = list(messages[:HEAD_KEEP])
-    notice = {"role": "user",
-              "content": "（更早的 %d 条中间步骤已省略，继续当前任务）" % dropped}
+    digest = _action_digest(messages[HEAD_KEEP:tail_start])
+    if digest:
+        content = ("（更早的 %d 条中间步骤已省略。已做过的事，按顺序：%s。"
+                   "需要原始输出就用 read_file 重新读取对应文件，"
+                   "或重新执行对应工具取回；不要凭记忆猜结果。）" % (dropped, digest))
+    else:
+        content = "（更早的 %d 条中间步骤已省略，继续当前任务）" % dropped
+    notice = {"role": "user", "content": content}
     out = head + [notice] + list(messages[tail_start:])
     return (out, used, budget) if describe else out
 

@@ -404,6 +404,14 @@ _FC_RULES = """【工具调用规则（必须严格遵守）】
     不要把大纲、分镜或 Markdown 当成交付物。
 12. 操作网页优先 browser_*（选择器/文字定位）；只有操作桌面程序时才用 computer_*。
     浏览器/键鼠动作会把结果留在时间线，别假装点过。
+13. 找东西先 grep：在日志、大文件、陌生目录里找字符串 / 错误码 / 函数名，第一步用 grep
+    定位（加 context=2 连前后两行一起看），再决定要不要 read_file 精读；
+    不要先 list_dir 再一页页翻。工具已经成功返回结果的动作，不要原样重复第二遍。
+14. 多文件批量改同一个标识符：先 grep 拿到全部命中位置，再对每个文件用 edit_file
+    且 replace_all=true 一次改完，最后统一 grep 验证一次；不要逐个文件先 read_file 再改。
+    文件很短（几十行以内）时，直接 write_file 整篇重写比「读一遍再精确替换」更省步骤。
+15. 改完只验证真正会出错的地方：跑一次测试或用 grep 确认关键点即可，不要对每个文件
+    再逐个 read_file 复读；工具回执已经说明写入成功了。
 
 """
 
@@ -1335,9 +1343,23 @@ def _api_payload(messages, model, pid, num_predict=3000, json_mode=False, tools=
     system 提示词不一定被识别成 Agent，显式指定才能和 DSH 对齐。
     """
     p = _api_provider(pid) or {}
+    # 采样参数对齐 DSH 的官方基准口径：DeepSeek 系走 temperature=1.0 / top_p=0.95
+    # （DSH minimal 跑 Terminal-Bench 2.1 用的就是这套），其余后端仍用 0.2 的稳值。
+    # 提供商里存了 temperature / top_p 时以用户填的为准。
+    _ds = _is_deepseek_model(model)
+    def _num(key, default):
+        raw = p.get(key)
+        if raw in (None, ""):
+            return default
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return default
     payload = {"model": model, "messages": messages,
-               "temperature": 0.2,
+               "temperature": _num("temperature", 1.0 if _ds else 0.2),
                "max_tokens": _api_output_cap(model, num_predict)}
+    if _ds:
+        payload["top_p"] = _num("top_p", 0.95)
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
@@ -2418,6 +2440,7 @@ def tool_grep(args):
         return "错误：路径不存在 → %s" % root
     max_results = max(1, min(int(args.get("max_results") or 50), 200))
     start = max(0, int(args.get("offset") or 0))
+    ctx_n = max(0, min(int(args.get("context") or 0), 5))
     icase = bool(args.get("ignore_case"))
     rx, literal = None, pat
     try:
@@ -2445,14 +2468,24 @@ def tool_grep(args):
                 continue
             with open(fp, "r", encoding="utf-8", errors="ignore") as f:
                 files_scanned += 1
-                for ln, line in enumerate(f, 1):
+                lines = f.readlines()
+                for idx, line in enumerate(lines, 1):
                     s = line.rstrip("\r\n")
                     ok = rx.search(s) if rx else (literal in (s.lower() if icase else s))
                     if ok:
                         total_hits += 1
                         if total_hits <= start:
                             continue        # 分页：跳过前 offset 处
-                        rows.append("%s:%d: %s" % (fp, ln, s.strip()[:300]))
+                        if ctx_n:
+                            lo = max(1, idx - ctx_n)
+                            hi = min(len(lines), idx + ctx_n)
+                            for j in range(lo, hi + 1):
+                                mark = ":" if j == idx else "-"
+                                rows.append("%s%s%d%s %s" % (
+                                    fp, mark, j, mark,
+                                    lines[j - 1].rstrip("\r\n").strip()[:300]))
+                        else:
+                            rows.append("%s:%d: %s" % (fp, idx, s.strip()[:300]))
                         if len(rows) >= max_results:
                             truncated = True
                             break
@@ -3480,6 +3513,66 @@ def _ctx_label(messages, model=None):
         return ""
 
 
+# ---------------- 工具结果落盘（对齐 DSH 的 spill） ----------------
+# 超长结果剪枝后，原文如果直接丢掉，模型想回看某一段就永远拿不到了。
+# DSH 的做法是把完整输出写到文件、只回一个路径；这里同样处理：
+# 正文仍给头尾（模型多数时候够用），完整版落盘，需要细节时自己 read_file。
+SPILL_DIR = os.path.join(_DATA_BASE, "spill")
+SPILL_KEEP = 200          # 最多留 200 个 spill 文件，超了删最旧的
+SPILL_MAX_BYTES = 8 * 1024 * 1024   # 单个 spill 最多 8MB，再大就只留头尾
+
+
+def _spill_write(tool, text):
+    """把完整工具输出写到 spill 文件，返回路径；失败返回空串（不影响任务）。"""
+    try:
+        os.makedirs(SPILL_DIR, exist_ok=True)
+        safe = re.sub(r"[^0-9A-Za-z_]+", "_", str(tool or "tool"))[:24] or "tool"
+        name = "%s_%s_%s.txt" % (time.strftime("%Y%m%d_%H%M%S"), safe,
+                                 uuid.uuid4().hex[:6])
+        path = os.path.join(SPILL_DIR, name)
+        data = str(text or "")
+        if len(data.encode("utf-8", "ignore")) > SPILL_MAX_BYTES:
+            half = SPILL_MAX_BYTES // 2
+            data = data.encode("utf-8", "ignore")[:half].decode("utf-8", "ignore") \
+                + "\n\n[... 文件过大，中间已省略 ...]\n\n" \
+                + data.encode("utf-8", "ignore")[-half:].decode("utf-8", "ignore")
+        with open(path, "w", encoding="utf-8", errors="replace") as f:
+            f.write(data)
+        _spill_gc()
+        return path
+    except Exception:
+        return ""
+
+
+def _spill_gc():
+    """只保留最近 SPILL_KEEP 个 spill 文件。"""
+    try:
+        files = [os.path.join(SPILL_DIR, n) for n in os.listdir(SPILL_DIR)]
+        files = [p for p in files if os.path.isfile(p)]
+        if len(files) <= SPILL_KEEP:
+            return
+        files.sort(key=lambda p: os.path.getmtime(p))
+        for p in files[: len(files) - SPILL_KEEP]:
+            try:
+                os.remove(p)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+def _fit_tool_result(tid, tool, text):
+    """工具结果统一过闸：超长剪枝 + 完整内容落盘，返回给模型看的文本。"""
+    body, pruned = ctx_budget.fit_tool_result(text)
+    if not pruned:
+        return body
+    path = _spill_write(tool, text)
+    if path:
+        body += ("\n\n（完整输出共 %d 字符，已存到 %s；需要中间细节就用 read_file "
+                 "分段读那个文件）" % (len(str(text or "")), path))
+    return body
+
+
 # ---------------- 附件 ----------------
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 TEXT_EXT = {".txt", ".md", ".markdown", ".json", ".csv", ".log", ".ini", ".cfg", ".conf",
@@ -4050,7 +4143,7 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
                 result = str(result)
                 _emit(tid, "result", tool=tool, text=result[:4000],
                       truncated=len(result) > 4000)
-                note, _ = ctx_budget.fit_tool_result(result)
+                note = _fit_tool_result(tid, tool, result)
                 hint = reps.feed(tool, args)
                 if hint:
                     note += "\n\n" + hint
@@ -4092,7 +4185,7 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
                 result = str(result)
                 _emit(tid, "result", tool=name, text=result[:4000],
                       truncated=len(result) > 4000)
-                body, _ = ctx_budget.fit_tool_result(result)
+                body = _fit_tool_result(tid, name, result)
                 hint = reps.feed(name, c["args"] if isinstance(c["args"], dict) else {})
                 if hint:
                     body += "\n\n" + hint
@@ -4127,7 +4220,7 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
                     res = str(res)
                     _emit(tid, "result", tool=c2["name"], text=res[:4000],
                           truncated=len(res) > 4000)
-                    body, _ = ctx_budget.fit_tool_result(res)
+                    body = _fit_tool_result(tid, c2["name"], res)
                     hint = reps.feed(c2["name"],
                                      c2["args"] if isinstance(c2["args"], dict) else {})
                     if hint:
@@ -4141,7 +4234,7 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
             result = str(result)
             _emit(tid, "result", tool=name, text=result[:4000],
                   truncated=len(result) > 4000)
-            body, _ = ctx_budget.fit_tool_result(result)
+            body = _fit_tool_result(tid, name, result)
             hint = reps.feed(name, c["args"] if isinstance(c["args"], dict) else {})
             if hint:
                 body += "\n\n" + hint
@@ -4443,7 +4536,7 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
             messages.append({"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)})
             # 结果统一过剪枝闸（DSH pruner 默认 8192/4096/1024）：超长输出不再
             # 被哑截断，而是「头 + 中间省略提示 + 尾」，模型知道少了多少、怎么取回。
-            note_body, _pruned = ctx_budget.fit_tool_result(result)
+            note_body = _fit_tool_result(tid, tool, result)
             note = "【工具 %s 的执行结果】\n%s" % (tool, note_body)
             hint = reps.feed(tool, args)
             if hint:
