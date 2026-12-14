@@ -1905,7 +1905,7 @@ async function send(){
   planEl=null; planCard=null;
   const arts=$('arts'); if(arts) arts.remove();
   try{
-    const r=await window.pywebview.api.start(text,$('model').value,atts,mode,expert);
+    const r=await window.pywebview.api.send(lastTaskId||'',text,$('model').value,atts,mode,expert);
     if(r&&r.error){ addMsg('err',r.error); reset(); return; }
     taskId=r.task_id; lastTaskId=taskId; curStep=null;
     polling=setInterval(tick,250);
@@ -2216,6 +2216,7 @@ async function openSession(id){
   let d=null;
   try{ d=await window.pywebview.api.load_session(id); }catch(e){}
   if(!d){ setStatus('会话读取失败',false); return; }
+  lastTaskId=id;              /* 在这个会话里继续发消息，而不是另开一个 */
   renderEmpty();
   $('steps').innerHTML='<div class="empty-steps">还没有动作。<br>发一条任务，它会一步步动手。</div>';
   const arts=$('arts'); if(arts) arts.remove();

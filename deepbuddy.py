@@ -476,6 +476,7 @@ def _new_task():
         TASKS[tid] = {"events": [], "done": False, "cursor": 0, "cancel": threading.Event(),
                       "confirm_event": None, "confirm_result": None,
                       "mode": "agent", "expert": "general", "plan": None, "files": [], "title": "",
+                      "history": [],
                       "started": time.strftime("%Y-%m-%d %H:%M:%S")}
     return tid
 
@@ -484,10 +485,16 @@ def _emit(tid, kind, **kw):
     kw["kind"] = kind
     kw["t"] = time.strftime("%H:%M:%S")
     with _LOCK:
-        TASKS.setdefault(tid, {"events": [], "done": False, "cursor": 0,
-                               "cancel": threading.Event(), "confirm_event": None,
-                               "confirm_result": None,
-                               "started": ""})["events"].append(kw)
+        t = TASKS.setdefault(tid, {"events": [], "done": False, "cursor": 0,
+                                   "cancel": threading.Event(), "confirm_event": None,
+                                   "confirm_result": None,
+                                   "started": ""})
+        t["events"].append(kw)
+        # 多轮对话：最终答复也落进 history，下一句接着聊时一起发给模型
+        if kind == "final":
+            txt = str(kw.get("text") or "").strip()
+            if txt:
+                t.setdefault("history", []).append({"role": "assistant", "content": txt})
 
 
 # ---------------- 思考链增量推送（前端「深度思考」卡片） ----------------
@@ -607,7 +614,8 @@ def _save_session(tid):
             data = {"id": tid, "title": t.get("title") or "（无标题）",
                     "started": t.get("started", ""), "mode": t.get("mode", "agent"),
                     "expert": t.get("expert", "general"),
-                    "events": list(t["events"]), "done": t["done"]}
+                    "events": list(t["events"]), "done": t["done"],
+                    "history": list(t.get("history") or [])}
         os.makedirs(SESSIONS_DIR, exist_ok=True)
         tmp = os.path.join(SESSIONS_DIR, "%s.json.tmp" % tid)
         with open(tmp, "w", encoding="utf-8") as f:
@@ -4162,6 +4170,25 @@ def _run_loop_engine(tid, user_text, model, mode, pol, cancel, deadline, ex):
         timer.cancel()
 
 
+def _history_content(turn):
+    """把一轮 user turn 转成能长期留在 history 里的纯文本（图片只记数量）。"""
+    c = (turn or {}).get("content")
+    if isinstance(c, list):
+        texts, imgs = [], 0
+        for p in c:
+            if not isinstance(p, dict):
+                continue
+            if p.get("type") == "text":
+                texts.append(str(p.get("text") or ""))
+            elif p.get("type") in ("image_url", "image"):
+                imgs += 1
+        s = "\n".join(t for t in texts if t)
+        if imgs:
+            s += ("\n（这条消息带了 %d 张图片，历史里不重复发送）" % imgs)
+        return s.strip() or "（图片）"
+    return str(c or "")
+
+
 def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
     global _LAST_MODEL
     _LAST_MODEL = model or DEFAULT_MODEL
@@ -4190,8 +4217,13 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
     mode_prompt = (_MODE_PROMPTS_FC if proto == "native" else _MODE_PROMPTS).get(mode, "")
     messages = [{"role": "system",
                  "content": (base_prompt + ex["prompt"] + mode_prompt
-                             + _system_context() + sandbox_policy.render_context(pol))},
-                turn]
+                             + _system_context() + sandbox_policy.render_context(pol))}]
+    # 多轮对话：把本会话之前的轮次接上；历史里的图片只留文字，避免每轮重复传图
+    with _LOCK:
+        hist = list(TASKS[tid].get("history") or [])
+        TASKS[tid].setdefault("history", []).append(
+            {"role": "user", "content": _history_content(turn)})
+    messages = messages + hist + [turn]
     reps = ctx_budget.RepeatTracker(threshold=2)
     _emit(tid, "user", text=user_text, files=names)
     # 引擎切换（P1）：默认走 run_task 循环；config 的 agent_engine="loop" 时
@@ -4738,6 +4770,53 @@ class Api:
         elif models and DEFAULT_MODEL not in models:
             default = models[0]
         return {"models": models, "default": default, "cloud": cloud}
+
+    def send(self, tid, text, model, atts=None, mode="agent", expert="general"):
+        """一个对话里继续发消息：tid 有效就接着聊，否则新开一个会话。
+
+        以前每条消息都走 start()（新任务），于是左栏「最近会话」被切成一条条
+        单句记录、模型也看不到上一轮。现在默认复用当前会话，历史一起带上。
+        """
+        text = (text or "").strip()
+        if isinstance(atts, dict):
+            atts = [atts]
+        atts = [a for a in (atts or []) if isinstance(a, dict) and a.get("path")]
+        if not text and not atts:
+            return {"error": "内容为空"}
+        if mode not in ("agent", "plan", "ask"):
+            mode = "agent"
+        if expert not in EXPERTS:
+            expert = "general"
+        tid = str(tid or "").strip()
+        reuse = False
+        if re.fullmatch(r"[0-9a-f]{12}", tid):
+            if tid not in TASKS:
+                d = self.load_session(tid)
+                if d:
+                    evs = list(d.get("events") or [])
+                    TASKS[tid] = {"events": evs, "done": True, "cursor": len(evs),
+                                  "cancel": threading.Event(), "confirm_event": None,
+                                  "confirm_result": None, "plan": None, "files": [],
+                                  "mode": d.get("mode") or "agent",
+                                  "expert": d.get("expert") or "general",
+                                  "title": d.get("title") or "",
+                                  "started": d.get("started") or "",
+                                  "history": list(d.get("history") or [])}
+            t = TASKS.get(tid)
+            if t:
+                if not t.get("done"):
+                    return {"error": "这个会话还在跑，等它结束或点「停止」再发。"}
+                reuse = True
+        if not reuse:
+            tid = _new_task()
+        else:
+            with _LOCK:
+                TASKS[tid]["done"] = False
+                TASKS[tid]["cancel"] = threading.Event()
+        threading.Thread(target=_run_task_threaded,
+                         args=(tid, text, model or DEFAULT_MODEL, atts, mode, expert),
+                         daemon=True).start()
+        return {"task_id": tid, "continued": reuse}
 
     def start(self, text, model, atts=None, mode="agent", expert="general"):
         text = (text or "").strip()
