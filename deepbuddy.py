@@ -3580,6 +3580,9 @@ def _model_sees_images(model):
     m = str(model or "").lower()
     if m.endswith(CPP_SUFFIX):
         return True   # llama-server 上是 Bonsai-2（视觉）
+    if API_SUFFIX in m:
+        # DeepSeek V4.1 Flash 原生多模态；其余按常见视觉模型名判断
+        return _is_ds_flash(m) or bool(re.search(r"gpt-4o|gpt-4\.1|gemini|qwen.*vl|glm-4v", m))
     if m.endswith(CLOUD_SUFFIX):
         # 云端模型的能力问兼容代理（它知道清单里标的 vision/thinking）
         return _cloud_vision(m[: -len(CLOUD_SUFFIX)])
@@ -3633,7 +3636,7 @@ def _compose_user_turn(user_text, atts, model):
     body = "\n".join(notes)
     text = (head + "\n\n【附件】\n" + body).strip() if head else ("【附件】\n" + body)
     names = [a.get("name") or os.path.basename(a["path"]) for a in atts]
-    if imgs and model.endswith(CPP_SUFFIX):
+    if imgs and (model.endswith(CPP_SUFFIX) or API_SUFFIX in model):
         content = [{"type": "text", "text": text}]
         content += [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b}} for b in imgs]
         return {"role": "user", "content": content}, names

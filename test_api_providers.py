@@ -207,6 +207,25 @@ db.Api().api_provider_save({"id": dsid, "name": "方舟 Flash", "base_url": BASE
 check("reasoning 回显", [x for x in db.Api().api_provider_list() if x["id"] == dsid][0].get("reasoning") == "max")
 db.Api().api_provider_delete(dsid)
 
+# ---------------------------------------------------------------- 6b-2. Flash 视觉消息格式
+try:
+    from PIL import Image
+    img_path = os.path.join(TMP, "tiny.jpg")
+    Image.new("RGB", (4, 4), (200, 30, 30)).save(img_path, "JPEG")
+except Exception:
+    img_path = os.path.join(TMP, "tiny.jpg")
+    with open(img_path, "wb") as f:
+        f.write(b"\xff\xd8\xff\xd9")
+msg, names = db._compose_user_turn("看看这张图", [{"path": img_path, "kind": "image"}],
+                                   "deepseek-v4.1-flash" + db.API_SUFFIX + "volc")
+parts = msg.get("content")
+check("Flash 识别为视觉模型", db._model_sees_images("deepseek-v4.1-flash" + db.API_SUFFIX + "volc"))
+check("图片转 OpenAI image_url", isinstance(parts, list) and
+      parts[0].get("type") == "text" and
+      parts[1].get("type") == "image_url" and
+      parts[1].get("image_url", {}).get("url", "").startswith("data:image/jpeg;base64,"),
+      parts if not isinstance(parts, list) else [p.get("type") for p in parts])
+
 # ---------------------------------------------------------------- 6c. 端点不认 reasoning_effort 时自动摘参重试
 class ReasoningStrict(http.server.BaseHTTPRequestHandler):
     hits = 0

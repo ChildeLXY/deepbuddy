@@ -201,14 +201,14 @@ WebView2 运行时缺失。安装 [Microsoft Edge WebView2 Runtime](https://deve
 
 不想自己配环境，可以直接用打包好的安装包（Windows x64，单文件，不用装 Python）：
 
-- Gitee 发行版（推荐，国内直连）：<https://gitee.com/liu-xingyuec/deepbuddy/releases/tag/v1.1.2>
+- Gitee 发行版（推荐，国内直连）：<https://gitee.com/liu-xingyuec/deepbuddy/releases/tag/v1.1.3>
 - 官网镜像：<https://dabaifan.cn/download/DeepBuddy.exe>
 
 v1.0.1 起是**单文件直下**，下载完直接双击运行，不用再合并分卷。
 
-大小 83.71 MB（87,774,622 字节），SHA256：`8608856eaf703fed0e968871a6e648d4bfce379d9c1db340fc35f6ab8809b315`
+大小 83.71 MB（87,774,867 字节），SHA256：`90fbfc1b842b3debb78c6b16020ab9e1701d1e5c0f2929094c28efce0fd7d663`
 
-> v1.1.2 更新：内置 DeepSeek V4.1 Flash（含火山方舟 Agent Plan / Coding Plan 专属地址）。Flash 默认 1M 上下文，Agent 请求自动按 `reasoning_effort=max` 拉满思考强度，输出上限兜到 32K，并新增「思考强度」可选项；不支持思考参数的端点会自动摘参重试。
+> v1.1.3 更新：DeepSeek V4.1 Flash 支持直接看图（附件图片转成 OpenAI `image_url`，1M 上下文 + Agent 思考拉满 + 32K 输出上限）。
 
 ---
 
