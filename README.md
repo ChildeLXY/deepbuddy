@@ -201,14 +201,14 @@ WebView2 运行时缺失。安装 [Microsoft Edge WebView2 Runtime](https://deve
 
 不想自己配环境，可以直接用打包好的安装包（Windows x64，单文件，不用装 Python）：
 
-- Gitee 发行版（推荐，国内直连）：<https://gitee.com/liu-xingyuec/deepbuddy/releases/tag/v1.0.1>
+- Gitee 发行版（推荐，国内直连）：<https://gitee.com/liu-xingyuec/deepbuddy/releases/tag/v1.1.0>
 - 官网镜像：<https://dabaifan.cn/download/DeepBuddy.exe>
 
 v1.0.1 起是**单文件直下**，下载完直接双击运行，不用再合并分卷。
 
-大小 83.69 MB（87,754,919 字节），SHA256：`ff60bfcc3560f38ed3f7f54e14369e1650b93d642d5988405f6ab749ffc6d18b`
+大小 83.70 MB（87,766,560 字节），SHA256：`cf8ac50403149ea8c827c071fde1e491c0e2ca6b560ad5f9f14335d7d0e6d9f6`
 
-> v1.0.1 修复：全屏 / 宽屏窗口下正文列被压成竖条（消息区内边距的百分比计算错误）。
+> v1.1.0 更新：新增「API 接入」（可加多个 OpenAI 兼容服务，保存后进模型下拉框并标 · API）；修复多轮对话（同一会话连续追问会带上历史，不再每句话新开任务）；修复全屏 / 宽屏下正文被压成竖条。
 
 ---
 
