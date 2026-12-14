@@ -45,6 +45,17 @@ import computer_tools # 电脑键鼠接管（pyautogui）
 
 import webview
 
+# 冻结成 exe 后，playwright 的 transport.py 会把浏览器目录默认指向包内的
+# .local-browsers（PLAYWRIGHT_BROWSERS_PATH=0），而浏览器实际装在用户目录，
+# 结果浏览器工具报 "Executable doesn't exist"。这里在导入 playwright 之前
+# 显式指到用户目录（setdefault 不会覆盖用户自己设置的值）。
+if getattr(sys, "frozen", False):
+    os.environ.setdefault(
+        "PLAYWRIGHT_BROWSERS_PATH",
+        os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
+                     "ms-playwright"),
+    )
+
 # 冻结成 exe 后，程序资源跟 exe 走；但 workspace / 配置 / 日志放在项目根，
 # 不能因为 exe 在 dist\ 下就另开一份工作区（否则资料库和源码模式看到的是两套文件）。
 if getattr(sys, "frozen", False):

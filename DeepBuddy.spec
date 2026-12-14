@@ -1,12 +1,42 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
+import importlib.util
 from PyInstaller.utils.hooks import collect_data_files
 
+HERE = os.path.abspath(SPECPATH)
+ASSETS = os.path.join(HERE, "_build_assets")
+
+
+def pkg_dir(name):
+    spec = importlib.util.find_spec(name)
+    return os.path.dirname(spec.origin)
+
+
+# ---- 数据文件 ----
 datas = [('ui.html', '.'), ('avatar_body.png', '.'), ('avatar_head.png', '.'),
          ('avatar_face.png', '.'), ('avatar_wm.png', '.')]
-# python-pptx 自带默认模板；imageio-ffmpeg 自带 ffmpeg 二进制；playwright 自带 driver
+# python-pptx 自带默认模板
 datas += collect_data_files('pptx')
-datas += collect_data_files('imageio_ffmpeg')
-datas += collect_data_files('playwright')
+
+# playwright 只带 Windows 驱动：node.exe 与 package 运行时
+# 有 _build_assets/node.exe（UPX 压缩版，95.5MB -> 24.9MB）时用它，否则回退到整包收集
+_node = os.path.join(ASSETS, 'node.exe')
+if os.path.exists(_node):
+    datas += [(_node, 'playwright/driver')]
+    datas += [(os.path.join(pkg_dir('playwright'), 'driver', 'package'),
+               'playwright/driver/package')]
+else:
+    print('WARN: 未找到 _build_assets/node.exe，回退为完整打包 playwright 驱动')
+    datas += collect_data_files('playwright')
+
+# imageio-ffmpeg 只带 ffmpeg 本体；有 UPX 版（100.5MB -> 26.7MB）时用它
+_ff = os.path.join(ASSETS, 'ffmpeg-win-x86_64-v9.0.2.exe')
+if os.path.exists(_ff):
+    datas += [(_ff, 'imageio_ffmpeg/binaries')]
+else:
+    print('WARN: 未找到 _build_assets/ffmpeg，回退为完整打包 imageio_ffmpeg')
+    datas += collect_data_files('imageio_ffmpeg')
+
 datas += [('plugins/*.py', 'plugins'), ('plugins/*.js', 'plugins'), ('plugins/*.md', 'plugins')]
 
 
@@ -16,7 +46,7 @@ a = Analysis(
     binaries=[],
     datas=datas,
     hiddenimports=['webview.platforms.winforms', 'clr_loader', 'pythonnet', 'certifi',
-                   'PIL', 'PIL.ImageTk', 'PIL.ImageDraw', 'docx', 'lxml',
+                   'PIL', 'PIL.ImageDraw', 'docx', 'lxml',
                    'media_tools', 'browser_tools', 'computer_tools',
                    'pptx', 'pptx.util', 'pptx.enum.text', 'pptx.enum.shapes',
                    'pptx.dml.color', 'edge_tts', 'imageio_ffmpeg',
@@ -25,7 +55,8 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # numpy/scipy 只被根目录的一次性脚本使用，tkinter 只被 PIL.ImageTk 间接拉入，均与主程序无关
+    excludes=['numpy', 'scipy', 'tkinter', 'matplotlib', 'pandas', 'PIL.ImageTk'],
     noarchive=False,
     optimize=0,
 )
