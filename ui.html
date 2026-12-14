@@ -704,6 +704,192 @@
   @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
 
 </style>
+<style id="chatgpt-skin">
+  /* ===== ChatGPT 风格皮肤：只覆盖样式，不改结构与逻辑 ===== */
+  :root{
+    --bg:#ffffff; --rail:#f9f9f9; --surface:#ffffff; --card:#ffffff; --card2:#f4f4f4;
+    --border:#e8e8e8; --border2:#f0f0f0; --border-h:#d6d6d6;
+    --text:#0d0d0d; --text2:#3d3d3d; --muted:#8f8f8f; --faint:#b4b4b4;
+    --accent:#0d0d0d; --accent2:#2f2f2f; --accent-soft:rgba(0,0,0,.05);
+    --on-accent:#ffffff; --wm-op:0; --glow:transparent;
+    --shadow:0 2px 10px rgba(0,0,0,.05); --shadow-sm:0 1px 1px rgba(0,0,0,.03);
+  }
+  html[data-theme="dark"]{
+    --bg:#212121; --rail:#171717; --surface:#212121; --card:#2a2a2a; --card2:#303030;
+    --border:rgba(255,255,255,.10); --border2:rgba(255,255,255,.06); --border-h:rgba(255,255,255,.22);
+    --text:#ececec; --text2:#c9c9c9; --muted:#9b9b9b; --faint:#7a7a7a;
+    --accent:#ffffff; --accent2:#e5e5e5; --accent-soft:rgba(255,255,255,.10);
+    --on-accent:#0d0d0d;
+    --shadow:0 2px 12px rgba(0,0,0,.35); --shadow-sm:none;
+  }
+  @media (prefers-color-scheme: dark){
+    html:not([data-theme="light"]){
+      --bg:#212121; --rail:#171717; --surface:#212121; --card:#2a2a2a; --card2:#303030;
+      --border:rgba(255,255,255,.10); --border2:rgba(255,255,255,.06); --border-h:rgba(255,255,255,.22);
+      --text:#ececec; --text2:#c9c9c9; --muted:#9b9b9b; --faint:#7a7a7a;
+      --accent:#ffffff; --accent2:#e5e5e5; --accent-soft:rgba(255,255,255,.10);
+      --on-accent:#0d0d0d; --shadow:0 2px 12px rgba(0,0,0,.35); --shadow-sm:none;
+    }
+  }
+  body{font:15px/1.7 "Segoe UI",system-ui,-apple-system,"Microsoft YaHei UI",sans-serif}
+
+  /* 侧栏 */
+  .rail{flex-basis:260px;background:var(--rail);border-right:1px solid var(--border);padding:12px 10px 10px}
+  .brand{padding:4px 6px 12px}
+  .brand img{width:26px;height:26px;border-radius:50%;box-shadow:none;background:none}
+  .brand-txt b{font-size:14px;font-weight:600}
+  .brand-txt span{font-size:11.5px;color:var(--muted)}
+  .new-btn{justify-content:flex-start;gap:8px;background:var(--card);border:1px solid var(--border);
+    border-radius:12px;padding:9px 12px;font-weight:500;box-shadow:none}
+  .new-btn:hover{background:var(--card2)}
+  .rail-search input{background:var(--card);border:1px solid var(--border);border-radius:10px}
+  .nav-item{border-radius:9px}
+  .nav-item:hover,.nav-item.on{background:var(--accent-soft)}
+  .rail-label{font-size:11.5px;color:var(--muted)}
+  /* 会话列表独立滚动，底部工具条固定在栏底 */
+  .rail{overflow-y:auto;overflow-x:hidden}
+  #sessList{flex:0 0 auto;max-height:34vh;overflow-y:auto;margin-bottom:4px}
+  .rail-foot{flex:0 0 auto}
+
+  /* 对话区 */
+  .chat-head{height:54px;border-bottom:1px solid var(--border);background:var(--bg);backdrop-filter:none}
+  .chat-title{font-size:15px;font-weight:600}
+  .chat-sub{font-size:12px;color:var(--muted)}
+  #msgs{padding:32px max(24px,calc((100% - 768px)/2)) 8px}
+  .msg{max-width:100%;margin-bottom:22px}
+  .bubble{padding:0;border:0;border-radius:0;font-size:15px;line-height:1.78;background:none;box-shadow:none}
+  .msg.ai .bubble{background:none;border:0;padding:0;box-shadow:none}
+  .msg.ai .bubble:hover{transform:none;box-shadow:none}
+  .msg.user .bubble{background:var(--card2);border:0;border-radius:20px;padding:11px 16px;color:var(--text)}
+  .msg.err .bubble{background:var(--err-bg);border:1px solid var(--err-border);border-radius:14px;padding:11px 14px}
+
+  /* 输入区 */
+  #composer{max-width:768px;padding:6px 24px 18px}
+  .composer-card{border:1px solid var(--border);border-radius:26px;background:var(--card);
+    box-shadow:0 2px 12px rgba(0,0,0,.06);padding:10px 12px 8px}
+  .composer-card:focus-within{animation:none;box-shadow:0 2px 14px rgba(0,0,0,.09)}
+  .composer-input textarea{font-size:15px;line-height:1.7}
+  .mode-row{gap:6px;margin-bottom:6px}
+  .mode-row button{border:1px solid var(--border);border-radius:999px;padding:4px 11px;
+    font-size:12px;background:transparent;color:var(--text2)}
+  .mode-row button.on{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+  .composer-foot{border-top:0;padding-top:6px}
+  .send{width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--on-accent);
+    display:grid;place-items:center}
+  .send:disabled{opacity:.25}
+  .model-pill{border:1px solid var(--border);border-radius:999px;padding:4px 10px;font-size:12px;background:transparent}
+  .hint{color:var(--faint);font-size:11.5px}
+  .hint kbd{background:var(--card2);border:1px solid var(--border);border-radius:5px;padding:0 5px}
+
+  /* 右侧执行时间线 */
+  .panel{flex-basis:360px;background:var(--card);border-left:1px solid var(--border)}
+  .panel-head{border-bottom:1px solid var(--border)}
+
+  /* 弹窗 */
+  .drawer{border-radius:18px 0 0 18px;box-shadow:0 18px 60px rgba(0,0,0,.18)}
+  .model-modal{border-radius:18px;box-shadow:0 18px 60px rgba(0,0,0,.18)}
+
+  /* 滚动条 */
+  #msgs::-webkit-scrollbar{width:8px}
+  #msgs::-webkit-scrollbar-thumb{background:rgba(0,0,0,.14);border-radius:8px}
+  #msgs::-webkit-scrollbar-track{background:transparent}
+
+  /* ================= 破甲模式 ================= */
+  html[data-buddy="burst"]{
+    --bg:#05090f; --rail:#070d15; --surface:#0a121c; --card:#0b131d; --card2:#0f1a26;
+    --border:rgba(56,240,255,.16); --border2:rgba(56,240,255,.07); --border-h:rgba(56,240,255,.42);
+    --text:#dff6ff; --text2:#9dc3d6; --muted:#6a8da1; --faint:#4a6779;
+    --accent:#38f0ff; --accent2:#ff2fb9; --accent-soft:rgba(56,240,255,.14);
+    --on-accent:#04121a; --ok:#38f0ff; --warn:#ffb020; --err:#ff4d6d;
+    --shadow:0 0 26px rgba(56,240,255,.10); --shadow-sm:none;
+  }
+  html[data-buddy="burst"] body::after{
+    content:"";position:fixed;inset:0;pointer-events:none;z-index:70;opacity:.55;
+    background:repeating-linear-gradient(180deg,rgba(56,240,255,.06) 0 1px,transparent 1px 3px);
+    animation:burstScan 7s linear infinite;
+  }
+  html[data-buddy="burst"] .chat::before{
+    content:"";position:absolute;inset:0;pointer-events:none;z-index:0;opacity:.5;
+    background-image:linear-gradient(rgba(56,240,255,.06) 1px,transparent 1px),
+                     linear-gradient(90deg,rgba(56,240,255,.06) 1px,transparent 1px);
+    background-size:38px 38px;
+    -webkit-mask-image:radial-gradient(circle at 50% 38%,#000 26%,transparent 76%);
+            mask-image:radial-gradient(circle at 50% 38%,#000 26%,transparent 76%);
+  }
+  @keyframes burstScan{from{background-position:0 0}to{background-position:0 60px}}
+  html[data-buddy="burst"] .composer-card{
+    border-color:rgba(56,240,255,.45);
+    box-shadow:0 0 0 1px rgba(56,240,255,.18),0 0 36px rgba(56,240,255,.16),inset 0 0 50px rgba(56,240,255,.05);
+  }
+  html[data-buddy="burst"] .composer-card:focus-within{
+    box-shadow:0 0 0 1px rgba(56,240,255,.5),0 0 44px rgba(56,240,255,.26);
+  }
+  html[data-buddy="burst"] .chat-head{border-bottom-color:rgba(56,240,255,.22)}
+  html[data-buddy="burst"] .rail{border-right-color:rgba(56,240,255,.14)}
+  html[data-buddy="burst"] .new-btn{border-color:rgba(56,240,255,.22);color:var(--text)}
+  html[data-buddy="burst"] .brand img{box-shadow:0 0 12px rgba(56,240,255,.45)}
+  html[data-buddy="burst"] .send{background:var(--accent);color:var(--on-accent);box-shadow:0 0 18px rgba(56,240,255,.55)}
+  html[data-buddy="burst"] .msg.user .bubble{background:rgba(56,240,255,.10);box-shadow:0 0 18px rgba(56,240,255,.10);
+    color:#dff6ff;border:1px solid rgba(56,240,255,.20)}
+  html[data-buddy="burst"] #composer .hint kbd{border-color:rgba(56,240,255,.25)}
+  html[data-buddy="burst"] .chat-title{text-shadow:0 0 14px rgba(56,240,255,.5)}
+
+  /* 四角 HUD 框 */
+  html[data-buddy="burst"] .app::after{
+    content:"";position:fixed;inset:10px;pointer-events:none;z-index:65;opacity:.6;mix-blend-mode:screen;
+    background:
+      linear-gradient(var(--accent),var(--accent)) left top/18px 1px no-repeat,
+      linear-gradient(var(--accent),var(--accent)) left top/1px 18px no-repeat,
+      linear-gradient(var(--accent),var(--accent)) right top/18px 1px no-repeat,
+      linear-gradient(var(--accent),var(--accent)) right top/1px 18px no-repeat,
+      linear-gradient(var(--accent),var(--accent)) left bottom/18px 1px no-repeat,
+      linear-gradient(var(--accent),var(--accent)) left bottom/1px 18px no-repeat,
+      linear-gradient(var(--accent),var(--accent)) right bottom/18px 1px no-repeat,
+      linear-gradient(var(--accent),var(--accent)) right bottom/1px 18px no-repeat;
+  }
+
+  /* 顶部按钮 */
+  .burst-btn{border:1px solid var(--border);border-radius:999px;padding:4px 10px;font-size:12px;letter-spacing:.02em;position:relative}
+  .burst-btn.on{
+    color:#04121a;background:linear-gradient(120deg,#38f0ff,#8ef8ff);border-color:transparent;
+    font-weight:600;box-shadow:0 0 18px rgba(56,240,255,.6);
+  }
+  .burst-btn.on::after{
+    content:"";position:absolute;inset:-3px;border-radius:999px;border:1px solid rgba(56,240,255,.5);
+    animation:burstPulse 1.6s ease-out infinite;
+  }
+  @keyframes burstPulse{0%{transform:scale(1);opacity:.7}100%{transform:scale(1.28);opacity:0}}
+
+  /* 过渡层 */
+  .burst-fx{position:fixed;inset:0;z-index:9999;pointer-events:none;display:none}
+  .burst-fx.on{display:block}
+  .bf-veil{position:absolute;inset:0;opacity:0;transition:opacity .25s ease;
+    background:radial-gradient(circle at 50% 50%,rgba(5,9,15,.5),rgba(5,9,15,.97) 72%)}
+  .burst-fx.on .bf-veil{opacity:1}
+  .bf-ring{position:absolute;left:50%;top:50%;width:120vmax;height:120vmax;margin:-60vmax 0 0 -60vmax;
+    border-radius:50%;border:1px solid rgba(56,240,255,.55);transform:scale(.02);opacity:0}
+  .burst-fx.on .bf-ring{animation:bfRing .9s cubic-bezier(.2,.8,.2,1) forwards}
+  .burst-fx.on .bf-ring:nth-child(2){animation-delay:.09s;border-color:rgba(255,47,185,.45)}
+  .burst-fx.on .bf-ring:nth-child(3){animation-delay:.18s;border-color:rgba(56,240,255,.3)}
+  @keyframes bfRing{0%{transform:scale(.02);opacity:0}12%{opacity:1}100%{transform:scale(1);opacity:0}}
+  .bf-core{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;
+    font-family:var(--mono);opacity:0;filter:blur(8px)}
+  .burst-fx.on .bf-core{animation:bfCore 1.25s cubic-bezier(.2,.8,.2,1) .16s forwards}
+  @keyframes bfCore{
+    0%{opacity:0;filter:blur(8px);transform:translate(-50%,-50%) scale(.97)}
+    20%{opacity:1;filter:blur(0);transform:translate(-50%,-50%) scale(1)}
+    80%{opacity:1}100%{opacity:0;filter:blur(4px)}
+  }
+  .bf-k{display:block;font-size:12px;letter-spacing:.42em;color:rgba(56,240,255,.8)}
+  .bf-core b{display:block;font:700 42px/1.2 "Segoe UI",sans-serif;letter-spacing:.16em;margin:10px 0 8px;
+    color:#eafcff;text-shadow:0 0 18px rgba(56,240,255,.9),0 0 46px rgba(56,240,255,.45)}
+  .bf-s{display:block;font-size:11px;letter-spacing:.3em;color:rgba(255,47,185,.9)}
+  .bf-flash{position:absolute;inset:0;background:#c8f9ff;opacity:0}
+  .burst-fx.flash .bf-flash{animation:bfFlash .34s ease-out}
+  @keyframes bfFlash{0%{opacity:0}16%{opacity:.85}100%{opacity:0}}
+  .burst-fx.rev{animation:bfOut .45s ease forwards}
+  @keyframes bfOut{0%{opacity:1}100%{opacity:0}}
+</style>
 <script>
   /* 首屏防闪：样式解析后、首帧渲染前定主题 */
   (function(){
@@ -716,6 +902,66 @@
     }catch(e){}
   })();
 </script>
+<style id="think-ui">
+  /* ===== 深度思考卡片（DeepSeek 风）：回答上方一块可折叠的推理过程 ===== */
+  .thinkcard{margin:2px auto 8px;max-width:768px;width:100%;box-sizing:border-box;
+    border-radius:14px;background:var(--card2);
+    border:1px solid var(--border);padding:9px 14px;
+    font-size:12.5px;color:var(--text2);animation:thinkIn .22s ease}
+  @keyframes thinkIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+  .thinkcard .th{display:flex;align-items:center;gap:8px;cursor:pointer;
+    user-select:none;color:var(--muted);font-size:12px}
+  .thinkcard .th b{font-weight:600;color:var(--text2);font-size:12.5px}
+  .thinkcard .dot{width:6px;height:6px;border-radius:50%;background:var(--text2);
+    animation:thinkPulse 1.15s ease-in-out infinite;flex:0 0 auto}
+  @keyframes thinkPulse{0%,100%{opacity:.2;transform:scale(.75)}50%{opacity:.9;transform:scale(1)}}
+  .thinkcard .ar{margin-left:auto;opacity:.5;transition:transform .2s ease;font-size:10px}
+  .thinkcard.open .ar{transform:rotate(180deg)}
+  .thinkcard .tb{max-height:0;overflow:hidden;transition:max-height .26s ease;
+    white-space:pre-wrap;word-break:break-word;line-height:1.78;
+    border-left:2px solid var(--border);padding-left:11px;margin-top:0}
+  .thinkcard.open .tb{max-height:240px;overflow-y:auto;margin-top:9px}
+  .thinkcard .tb::-webkit-scrollbar{width:6px}
+  .thinkcard .tb::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+  html[data-buddy="burst"] .thinkcard{background:rgba(56,240,255,.045);
+    border-color:rgba(56,240,255,.20);box-shadow:0 0 18px rgba(56,240,255,.06) inset}
+  html[data-buddy="burst"] .thinkcard .th b{color:#8ff6ff;text-shadow:0 0 10px rgba(56,240,255,.5)}
+  html[data-buddy="burst"] .thinkcard .dot{background:#38f0ff;box-shadow:0 0 8px #38f0ff}
+  html[data-buddy="burst"] .thinkcard .tb{border-left-color:rgba(56,240,255,.35);color:#9fd8e0}
+  html[data-buddy="burst"] .thinkcard .tb::-webkit-scrollbar-thumb{background:rgba(56,240,255,.3)}
+  /* 破甲生效回执卡：显示后端现算的真实边界 */
+  .thinkcard.guardcard{background:rgba(16,20,26,.55);border-color:rgba(56,240,255,.28)}
+  .thinkcard.guardcard .tb{font-family:"Cascadia Mono",Consolas,monospace;font-size:11.5px;
+    letter-spacing:.2px;color:#7ee7f5}
+
+  /* ===== 工具调用行（DSH 式：一行一条，点开看参数和返回值） ===== */
+  .trow{margin:0 auto 4px;max-width:768px;width:100%;box-sizing:border-box;
+    border-radius:10px;padding:0 10px;font-size:13px;color:var(--text2);cursor:pointer;
+    transition:background .15s ease}
+  .trow:hover{background:var(--card2)}
+  .trow .th1{display:flex;align-items:center;gap:8px;height:32px;min-width:0}
+  .trow .ti{flex:none;opacity:.55;font-size:12px}
+  .trow .tn{flex:none;font-weight:500;color:var(--text);font-size:13px}
+  .trow .tdot{flex:none;width:2px;height:2px;border-radius:1px;background:var(--faint)}
+  .trow .ts{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
+    white-space:nowrap;color:var(--muted);font-size:13px}
+  .trow .tstat{flex:none;font-size:12px;color:var(--muted)}
+  .trow[data-ok="1"] .tstat{color:var(--muted)}
+  .trow[data-ok="0"] .tstat{color:#d93025}
+  .trow .tchev{flex:none;opacity:.35;font-size:11px;transition:transform .18s ease}
+  .trow.open .tchev{transform:rotate(90deg)}
+  .trow .tbody{display:none;margin:0 0 8px 2px;padding-left:11px;
+    border-left:2px solid var(--border);font-size:12px;line-height:1.72;
+    font-family:"Cascadia Mono",Consolas,monospace;white-space:pre-wrap;
+    word-break:break-all;color:var(--text2);max-height:260px;overflow:auto}
+  .trow.open .tbody{display:block}
+  .trow .targs{color:var(--muted);margin-bottom:4px}
+  html[data-buddy="burst"] .trow:hover{background:rgba(56,240,255,.06)}
+  html[data-buddy="burst"] .trow .tn{color:#dff6ff}
+  html[data-buddy="burst"] .trow .tbody{border-left-color:rgba(56,240,255,.30);color:#9fd8e0}
+  html[data-buddy="burst"] .trow[data-ok="1"] .tstat{color:#38f0ff;text-shadow:0 0 8px rgba(56,240,255,.5)}
+  html[data-buddy="burst"] .trow[data-ok="0"] .tstat{color:#ff4d6d}
+</style>
 </head>
 <body>
 <div class="app">
@@ -814,6 +1060,7 @@
       <div class="chat-sub" id="chatSub">说一句话，它自己动手</div>
       <div class="grow"></div>
       <div class="state"><i class="dot" id="dot"></i><span id="stateText">检测后端…</span></div>
+      <button class="chip-btn burst-btn" id="btnBurst" onclick="toggleBurst()" title="破甲模式：跳过确认，所有权限直接放行">破甲模式</button>
       <button class="chip-btn" id="btnPanel" onclick="togglePanel()" title="显示/隐藏执行时间线">执行明细</button>
       <button class="chip-btn" id="btnStop" onclick="stopTask()" disabled>停止</button>
     </div>
@@ -1396,7 +1643,7 @@ document.addEventListener('click',function(e){
 /* ---------------- 消息 ---------------- */
 const EMPTY_HTML=
   '<div id="empty">'+
-    '<h2>DeepBuddy，<em>我帮你</em></h2>'+
+    '<h2>DeepBuddy</h2>'+
     '<div class="sugs">'+
       '<button data-p="帮我整理下载文件夹，按类型归档" onclick="quickSend(this)">整理文件</button>'+
       '<button data-p="在这个工作目录里写一个 Python 脚本，统计各个文件的字数" onclick="quickSend(this)">写代码</button>'+
@@ -1619,6 +1866,95 @@ async function send(){
   }catch(e){ addMsg('err','启动失败：'+e); reset(); }
 }
 
+/* ---------------- 深度思考卡片（DeepSeek 风） ---------------- */
+let CUR_THINK=null, THINK_T0=0;
+function thinkStart(){
+  clearEmpty();
+  if(CUR_THINK) return;
+  const d=document.createElement('div'); d.className='thinkcard open';
+  d.innerHTML='<div class="th"><span class="dot"></span><b>深度思考中</b>'+
+    '<span class="tt"></span><span class="ar">▼</span></div><div class="tb"></div>';
+  d.querySelector('.th').onclick=function(){ d.classList.toggle('open'); };
+  $('msgs').appendChild(d);
+  CUR_THINK=d; THINK_T0=Date.now();
+  scrollBottom();
+}
+function thinkDelta(t){
+  if(!CUR_THINK) thinkStart();
+  if(!CUR_THINK) return;
+  const b=CUR_THINK.querySelector('.tb');
+  b.textContent+=t;
+  const m=$('msgs');
+  if(m.scrollHeight-m.scrollTop-m.clientHeight<140) scrollBottom();
+  b.scrollTop=b.scrollHeight;
+}
+function thinkEnd(secs){
+  if(!CUR_THINK) return;
+  const d=CUR_THINK; CUR_THINK=null;
+  const s=(typeof secs==='number'&&secs>0)?Math.round(secs)
+        :Math.max(1,Math.round((Date.now()-THINK_T0)/1000));
+  d.classList.remove('open');
+  const h=d.querySelector('.th');
+  h.innerHTML='<span style="opacity:.5">✦</span><b>已深度思考</b>'+
+    '<span class="tt">用时 '+s+' 秒</span><span class="ar">▼</span>';
+}
+
+/* 破甲回执：把后端现算的真实边界贴出来 */
+async function showGuardCard(){
+  if(!(window.pywebview&&window.pywebview.api&&window.pywebview.api.guard_status)) return;
+  let g=null;
+  try{ g=await window.pywebview.api.guard_status(); }catch(e){ return; }
+  if(!g||!g.ok) return;
+  clearEmpty();
+  const d=document.createElement('div'); d.className='thinkcard guardcard open';
+  d.innerHTML='<div class="th"><span style="opacity:.7">⚡</span><b>破甲已生效</b>'+
+    '<span class="tt">'+(g.time||'')+'（后端现算）</span><span class="ar">▼</span></div>'+
+    '<div class="tb"></div>';
+  d.querySelector('.tb').textContent=
+    '文件策略   '+g.sandbox+'\n'+
+    '命令闸门   '+(g.cmd_gate==='safe'?'off —— 危险命令不再判定':'on（'+g.cmd_gate+'）')+'\n'+
+    '确认门     '+g.confirm_gate+' —— 不再等你点头\n'+
+    '步数上限   '+(g.unlimited_steps?'不限':g.max_steps+' 步')+'\n'+
+    '工作目录   '+g.root;
+  d.querySelector('.th').onclick=function(){ d.classList.toggle('open'); };
+  $('msgs').appendChild(d);
+  scrollBottom();
+}
+
+/* ---------------- 工具调用行（DSH 式一行一条，点开看参数与返回值） ---------------- */
+let CUR_TOOL=null;
+function toolRow(ev){
+  clearEmpty();
+  if(CUR_THINK) thinkEnd();          /* 思考结束才动手，视觉上先想后做 */
+  const d=document.createElement('div');
+  d.className='trow';
+  d.dataset.ok=ev.ok===false?'0':'1';
+  d.innerHTML='<div class="th1"><span class="ti">⚙</span>'+
+    '<b class="tn"></b><span class="tdot"></span><span class="ts"></span>'+
+    '<span class="tstat">执行中</span><span class="tchev">›</span></div>'+
+    '<div class="tbody"><div class="targs"></div><div class="tres"></div></div>';
+  d.querySelector('.tn').textContent=ev.tool||'tool';
+  d.querySelector('.ts').textContent=ev.args||'';
+  d.querySelector('.targs').textContent=ev.args?('参数  '+ev.args):'';
+  d.querySelector('.th1').onclick=function(){ d.classList.toggle('open'); };
+  $('msgs').appendChild(d);
+  CUR_TOOL=d;
+  const m=$('msgs');
+  if(m.scrollHeight-m.scrollTop-m.clientHeight<160) scrollBottom();
+}
+function toolResult(ev){
+  if(!CUR_TOOL){ toolRow({tool:ev.tool,args:'',ok:true}); }
+  const d=CUR_TOOL; if(!d) return;
+  const bad=/^(错误|失败|error|exception|traceback)/i.test(String(ev.text||''));
+  d.dataset.ok=bad?'0':'1';
+  d.querySelector('.tstat').textContent=bad?'出错':'完成';
+  const box=d.querySelector('.tres');
+  box.textContent=(ev.text||'').slice(0,1200);
+  if(ev.truncated) box.textContent+='\n…（已截断）';
+  const m=$('msgs');
+  if(m.scrollHeight-m.scrollTop-m.clientHeight<160) scrollBottom();
+}
+
 async function tick(){
   if(!taskId) return;
   const tid=taskId;
@@ -1634,8 +1970,14 @@ async function tick(){
     else if(ev.kind==='plan_propose'){ renderPlanProposal(ev); }
     else if(ev.kind==='plan'){ renderPlanCard(ev.plan); }
     else if(ev.kind==='artifact'){ addArtifact(ev); }
-    else if(ev.kind==='thought'||ev.kind==='tool'||ev.kind==='result'||ev.kind==='error'){ pushStep(ev); }
+    else if(ev.kind==='thought'||ev.kind==='error'){ pushStep(ev); }
+    else if(ev.kind==='think_start'){ thinkStart(); }
+    else if(ev.kind==='think_delta'){ thinkDelta(ev.text||''); }
+    else if(ev.kind==='think_end'){ thinkEnd(ev.secs); }
+    else if(ev.kind==='tool'){ toolRow(ev); pushStep(ev); }
+    else if(ev.kind==='result'){ toolResult(ev); pushStep(ev); }
     else if(ev.kind==='final'){
+      if(CUR_THINK) thinkEnd();
       addMsg('ai',ev.text||'（完成）');
       hideConfirm();
       setStatus('完成',false); setState('ok','就绪');
@@ -1653,6 +1995,7 @@ async function tick(){
 /* 立即复位到可发新任务的状态（收到 cancel 事件 / 停止兜底时调用） */
 function stopNow(text){
   if(polling){ clearInterval(polling); polling=null; }
+  if(typeof CUR_THINK!=='undefined'&&CUR_THINK) thinkEnd();
   reset(true);
   setStatus(text||'已停止',false);
   loadSessions();
@@ -1677,6 +2020,8 @@ function pushConfirm(ev){
   bumpStats(); scrollSteps();
   $('confirmText').textContent=ev.text;
   $('confirmBar').hidden=false;
+  /* 破甲模式：确认条一闪即放行，不再等你点头 */
+  if(window.__BURST__){ setTimeout(function(){ answerConfirm(true); },80); }
   setStatus('等待你确认危险命令…',true); setState('busy','待确认');
 }
 function hideConfirm(){ const b=$('confirmBar'); if(b) b.hidden=true; }
@@ -2233,6 +2578,64 @@ async function boot(){
 }
 window.addEventListener('pywebviewready',boot);
 if(!window.pywebview) window.addEventListener('load',()=>{ setTimeout(()=>{ if(window.pywebview) boot(); },300); });
+</script>
+<script>
+/* ================= 破甲模式：赛博过渡 + 主题切换 ================= */
+(function(){
+  var KEY='db.burst';
+  function isBurst(){ return document.documentElement.getAttribute('data-buddy')==='burst'; }
+  function syncBtn(){
+    var b=document.getElementById('btnBurst'); if(!b) return;
+    var on=isBurst();
+    b.classList.toggle('on',on);
+    b.textContent = on ? '破甲 · ON' : '破甲模式';
+    b.title = on ? '破甲模式已开启：所有权限直接放行，点一下退出' : '破甲模式：跳过确认，所有权限直接放行';
+  }
+  function fx(){
+    var el=document.getElementById('burstFx'); if(el) return el;
+    el=document.createElement('div'); el.id='burstFx'; el.className='burst-fx';
+    el.innerHTML='<div class="bf-veil"></div>'+
+      '<div class="bf-ring"></div><div class="bf-ring"></div><div class="bf-ring"></div>'+
+      '<div class="bf-core"><span class="bf-k">BREACH PROTOCOL</span><b>破甲模式</b>'+
+      '<span class="bf-s">ALL PERMISSIONS GRANTED</span></div>'+
+      '<div class="bf-flash"></div>';
+    document.body.appendChild(el);
+    return el;
+  }
+  window.toggleBurst=function(){
+    var el=fx();
+    if(isBurst()){
+      el.className='burst-fx on rev';
+      setTimeout(function(){
+        document.documentElement.removeAttribute('data-buddy');
+        window.__BURST__=false;
+        el.className='burst-fx';
+        syncBtn();
+      },400);
+      try{ localStorage.setItem(KEY,'0'); }catch(e){}
+      return;
+    }
+    el.className='burst-fx on';
+    void el.offsetWidth;
+    setTimeout(function(){ el.classList.add('flash'); },720);
+    setTimeout(function(){
+      document.documentElement.setAttribute('data-buddy','burst');
+      window.__BURST__=true;
+      if(typeof setMode==='function'){ try{ setMode('agent'); }catch(e){} }
+      syncBtn();
+      if(typeof showGuardCard==='function'){ try{ showGuardCard(); }catch(e){} }
+    },880);
+    setTimeout(function(){ el.className='burst-fx'; },1360);
+    try{ localStorage.setItem(KEY,'1'); }catch(e){}
+  };
+  window.addEventListener('load',function(){
+    setTimeout(function(){
+      var on=false; try{ on=localStorage.getItem(KEY)==='1'; }catch(e){}
+      if(on){ document.documentElement.setAttribute('data-buddy','burst'); window.__BURST__=true; }
+      syncBtn();
+    },400);
+  });
+})();
 </script>
 </body>
 </html>

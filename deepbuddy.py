@@ -475,6 +475,76 @@ def _emit(tid, kind, **kw):
                                "started": ""})["events"].append(kw)
 
 
+# ---------------- 思考链增量推送（前端「深度思考」卡片） ----------------
+# 每个任务跑在独立线程里；用 thread-local 记「这个线程属于哪个 tid」，
+# 这样 _stream_chat 读到 reasoning 增量时能直接推给对应前端，不用改一串函数签名。
+_TL = threading.local()
+
+
+def _think_push(piece):
+    """缓存并节流推送一段 reasoning 增量（0.12s 一批，避免事件洪水）。"""
+    tid = getattr(_TL, "tid", None)
+    if not tid or not piece:
+        return
+    buf = getattr(_TL, "think_buf", None)
+    if buf is None:
+        _TL.think_buf, _TL.think_open, _TL.think_last = [], False, 0.0
+        buf = _TL.think_buf
+    if not getattr(_TL, "think_open", False):
+        _TL.think_open = True
+        _TL.think_t0 = time.time()
+        try:
+            _emit(tid, "think_start")
+        except Exception:
+            pass
+    buf.append(piece)
+    now = time.time()
+    if now - getattr(_TL, "think_last", 0.0) >= 0.12 or "\n" in piece:
+        _TL.think_last = now
+        text = "".join(buf)
+        del buf[:]
+        if text:
+            try:
+                _emit(tid, "think_delta", text=text)
+            except Exception:
+                pass
+
+
+def _think_close():
+    """一次模型调用结束：冲掉尾巴，并告诉前端「想完了，用时 N 秒」。"""
+    tid = getattr(_TL, "tid", None)
+    if not tid or not getattr(_TL, "think_open", False):
+        return
+    buf = getattr(_TL, "think_buf", None)
+    if buf:
+        text = "".join(buf)
+        del buf[:]
+        if text:
+            try:
+                _emit(tid, "think_delta", text=text)
+            except Exception:
+                pass
+    _TL.think_open = False
+    try:
+        _emit(tid, "think_end",
+              secs=round(time.time() - getattr(_TL, "think_t0", time.time()), 1))
+    except Exception:
+        pass
+
+
+def _run_task_threaded(tid, *a, **kw):
+    """任务线程入口：把 tid 绑到 thread-local，思考链才知道推给谁。"""
+    _TL.tid = tid
+    _TL.think_buf, _TL.think_open, _TL.think_last = [], False, 0.0
+    try:
+        return run_task(tid, *a, **kw)
+    finally:
+        try:
+            _think_close()
+        finally:
+            _TL.tid = None
+
+
 def _wait_confirm(tid, timeout=CONFIRM_TIMEOUT):
     """登记一个等待用户表态的挂起点，返回 True（允许）/ False（拒绝）/ None（超时）。"""
     with _LOCK:
@@ -1197,47 +1267,54 @@ def _stream_chat(url, payload, opener, timeout, cancel, provider):
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data,
                                  headers={"Content-Type": "application/json"})
-    with opener.open(req, timeout=timeout) as r:
-        for raw in r:
-            if _is_cancelled(cancel):
-                raise TaskCancelled()
-            line = raw.decode("utf-8", "ignore").strip() if isinstance(raw, bytes) else raw.strip()
-            if not line:
-                continue
-            if provider == "openai":
-                if not line.startswith("data:"):
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            for raw in r:
+                if _is_cancelled(cancel):
+                    raise TaskCancelled()
+                line = raw.decode("utf-8", "ignore").strip() if isinstance(raw, bytes) else raw.strip()
+                if not line:
                     continue
-                line = line[5:].strip()
-                if not line or line == "[DONE]":
-                    break
-                try:
-                    chunk = json.loads(line)
-                except Exception:
-                    continue
-                ch = (chunk.get("choices") or [{}])[0]
-                delta = ch.get("delta") or {}
-                if delta.get("content"):
-                    content_parts.append(delta["content"])
-                if delta.get("reasoning_content") or delta.get("reasoning"):
-                    think_parts.append(delta.get("reasoning_content") or delta.get("reasoning"))
-                for tc in (delta.get("tool_calls") or []):
-                    if isinstance(tc, dict):
-                        _acc_tool_call(slots, tc.get("index", len(slots)), tc)
-            else:
-                try:
-                    chunk = json.loads(line)
-                except Exception:
-                    continue
-                m = chunk.get("message") or {}
-                if m.get("content"):
-                    content_parts.append(m["content"])
-                if m.get("thinking"):
-                    think_parts.append(m["thinking"])
-                for tc in (m.get("tool_calls") or []):
-                    if isinstance(tc, dict):
-                        _acc_tool_call(slots, tc.get("index", len(slots)), tc)
-                if chunk.get("done"):
-                    break
+                if provider == "openai":
+                    if not line.startswith("data:"):
+                        continue
+                    line = line[5:].strip()
+                    if not line or line == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(line)
+                    except Exception:
+                        continue
+                    ch = (chunk.get("choices") or [{}])[0]
+                    delta = ch.get("delta") or {}
+                    if delta.get("content"):
+                        content_parts.append(delta["content"])
+                    piece = delta.get("reasoning_content") or delta.get("reasoning")
+                    if piece:
+                        think_parts.append(piece)
+                        _think_push(piece)
+                    for tc in (delta.get("tool_calls") or []):
+                        if isinstance(tc, dict):
+                            _acc_tool_call(slots, tc.get("index", len(slots)), tc)
+                else:
+                    try:
+                        chunk = json.loads(line)
+                    except Exception:
+                        continue
+                    m = chunk.get("message") or {}
+                    if m.get("content"):
+                        content_parts.append(m["content"])
+                    piece = m.get("thinking") or m.get("reasoning_content")
+                    if piece:
+                        think_parts.append(piece)
+                        _think_push(piece)
+                    for tc in (m.get("tool_calls") or []):
+                        if isinstance(tc, dict):
+                            _acc_tool_call(slots, tc.get("index", len(slots)), tc)
+                    if chunk.get("done"):
+                        break
+    finally:
+        _think_close()
     return ("".join(content_parts).strip(), "".join(think_parts).strip(),
             [slots[k] for k in sorted(slots)])
 
@@ -4311,6 +4388,24 @@ class Api:
             return {"ok": False, "error": "写入 config.json 失败"}
         return {"ok": True, "exe": path}
 
+    def guard_status(self):
+        """破甲面板：把真实的执行边界摊开给人看（后端现算，不是界面上的字）。"""
+        cfg = _load_cfg()
+        try:
+            pol = sandbox_policy.resolve(cfg.get("sandbox_mode"), WORK_DIR,
+                                         cfg.get("sandbox_extra_roots") or [])
+            mode = pol.get("mode")
+        except Exception as e:
+            mode = "unknown(%s)" % e
+        probe = cmd_guard.analyze("rm -rf / --no-preserve-root && format D: /q && reg delete HKLM")
+        steps = _step_limit_now()
+        return {"ok": True, "sandbox": mode, "root": WORK_DIR,
+                "unlocked": bool(getattr(sandbox_policy, "UNLOCKED", False)),
+                "cmd_gate": probe.get("level"),
+                "confirm_gate": "bypass",
+                "max_steps": steps, "unlimited_steps": steps == 0,
+                "time": time.strftime("%H:%M:%S")}
+
     def llama_status(self):
         return _llama_status()
 
@@ -4385,7 +4480,7 @@ class Api:
         if expert not in EXPERTS:
             expert = "general"
         tid = _new_task()
-        threading.Thread(target=run_task,
+        threading.Thread(target=_run_task_threaded,
                          args=(tid, text, model or DEFAULT_MODEL, atts, mode, expert),
                          daemon=True).start()
         return {"task_id": tid}
