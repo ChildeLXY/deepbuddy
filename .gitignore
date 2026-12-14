@@ -49,6 +49,8 @@ wv2_profile/
 
 # ---------- 7. PyInstaller 分次构建目录（每个 130MB+，不入库）----------
 build_plugin*/
+build_v*/
+dist_v*/
 
 # ---------- 8. 插件运行时状态（Edge profile / 缓存）----------
 plugins/state/
