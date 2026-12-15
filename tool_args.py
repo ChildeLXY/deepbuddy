@@ -115,6 +115,21 @@ SPECS = {
             "max_results": _p(["max_results", "limit", "max", "top"], TYPE_INT, False, 200),
         },
     },
+    # 跨文件字面替换：批量改名/换接口一次改完，省掉「逐文件 read_file + edit_file」
+    "bulk_replace": {
+        "usage": '{"old_string":"old_name","new_string":"new_name","path":"D:\\\\proj","glob":"*.py"}',
+        "params": {
+            "old_string": _p(["old_string", "old_text", "old", "from", "find", "source"],
+                             TYPE_STR, True),
+            "new_string": _p(["new_string", "new_text", "new", "to", "replacement", "replace"],
+                             TYPE_STR, True),
+            "path": _p(PATH_ALIASES, TYPE_PATH, False, "."),
+            "glob": _p(["glob", "filter", "include", "file_pattern"], TYPE_STR, False, ""),
+            "dry_run": _p(["dry_run", "preview", "check_only", "simulate"],
+                          TYPE_BOOL, False, False),
+            "max_files": _p(["max_files", "limit", "max"], TYPE_INT, False, 50),
+        },
+    },
     "write_file": {
         "usage": '{"path":"D:\\\\资料\\\\a.txt","content":"完整内容"}',
         "params": {

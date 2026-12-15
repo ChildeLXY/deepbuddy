@@ -407,11 +407,12 @@ _FC_RULES = """【工具调用规则（必须严格遵守）】
 13. 找东西先 grep：在日志、大文件、陌生目录里找字符串 / 错误码 / 函数名，第一步用 grep
     定位（加 context=2 连前后两行一起看），再决定要不要 read_file 精读；
     不要先 list_dir 再一页页翻。工具已经成功返回结果的动作，不要原样重复第二遍。
-14. 多文件批量改同一个标识符：先 grep 拿到全部命中位置，再对每个文件用 edit_file
-    且 replace_all=true 一次改完，最后统一 grep 验证一次；不要逐个文件先 read_file 再改。
-    文件很短（几十行以内）时，直接 write_file 整篇重写比「读一遍再精确替换」更省步骤。
-15. 改完只验证真正会出错的地方：跑一次测试或用 grep 确认关键点即可，不要对每个文件
-    再逐个 read_file 复读；工具回执已经说明写入成功了。
+14. 多文件批量改同一个标识符：先 grep 看清命中范围，然后用 bulk_replace 一次改完
+    （old_string→new_string 字面替换、自动备份）。它会在回执里复查残留：
+    看到「已无 xxx 残留」就直接 finish，不要再 grep / run_shell 复核；
+    只有回执说「仍有残留」时才补一次。不要再逐个文件 read_file + edit_file。
+15. 改完只验证真正会出错的地方：跑一次用户要求的测试即可，不要对每个文件再逐个
+    read_file 复读，也不要重复调用同一个 grep；工具回执已经说明写入和复查结果了。
 
 """
 
@@ -2367,6 +2368,123 @@ def tool_edit_file(args):
                os.path.getsize(p), backup))
 
 
+def tool_bulk_replace(args):
+    """跨文件批量替换同一段文字（批量改名 / 换接口名）。
+
+    和 edit_file 的分工：edit_file 改一处、要求 old_string 唯一；这里只做
+    字面替换、一次扫多个文件，专门解决「同一个标识符散在好几个文件里」。
+    安全线：old_string 至少 2 个字符、逐文件先备份 .dbak、默认最多动 50 个文件，
+    凭证文件与二进制文件跳过。
+    """
+    old = args.get("old_string")
+    new = args.get("new_string")
+    if old is None or str(old) == "":
+        return "【参数错误】bulk_replace 的 old_string 不能为空（要替换的原文）。"
+    if new is None:
+        return "【参数错误】bulk_replace 缺少 new_string（要替换成什么；删掉就传 \"\"）。"
+    old, new = str(old), str(new)
+    if old == new:
+        return "【参数错误】old_string 与 new_string 相同，没有可改的内容。"
+    if len(old) < 2:
+        return ("【拒绝执行】old_string 只有 1 个字符，跨文件替换太容易误伤。"
+                "请给它至少 2 个字符（比如完整标识符 old_name，而不是 o）。")
+
+    root = _abs(args.get("path") or ".")
+    if not os.path.exists(root):
+        return "错误：路径不存在 → %s" % root
+    dry = bool(args.get("dry_run"))
+    limit = max(1, min(int(args.get("max_files") or 50), 200))
+    pol = _scan_policy()
+    files = ([root] if os.path.isfile(root)
+             else list(_iter_files(root, args.get("glob") or "",
+                                   max_files=pol["max_files"], skip=pol["skip"])))
+
+    hits, total, scanned, skipped = [], 0, 0, 0
+    for fp in files:
+        if _is_credential_path(fp):
+            skipped += 1
+            continue
+        try:
+            if os.path.getsize(fp) > pol["max_bytes"]:
+                continue
+            with open(fp, "rb") as f:
+                head = f.read(1024)
+            if b"\x00" in head:
+                continue
+            with open(fp, "rb") as f:
+                text = f.read().decode("utf-8", "surrogateescape")
+        except Exception:
+            continue
+        cnt = text.count(old)
+        if cnt == 0:
+            continue
+        scanned += 1
+        hits.append((fp, cnt))
+        total += cnt
+        if len(hits) >= limit:
+            break
+
+    if not hits:
+        return ("在 %s 下没有找到 %r（扫了 %d 个文件）。\n"
+                "先用 grep 确认原文是否存在，注意大小写、空格和换行要逐字符一致；"
+                "需要按扩展名过滤就传 glob，比如 *.py。"
+                % (root, old, len(files)))
+
+    lines = ["%s：%d 处" % (fp, cnt) for fp, cnt in hits[:20]]
+    if len(hits) > 20:
+        lines.append("…另有 %d 个文件" % (len(hits) - 20))
+    head = ("预演（未写入）：%d 个文件共 %d 处\n" % (len(hits), total) if dry
+            else "已批量替换：%d 个文件共 %d 处\n" % (len(hits), total))
+
+    if not dry:
+        wrote = 0
+        for fp, _cnt in hits:
+            try:
+                with open(fp, "rb") as f:
+                    text = f.read().decode("utf-8", "surrogateescape")
+                shutil.copy2(fp, fp + ".dbak")
+                with open(fp, "wb") as f:
+                    f.write(text.replace(old, new).encode("utf-8", "surrogateescape"))
+                wrote += 1
+            except Exception as e:
+                lines.append("%s：写入失败（%s）" % (fp, e))
+        head = "已批量替换：%d 个文件共 %d 处（成功写入 %d 个，原文件已备份为 .dbak）\n" % (
+            len(hits), total, wrote)
+
+    tail = ""
+    if not dry:
+        # 自带复查：改完立刻按同一范围再扫一遍，把「还有没有残留」直接写进回执，
+        # 模型就不用再多跑 grep / run_shell 去验证（那是 2~4 趟往返）。
+        left_total, left_files = 0, []
+        for fp in files:
+            if str(fp).lower().endswith(".dbak") or _is_credential_path(fp):
+                continue
+            try:
+                if os.path.getsize(fp) > pol["max_bytes"]:
+                    continue
+                with open(fp, "rb") as f:
+                    t2 = f.read().decode("utf-8", "surrogateescape")
+            except Exception:
+                continue
+            n2 = t2.count(old)
+            if n2:
+                left_total += n2
+                left_files.append(fp)
+        if left_total == 0:
+            tail += ("\n复查：当前范围内已无 %r 残留，可以直接结束，"
+                     "不需要再 grep 或跑命令复核。" % old)
+        else:
+            tail += ("\n复查：仍有 %d 处 %r 残留（%s）。"
+                     "如果这些文件在 glob 范围外，确认是否也要改。"
+                     % (left_total, old, "、".join(left_files[:5])))
+    if len(hits) >= limit:
+        tail = ("\n（只处理了前 %d 个文件，可能还有剩余：缩小 path/glob 再跑一次，"
+                "或用 grep 复查。）" % limit)
+    if skipped:
+        tail += "\n（跳过了 %d 个凭证文件）" % skipped
+    return head + "\n".join("- " + x for x in lines) + tail
+
+
 # grep / glob 的目录跳过表：这些目录进去只会把结果淹掉，还慢。
 # 默认表可以被 config.json 改（scan_skip_dirs 整体替换 / scan_skip_dirs_add 追加），
 # 因为「node_modules 要不要搜」这种事因项目而异，不该写死在代码里。
@@ -3274,6 +3392,7 @@ TOOLS = {
     "write_file": tool_write_file,
     "append_file": tool_append_file,
     "edit_file": tool_edit_file,
+    "bulk_replace": tool_bulk_replace,
     "grep": tool_grep,
     "glob": tool_glob,
     "write_docx": tool_write_docx,
