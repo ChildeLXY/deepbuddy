@@ -1,0 +1,66 @@
+# -*- coding: utf-8 -*-
+"""执行图谱前端冒烟测试（Playwright 无头，不弹窗）"""
+import sys
+
+from playwright.sync_api import sync_playwright
+
+OK, FAIL = [], []
+
+
+def check(name, cond, detail=""):
+    (OK if cond else FAIL).append(name)
+    print(("PASS " if cond else "FAIL ") + name + (("  -> " + str(detail)) if (detail and not cond) else ""))
+
+
+with sync_playwright() as p:
+    b = p.chromium.launch(headless=True)
+    pg = b.new_page(viewport={"width": 1280, "height": 820})
+    errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto("file:///D:/DeepBuddy/ui.html")
+    pg.wait_for_timeout(900)
+
+    pg.evaluate("gvOpen()")
+    pg.wait_for_timeout(150)
+    check("图谱弹窗打开", pg.evaluate("document.getElementById('graphModal').classList.contains('on')"))
+
+    pg.evaluate("""
+      gvOnEvent({kind:'tool',tool:'grep',args:'pattern=foo',step:1,t:'10:00:01'});
+      gvOnEvent({kind:'result',tool:'grep',text:'3 处命中',step:1,t:'10:00:02'});
+      gvOnEvent({kind:'tool',tool:'read_file',args:'D:/a.py',step:2,t:'10:00:03'});
+      gvOnEvent({kind:'tool',tool:'edit_file',args:'D:/a.py',step:2,t:'10:00:03'});
+      gvOnEvent({kind:'result',tool:'edit_file',text:'已写入',step:2,t:'10:00:04'});
+      gvOnEvent({kind:'workspace',files:12,changed:['a.py'],changed_n:1,removed:[],
+                 removed_n:0,size_mb:0.4,root:'D:/work',ts:1});
+      gvOnEvent({kind:'final',text:'改好了',step:2});
+    """)
+    pg.wait_for_timeout(250)
+
+    n = pg.evaluate("document.querySelectorAll('#gvSvg [data-nid]').length")
+    check("节点数正确（根+2步+3工具+完成=7）", n == 7, n)
+    check("工作区监控文案", "12 文件" in pg.inner_text("#gvMon"), pg.inner_text("#gvMon"))
+
+    pg.click("#gvSvg [data-nid='n1']", force=True)
+    pg.wait_for_timeout(150)
+    side = pg.inner_text("#gvSide")
+    check("点节点看参数", "pattern=foo" in side, side[:200])
+    check("点节点看返回值", "3 处命中" in side, side[:200])
+
+    pg.evaluate("gvToggleLayout()")
+    pg.wait_for_timeout(200)
+    check("切换网状布局", pg.inner_text("#gvLayoutBtn") == "分层", pg.inner_text("#gvLayoutBtn"))
+    check("网状也有节点", pg.evaluate("document.querySelectorAll('#gvSvg [data-nid]').length") == 7,
+          pg.evaluate("document.querySelectorAll('#gvSvg [data-nid]').length"))
+
+    pg.evaluate("gvFit()")
+    pg.wait_for_timeout(100)
+    pg.evaluate("gvClose()")
+    check("图谱可关闭", not pg.evaluate("document.getElementById('graphModal').classList.contains('on')"))
+
+    bad = [e for e in errs if "gv" in e.lower() or "graph" in e.lower()]
+    check("无图谱相关 JS 异常", not bad, bad[:3])
+    b.close()
+
+print("\n==== %d passed, %d failed ====" % (len(OK), len(FAIL)))
+print("页面其它异常（启动期，非图谱）：", errs[:3])
+sys.exit(1 if FAIL else 0)

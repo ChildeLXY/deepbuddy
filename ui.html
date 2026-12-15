@@ -598,6 +598,68 @@
   .chat.panel-open .chat-title{max-width:200px}
   .chat.panel-open .chip-btn{padding:4px 8px}
   /* 模型与上下文弹窗 */
+  .graph-btn{margin-left:auto;font-size:11px;padding:3px 10px;border-radius:999px;
+    border:1px solid var(--border);background:var(--surface);color:var(--text2);cursor:pointer}
+  .graph-btn:hover{border-color:var(--accent);color:var(--accent)}
+  .graph-mask{position:fixed;inset:0;background:rgba(0,0,0,.42);z-index:70;display:none}
+  .graph-mask.on{display:block}
+  .graph-modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.98);
+    width:min(1120px,96vw);height:min(780px,92vh);z-index:71;display:none;flex-direction:column;
+    background:var(--bg);border:1px solid var(--border);border-radius:18px;
+    box-shadow:0 24px 80px rgba(0,0,0,.34);overflow:hidden}
+  .graph-modal.on{display:flex;transform:translate(-50%,-50%) scale(1)}
+  .graph-head{display:flex;align-items:center;gap:12px;padding:13px 16px;
+    border-bottom:1px solid var(--border);flex:0 0 auto}
+  .gh-l{display:flex;align-items:baseline;gap:8px;flex:0 0 auto}
+  .gh-l b{font-size:15px}
+  .gh-sub{font-size:11px;color:var(--faint)}
+  .gh-mid{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:11.5px;
+    color:var(--muted);max-width:42%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .mon-dot{width:7px;height:7px;border-radius:50%;background:var(--faint);flex:0 0 7px}
+  .mon-dot.live{background:var(--ok);animation:monPulse 1.8s infinite}
+  @keyframes monPulse{0%{box-shadow:0 0 0 0 rgba(18,135,91,.35)}
+    70%{box-shadow:0 0 0 7px rgba(18,135,91,0)}100%{box-shadow:0 0 0 0 rgba(18,135,91,0)}}
+  .gh-r{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+  .gbtn{font-size:11px;padding:4px 9px;border-radius:8px;border:1px solid var(--border);
+    background:var(--surface);color:var(--text2);cursor:pointer}
+  .gbtn:hover{border-color:var(--accent);color:var(--accent)}
+  .gh-r .x{font-size:22px;line-height:1;color:var(--muted);cursor:pointer;margin-left:4px}
+  .gh-r .x:hover{color:var(--text)}
+  .graph-body{flex:1;display:flex;min-height:0}
+  .graph-canvas{flex:1;position:relative;overflow:hidden;
+    background:radial-gradient(circle at 1px 1px,var(--border2) 1px,transparent 0) 0 0/18px 18px,var(--surface)}
+  .graph-canvas svg{width:100%;height:100%;display:block;cursor:grab;user-select:none}
+  .graph-canvas svg.drag{cursor:grabbing}
+  .gv-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    color:var(--faint);font-size:12px;pointer-events:none}
+  .graph-side{width:312px;flex:0 0 312px;border-left:1px solid var(--border);
+    background:var(--card);overflow:auto;padding:14px}
+  .gv-shint{color:var(--faint);font-size:12px;line-height:1.6}
+  .gv-nm{font-size:13px;font-weight:650;display:flex;align-items:center;gap:7px;margin-bottom:3px}
+  .gv-meta{font-size:10.5px;color:var(--faint);margin-bottom:8px}
+  .gv-sec{font-size:10.5px;color:var(--faint);letter-spacing:.3px;margin:12px 0 5px}
+  .gv-pre{font:11px/1.55 var(--mono);white-space:pre-wrap;word-break:break-all;
+    background:var(--code);border:1px solid var(--code-border);border-radius:8px;
+    padding:8px 9px;max-height:230px;overflow:auto}
+  .gv-mon{margin-top:14px;border-top:1px solid var(--border2);padding-top:12px}
+  .gv-badge{display:inline-block;font-size:10px;padding:1px 6px;border-radius:999px;
+    background:var(--accent-soft);color:var(--text2);margin-left:auto}
+  .gv-file{font:10.5px/1.5 var(--mono);color:var(--text2);padding:2px 0;
+    border-bottom:1px dashed var(--border2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .gnode{cursor:pointer}
+  .gnode rect{fill:var(--card);stroke:var(--border-h);stroke-width:1.2;rx:12}
+  .gnode:hover rect{stroke:var(--accent);stroke-width:1.8}
+  .gnode.run rect{stroke-dasharray:5 4;animation:gvDash 1.2s linear infinite}
+  .gnode.ok rect{stroke:var(--ok)}
+  .gnode.bad rect{stroke:var(--err)}
+  .gnode text{fill:var(--text);font-size:12px;font-family:inherit}
+  .gnode .sub{fill:var(--faint);font-size:10px}
+  .gstep ellipse{fill:var(--card2);stroke:var(--border-h);stroke-width:1.2}
+  .gstep text{fill:var(--text2);font-size:11px;font-family:inherit}
+  .gedge{fill:none;stroke:var(--faint);stroke-width:1.2;opacity:.6}
+  .gedge.live{stroke:var(--ok);stroke-dasharray:4 4;animation:gvDash 1s linear infinite}
+  @keyframes gvDash{to{stroke-dashoffset:-8}}
+
   .model-mask{position:fixed;inset:0;background:rgba(0,0,0,.38);z-index:60;display:none}
   .model-mask.on{display:block}
   .model-modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.98);
@@ -1214,6 +1276,7 @@
     <div class="panel-head">
       <b>执行时间线</b>
       <span class="cnt" id="stepCount">0 步</span>
+      <button class="graph-btn" id="btnGraph" onclick="gvOpen()" title="AI 自动绘制的执行图谱">图谱</button>
     </div>
     <div id="steps"></div>
     <!-- 危险命令确认条：模型要跑破坏性命令时挂起等你表态（AutoClaw 的确认门） -->
@@ -1227,6 +1290,28 @@
     <div class="panel-foot"><i class="dot" id="sdot"></i><span id="status">空闲</span></div>
   </aside>
 </div>
+
+  <!-- 执行图谱：把时间线自动画成节点图 / 网状图，节点可点开看详情 -->
+  <div class="graph-mask" id="graphMask" onclick="gvClose(event)"></div>
+  <section class="graph-modal" id="graphModal" role="dialog" aria-modal="true">
+    <div class="graph-head">
+      <div class="gh-l"><b>执行图谱</b><span class="gh-sub" id="gvSub">实时</span></div>
+      <div class="gh-mid"><span class="mon-dot" id="gvMonDot"></span><span id="gvMon">工作区监控启动中…</span></div>
+      <div class="gh-r">
+        <button class="gbtn" id="gvLayoutBtn" onclick="gvToggleLayout()">网状</button>
+        <button class="gbtn" onclick="gvFit()">适配</button>
+        <button class="gbtn" onclick="gvExport()">导出 PNG</button>
+        <span class="x" onclick="gvClose()">&times;</span>
+      </div>
+    </div>
+    <div class="graph-body">
+      <div class="graph-canvas" id="gvCanvas">
+        <svg id="gvSvg"></svg>
+        <div class="gv-empty" id="gvEmpty">任务开始后，这里会自动画出执行节点</div>
+      </div>
+      <aside class="graph-side" id="gvSide"><div class="gv-shint">点任意节点，查看这一步的参数与返回值。</div></aside>
+    </div>
+  </section>
 
   <!-- 专家抽屉（WorkBuddy 式专家中心） -->
   <div class="drawer-mask" id="expertMask" onclick="closeExpertDrawer(event)"></div>
@@ -1904,6 +1989,314 @@ document.addEventListener('drop',async e=>{
     await takeFiles(e.dataTransfer.files);
 });
 
+/* ---------------- 执行图谱（自动布局 + 工作区监控） ---------------- */
+const GV={open:false,tools:[],steps:{},fin:null,err:null,mon:null,sel:null,
+          layout:'tree',zoom:1,px:0,py:0,drag:null};
+
+function gvReset(){
+  GV.tools=[]; GV.steps={}; GV.fin=null; GV.err=null; GV.mon=null; GV.sel=null;
+  if(GV.open){ gvRender(); gvRenderSide(); }
+}
+function gvOpen(){
+  GV.open=true;
+  $('graphMask').classList.add('on'); $('graphModal').classList.add('on');
+  gvRender(); gvRenderSide(); gvFit();
+}
+function gvClose(e){
+  if(e && e.target && e.target.id!=='graphMask') return;
+  GV.open=false;
+  $('graphMask').classList.remove('on'); $('graphModal').classList.remove('on');
+}
+function gvStep(step){
+  if(!GV.steps[step]) GV.steps[step]={step:step,tools:[]};
+  return GV.steps[step];
+}
+function gvOnEvent(ev){
+  if(!ev) return;
+  if(ev.kind==='tool'){
+    if(ev.tool==='finish') return;      /* finish 由 final 生成「完成」节点，避免重复 */
+    const step=ev.step||0;
+    if(step>0) gvStep(step);
+    const n={id:'n'+(GV.tools.length+1),step:step,name:ev.tool||'tool',
+             args:ev.args||'',res:'',status:ev.ok===false?'bad':'run',t:ev.t||''};
+    GV.tools.push(n);
+    if(step>0) GV.steps[step].tools.push(n);
+    if(GV.open) gvRender();
+  }else if(ev.kind==='result'){
+    const cand=GV.tools.filter(x=>x.name===ev.tool&&x.status==='run');
+    const n=cand[cand.length-1];
+    if(n){
+      n.res=ev.text||''; n.trunc=!!ev.truncated;
+      n.status=/^(错误|失败|error|exception|traceback|已被安全策略拦截)/i.test(n.res)?'bad':'ok';
+    }
+    if(GV.open){ gvRender(); if(GV.sel&&n&&GV.sel===n.id) gvRenderSide(); }
+  }else if(ev.kind==='workspace'){
+    GV.mon=ev; gvMon();
+    if(GV.open){ gvRender(); gvRenderSide(); }
+  }else if(ev.kind==='final'){
+    GV.fin=String(ev.text||'完成').slice(0,240);
+    if(GV.open) gvRender();
+  }else if(ev.kind==='error'){
+    GV.err=String(ev.text||'出错了');
+    if(GV.open) gvRender();
+  }
+}
+function gvMon(){
+  const m=GV.mon, el=$('gvMon'), dot=$('gvMonDot');
+  if(!el) return;
+  if(!m){ el.textContent='工作区监控启动中…'; dot.classList.remove('live'); return; }
+  dot.classList.add('live');
+  const ch=m.changed_n||0, rm=m.removed_n||0;
+  el.textContent='工作区 '+m.files+' 文件 · '+(ch?('+'+ch+' 变化'):'无变化')+
+                 (rm?(' · -'+rm):'')+' · '+(m.size_mb||0)+' MB';
+}
+function gvData(){
+  return Object.values(GV.steps).sort((a,b)=>a.step-b.step);
+}
+function gvCut(s,n){
+  s=String(s==null?'':s).replace(/\s+/g,' ').trim();
+  return s.length>n?s.slice(0,n)+'…':s;
+}
+function gvBuildTree(){
+  const steps=gvData();
+  const maxRow=Math.max(1,...steps.map(s=>s.tools.length));
+  const W=Math.max(760,maxRow*190+180);
+  const cx=W/2, pos={}; let y=96;
+  pos.__root={x:cx-90,y:14,w:180,h:40,type:'root'};
+  steps.forEach(s=>{
+    s.pos={x:cx-46,y:y,w:92,h:34};
+    pos['s'+s.step]=s.pos;
+    y+=74;
+    const n=s.tools.length;
+    s.tools.forEach((t,j)=>{
+      t.pos={x:cx+(j-(n-1)/2)*190-79,y:y,w:158,h:50};
+      pos[t.id]=t.pos;
+    });
+    if(n) y+=74;
+  });
+  const endY=y+10;
+  if(GV.fin) pos.__fin={x:cx-80,y:endY,w:160,h:38,type:'fin'};
+  if(GV.err) pos.__err={x:cx-110,y:endY,w:220,h:38,type:'err'};
+  return {W:W,H:endY+72,pos:pos,steps:steps};
+}
+function gvBuildNet(){
+  const steps=gvData(), W=900, H=760, cx=W/2, cy=H/2;
+  const R=Math.min(W,H)/2-84, pos={};
+  pos.__root={x:cx-70,y:cy-19,w:140,h:38,type:'root'};
+  steps.forEach((s,i)=>{
+    const a=-Math.PI/2+i*2*Math.PI/Math.max(steps.length,1);
+    s.pos={x:cx+Math.cos(a)*R*0.5-46,y:cy+Math.sin(a)*R*0.5-17,w:92,h:34};
+    pos['s'+s.step]=s.pos;
+    const n=s.tools.length;
+    s.tools.forEach((t,j)=>{
+      const a2=a+(j-(n-1)/2)*0.36;
+      t.pos={x:cx+Math.cos(a2)*R*0.95-79,y:cy+Math.sin(a2)*R*0.95-25,w:158,h:50};
+      pos[t.id]=t.pos;
+    });
+  });
+  pos.__fin={x:cx-80,y:H-50,w:160,h:38,type:'fin'};
+  if(GV.err) pos.__err={x:cx-110,y:H-50,w:220,h:38,type:'err'};
+  return {W:W,H:H,pos:pos,steps:steps};
+}
+function gvEdges(L,net){
+  const e=[], steps=L.steps;
+  const add=(a,b,live)=>{ if(a&&b) e.push([a,b,live]); };
+  if(net){
+    steps.forEach(s=>{
+      add(L.pos.__root,s.pos,false);
+      s.tools.forEach(t=>add(s.pos,t.pos,t.status==='run'));
+      s.tools.forEach(t=>add(t.pos,L.pos.__fin||L.pos.__err,t.status==='run'));
+    });
+  }else{
+    if(!steps.length){ add(L.pos.__root,L.pos.__fin||L.pos.__err,false); }
+    else{
+      add(L.pos.__root,steps[0].pos,false);
+      steps.forEach((s,i)=>{
+        s.tools.forEach(t=>add(s.pos,t.pos,t.status==='run'));
+        const nxt=steps[i+1];
+        if(s.tools.length){
+          s.tools.forEach(t=>add(t.pos,nxt?nxt.pos:(L.pos.__fin||L.pos.__err),
+                                 t.status==='run'));
+        }else if(nxt){ add(s.pos,nxt.pos,false); }
+      });
+    }
+  }
+  return e;
+}
+function gvPath(a,b){
+  const x1=a.x+a.w/2, y1=a.y+a.h, x2=b.x+b.w/2, y2=b.y;
+  const d=Math.max(24,Math.min(70,Math.abs(y2-y1)/2));
+  return 'M'+x1+','+y1+' C'+x1+','+(y1+d)+' '+x2+','+(y2-d)+' '+x2+','+y2;
+}
+function gvNode(id,p,kind,label,sub,cls){
+  const x=p.x,y=p.y,w=p.w,h=p.h;
+  if(kind==='step'){
+    return '<g class="gstep" data-nid="'+id+'"><ellipse cx="'+(x+w/2)+'" cy="'+(y+h/2)+
+      '" rx="'+(w/2)+'" ry="'+(h/2)+'"/><text x="'+(x+w/2)+'" y="'+(y+h/2+4)+
+      '" text-anchor="middle">'+esc(label)+'</text></g>';
+  }
+  const color=cls==='bad'?'var(--err)':(cls==='ok'?'var(--ok)':'var(--warn)');
+  return '<g class="gnode '+cls+'" data-nid="'+id+'">'+
+    '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="12"/>'+
+    '<text x="'+(x+12)+'" y="'+(y+21)+'">'+esc(gvCut(label,17))+'</text>'+
+    (sub?'<text class="sub" x="'+(x+12)+'" y="'+(y+38)+'">'+esc(gvCut(sub,22))+'</text>':'')+
+    '<circle cx="'+(x+w-12)+'" cy="'+(y+12)+'" r="4" fill="'+color+'"/></g>';
+}
+function gvRender(){
+  if(!GV.open) return;
+  const svg=$('gvSvg'); if(!svg) return;
+  const net=GV.layout==='net';
+  const L=net?gvBuildNet():gvBuildTree();
+  let out='<defs><marker id="gvArr" viewBox="0 0 10 10" refX="9" refY="5" '+
+    'markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" '+
+    'fill="#8f8f86" opacity=".6"/></marker></defs>';
+  gvEdges(L,net).forEach(a=>{
+    out+='<path class="gedge'+(a[2]?' live':'')+'" d="'+gvPath(a[0],a[1])+
+         '" marker-end="url(#gvArr)"/>';
+  });
+  const title=($('chatTitle')&&$('chatTitle').textContent)||'任务';
+  const rp=L.pos.__root;
+  out+='<g class="gnode" data-nid="__root"><rect x="'+rp.x+'" y="'+rp.y+'" width="'+rp.w+
+       '" height="'+rp.h+'" rx="12"/><text x="'+(rp.x+rp.w/2)+'" y="'+(rp.y+25)+
+       '" text-anchor="middle">'+esc(gvCut(title,16))+'</text></g>';
+  L.steps.forEach(s=>{
+    out+=gvNode('s'+s.step,s.pos,'step','第 '+s.step+' 步','');
+    s.tools.forEach(t=>{
+      out+=gvNode(t.id,t.pos,'tool',t.name,t.args,t.status);
+    });
+  });
+  if(L.pos.__fin) out+='<g class="gnode ok" data-nid="__fin"><rect x="'+L.pos.__fin.x+
+    '" y="'+L.pos.__fin.y+'" width="'+L.pos.__fin.w+'" height="'+L.pos.__fin.h+
+    '" rx="19"/><text x="'+(L.pos.__fin.x+L.pos.__fin.w/2)+'" y="'+(L.pos.__fin.y+24)+
+    '" text-anchor="middle">完成</text></g>';
+  if(L.pos.__err) out+='<g class="gnode bad" data-nid="__err"><rect x="'+L.pos.__err.x+
+    '" y="'+L.pos.__err.y+'" width="'+L.pos.__err.w+'" height="'+L.pos.__err.h+
+    '" rx="12"/><text x="'+(L.pos.__err.x+L.pos.__err.w/2)+'" y="'+(L.pos.__err.y+24)+
+    '" text-anchor="middle">'+esc(gvCut(GV.err||'错误',20))+'</text></g>';
+  svg.setAttribute('viewBox','0 0 '+L.W+' '+L.H);
+  svg.setAttribute('preserveAspectRatio','xMidYMid meet');
+  svg.innerHTML='<g id="gvWorld" transform="translate('+GV.px+','+GV.py+') scale('+GV.zoom+')">'+
+                out+'</g>';
+  const empty=$('gvEmpty');
+  if(empty) empty.style.display=(GV.tools.length||GV.fin)?'none':'flex';
+  $('gvSub').textContent=GV.tools.length+' 个节点 · 第 '+(gvData().length?gvData()[gvData().length-1].step:0)+' 步';
+}
+function gvRenderSide(){
+  const side=$('gvSide'); if(!side) return;
+  let h='';
+  const sel=GV.sel;
+  if(!sel){
+    h+='<div class="gv-shint">点任意节点，查看这一步的参数与返回值。<br><br>'+
+       '图谱按「第几步」分层：椭圆是模型回合，方框是工具调用；同一轮多个调用会并排展开，'+
+       '下一轮再汇合——和蜂群的分叉/汇合是一个意思。</div>';
+  }else if(sel==='__root'){
+    h+='<div class="gv-nm">任务</div><div class="gv-meta">'+
+       esc(($('chatTitle')&&$('chatTitle').textContent)||'')+'</div>';
+  }else if(sel==='__fin'){
+    h+='<div class="gv-nm"><span style="color:var(--ok)">✓</span>完成</div>'+
+       '<div class="gv-sec">最终答复</div><div class="gv-pre">'+esc(GV.fin||'')+'</div>';
+  }else if(sel==='__err'){
+    h+='<div class="gv-nm"><span style="color:var(--err)">!</span>错误</div>'+
+       '<div class="gv-pre">'+esc(GV.err||'')+'</div>';
+  }else{
+    const n=GV.tools.find(x=>x.id===sel);
+    if(n){
+      const st=n.status==='run'?'执行中':(n.status==='bad'?'出错':'完成');
+      h+='<div class="gv-nm">'+esc(n.name)+'<span class="gv-badge">'+st+'</span></div>'+
+         '<div class="gv-meta">第 '+(n.step||'?')+' 步 · '+esc(n.t||'')+'</div>'+
+         '<div class="gv-sec">参数</div><div class="gv-pre">'+esc(n.args||'（无）')+'</div>'+
+         '<div class="gv-sec">返回值</div><div class="gv-pre">'+
+         esc((n.res||'（执行中…）').slice(0,4000))+(n.trunc?'\n…（已截断）':'')+'</div>';
+    }
+  }
+  if(GV.mon){
+    const m=GV.mon;
+    h+='<div class="gv-mon"><div class="gv-nm" style="font-size:12px">工作区监控'+
+       '<span class="gv-badge">实时</span></div>'+
+       '<div class="gv-meta">'+m.files+' 个文件 · '+(m.size_mb||0)+' MB · 根目录 '+
+       esc(gvCut(m.root||'',28))+'</div>';
+    if((m.changed||[]).length){
+      h+='<div class="gv-sec">最近变化</div>';
+      m.changed.forEach(f=>{ h+='<div class="gv-file">+ '+esc(f)+'</div>'; });
+    }
+    if((m.removed||[]).length){
+      h+='<div class="gv-sec">已删除</div>';
+      m.removed.forEach(f=>{ h+='<div class="gv-file">- '+esc(f)+'</div>'; });
+    }
+    h+='</div>';
+  }
+  side.innerHTML=h;
+}
+function gvFit(){
+  const svg=$('gvSvg'); if(!svg) return;
+  const net=GV.layout==='net';
+  const L=net?gvBuildNet():gvBuildTree();
+  const box=svg.getBoundingClientRect();
+  const z=Math.min(box.width/L.W,box.height/L.H)*0.94;
+  GV.zoom=Math.max(.25,Math.min(1.6,z));
+  GV.px=(box.width-L.W*GV.zoom)/2;
+  GV.py=Math.max(8,(box.height-L.H*GV.zoom)/2);
+  gvRender();
+}
+function gvToggleLayout(){
+  GV.layout=GV.layout==='tree'?'net':'tree';
+  $('gvLayoutBtn').textContent=GV.layout==='tree'?'网状':'分层';
+  GV.px=0; GV.py=0; GV.zoom=1;
+  gvRender(); gvFit();
+}
+function gvSelect(id){
+  GV.sel=id; gvRenderSide(); gvRender();
+}
+function gvExport(){
+  const svg=$('gvSvg'); if(!svg) return;
+  const L=GV.layout==='net'?gvBuildNet():gvBuildTree();
+  const clone=svg.cloneNode(true);
+  clone.setAttribute('width',L.W); clone.setAttribute('height',L.H);
+  const s=new XMLSerializer().serializeToString(clone);
+  const url=URL.createObjectURL(new Blob([s],{type:'image/svg+xml;charset=utf-8'}));
+  const img=new Image();
+  img.onload=function(){
+    const c=document.createElement('canvas');
+    c.width=L.W; c.height=L.H;
+    const ctx=c.getContext('2d');
+    const bg=getComputedStyle(document.body).backgroundColor||'#fff';
+    ctx.fillStyle=bg; ctx.fillRect(0,0,c.width,c.height);
+    ctx.drawImage(img,0,0);
+    const a=document.createElement('a');
+    a.href=c.toDataURL('image/png'); a.download='执行图谱.png'; a.click();
+    URL.revokeObjectURL(url);
+  };
+  img.src=url;
+}
+(function(){
+  const svg=$('gvSvg'); if(!svg) return;
+  svg.addEventListener('wheel',function(e){
+    if(!GV.open) return;
+    e.preventDefault();
+    const k=e.deltaY<0?1.12:0.89;
+    GV.zoom=Math.max(.3,Math.min(2.6,GV.zoom*k));
+    gvRender();
+  },{passive:false});
+  svg.addEventListener('mousedown',function(e){
+    if(e.target.closest('[data-nid]')) return;
+    GV.drag={x:e.clientX,y:e.clientY,px:GV.px,py:GV.py};
+    svg.classList.add('drag');
+  });
+  window.addEventListener('mousemove',function(e){
+    if(!GV.drag) return;
+    GV.px=GV.drag.px+(e.clientX-GV.drag.x);
+    GV.py=GV.drag.py+(e.clientY-GV.drag.y);
+    gvRender();
+  });
+  window.addEventListener('mouseup',function(){
+    GV.drag=null; svg.classList.remove('drag');
+  });
+  svg.addEventListener('click',function(e){
+    const g=e.target.closest('[data-nid]');
+    if(g) gvSelect(g.getAttribute('data-nid'));
+  });
+})();
+
 /* ---------------- 时间线 ---------------- */
 function pushStep(ev){
   const empty=$('steps').querySelector('.empty-steps'); if(empty) empty.remove();
@@ -1969,6 +2362,7 @@ async function send(){
   setPanel(true);
   $('steps').innerHTML='<div class="tree-root"><span class="tr-dot"></span><div><div class="tr-k">任务</div><div class="tr-v">'+esc(ct)+'</div></div></div>';
   curStep=null;
+  gvReset();
   planEl=null; planCard=null;
   const arts=$('arts'); if(arts) arts.remove();
   try{
@@ -2077,6 +2471,7 @@ async function tick(){
   let stopped=false;
   (r.events||[]).forEach(ev=>{
     if(stopped) return;
+    gvOnEvent(ev);
     if(ev.kind==='status'){ setStatus(ev.text,true); setState('busy','运行中…'); }
     else if(ev.kind==='user'){ /* 本地已显示 */ }
     else if(ev.kind==='confirm'){ pushConfirm(ev); }
@@ -2289,6 +2684,7 @@ async function openSession(id){
   const arts=$('arts'); if(arts) arts.remove();
   planEl=null; planCard=null; curStep=null;
   nSteps=0; nTools=0;
+  gvReset();
   $('chatTitle').textContent=expertName(d.expert)+' · '+(d.title||'会话');
   const modeLabel=d.mode==='plan'?'Plan':(d.mode==='ask'?'Ask':'Agent');
   const eprefix='['+expertName(d.expert)+' · '+modeLabel+'] ';
@@ -2299,6 +2695,7 @@ async function openSession(id){
     else if(ev.kind==='artifact'){ addArtifact(ev); }
     else if(ev.kind==='thought'||ev.kind==='tool'||ev.kind==='result'||ev.kind==='error'){ pushStep(ev); }
     /* confirm / plan_propose / status 属过程事件，回放时不重建交互控件 */
+    gvOnEvent(ev);
   });
   bumpStats();
   setStatus('历史会话（只读回放）',false);

@@ -44,6 +44,7 @@ import media_tools   # PPT / 本地视频 / 配音 / 即梦 AI 视频
 import browser_tools # Playwright 浏览器自动化（持久登录态）
 import computer_tools # 电脑键鼠接管（pyautogui）
 import loop_guard     # 死循环监控：重复动作 / 同结果 / 同错误 / 步数预算
+import workspace_monitor  # 工作区监控 Agent：文件变化 → 执行图谱节点
 
 import webview
 
@@ -490,7 +491,7 @@ def _new_task():
         TASKS[tid] = {"events": [], "done": False, "cursor": 0, "cancel": threading.Event(),
                       "confirm_event": None, "confirm_result": None,
                       "mode": "agent", "expert": "general", "plan": None, "files": [], "title": "",
-                      "history": [],
+                      "history": [], "step": 0,
                       "started": time.strftime("%Y-%m-%d %H:%M:%S")}
     return tid
 
@@ -501,8 +502,11 @@ def _emit(tid, kind, **kw):
     with _LOCK:
         t = TASKS.setdefault(tid, {"events": [], "done": False, "cursor": 0,
                                    "cancel": threading.Event(), "confirm_event": None,
-                                   "confirm_result": None,
+                                   "confirm_result": None, "step": 0,
                                    "started": ""})
+        # 执行图谱按「第几步」分层：工具可能在并发线程里 emit，所以步数存在
+        # 任务对象上，而不是 thread-local，保证所有事件都带上正确的层号。
+        kw.setdefault("step", int(t.get("step") or 0))
         t["events"].append(kw)
         # 多轮对话：最终答复也落进 history，下一句接着聊时一起发给模型
         if kind == "final":
@@ -572,9 +576,14 @@ def _run_task_threaded(tid, *a, **kw):
     """任务线程入口：把 tid 绑到 thread-local，思考链才知道推给谁。"""
     _TL.tid = tid
     _TL.think_buf, _TL.think_open, _TL.think_last = [], False, 0.0
+    mon = workspace_monitor.start(tid, WORK_DIR, _emit)
     try:
         return run_task(tid, *a, **kw)
     finally:
+        try:
+            mon.stop()
+        except Exception:
+            pass
         try:
             _think_close()
         finally:
@@ -4281,6 +4290,10 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
             if note:
                 messages.append({"role": "user", "content": note})
                 _emit(tid, "status", text="预算已用 %d/%d 步，开始收尾…" % (step, limit))
+        try:
+            TASKS[tid]["step"] = step      # 图谱分层用
+        except Exception:
+            pass
         _emit(tid, "status", text="%s：思考中…%s" % (
             _step_label(step, limit), _ctx_label(messages, model)))
         # schema 也占 prompt，先从预算里扣掉，否则裁完仍可能撞窗口
