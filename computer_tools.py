@@ -246,8 +246,12 @@ def tool_computer_scroll(args, base_dir=None):
 
 
 def tool_computer_open(args, base_dir=None):
-    target = str((args or {}).get("app") or (args or {}).get("path")
-                 or (args or {}).get("name") or "").strip()
+    args = args or {}
+    if not args.get("allow_gui"):
+        return ("已拦截：默认静默运行，不打开窗口/程序。"
+                "只有用户明确说「打开/我看一下」时，才加 \"allow_gui\":true 后重试。")
+    target = str(args.get("app") or args.get("path")
+                 or args.get("name") or "").strip()
     if not target:
         return "打开程序失败：app/path 为空。"
     try:

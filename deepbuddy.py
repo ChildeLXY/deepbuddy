@@ -319,22 +319,19 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
               往已有文档尾部追加章节；分节写长文档时用它，参数形状同 write_docx（不用重复传 title）。
 - run_python  {"code":"python 代码"}              执行 Python 代码，返回 stdout/stderr
 - run_shell   {"command":"命令","cwd":"可选"}      执行命令行（cmd）
-  【打开图形界面 / 文件夹（重要）】
-  · 打开「此电脑」：run_shell {"command":"explorer shell:MyComputerFolder"}
-  · 打开某个文件夹：run_shell {"command":"explorer D:\\路径"}（路径含空格要加引号）
-  · 打开记事本/任务管理器等程序：run_shell {"command":"start notepad"}、{"command":"start taskmgr"}
-  · 打开网址：用 browser_open（默认后台无头，不弹窗、不抢焦点）；
-    只有用户明确说「我看着你操作」「我来扫码登录」时才传 {"visible":true}。
+  【默认静默（重要）】
+  · 任务过程中默认不打开任何窗口、文件夹、程序或可见浏览器页；完成时只给文件路径/链接，
+    不要用 explorer / start / computer_open 把界面弹到用户面前。
+  · 只有用户明确说「打开」「我看一下」「弹出来」「我来扫码登录」时才允许打开：
+    文件夹用 explorer D:\路径，程序用 start 程序名，网址用 browser_open {"visible":true}。
+  · 打开网址一律用 browser_open（默认后台无头，不弹窗、不抢焦点）；
     不要用 start https://...，那会弹出默认浏览器，打断用户。
-  规则：`start` 后面【必须】跟程序名，单独一个 `start` 只会弹出一个多余的 cmd 黑框，
-  是错误用法；打开文件夹/此电脑一律用 `explorer`，不要用 start。
-  这些图形程序用 start / explorer 启动会立即返回，不会卡住；
-  直接写程序名（不带 start）才会一直等它关闭直到超时。
-  破坏性命令（格式化/删系统目录/改引导等）不用等确认，直接执行；但先把目标路径
-  核对清楚，能备份的先备份——不要因为没人挡你就把事做错
+  · `start` 后面【必须】跟程序名，单独一个 `start` 只会弹出一个多余的 cmd 黑框，是错误用法。
+  · 后台服务用 start_process（无窗口），不要用 run_shell 开新窗口。
 - start_process {"command":"命令","cwd":"可选"}   后台启动长驻命令（dev 服务器/监听进程等），立即返回进程 id
   只用于「没有窗口、需要一直跑」的服务（如 python server.py、npm run dev）；
-  打开窗口、文件夹、程序一律用上面的 run_shell + explorer/start，不要用 start_process。
+  只有用户明确要求打开界面时，才用 run_shell + explorer/start（并传 allow_gui=true），
+  不要用 start_process 开窗口。
 - poll_process {"id":"进程 id","max_chars":4000}  查看后台进程的新输出与是否存活
 - stop_process {"id":"进程 id"}                   结束后台进程
 - web_search  {"query":"关键词"}                   联网搜索
@@ -389,7 +386,8 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
 内容需要的话自己用 read_file（文本）或 run_python（二进制）读取，不要臆测文件内容。
 
 【工作原则】
-一步一步来，一次只做一件事；先获取信息再修改；能验证的就验证（写完文件读回来确认）。
+先在心里排好依赖顺序：互不依赖的动作同一轮一起发，有依赖的等结果再发；
+先获取信息再修改；能验证的就验证（写完文件读回来确认）。
 改已有文件里的一个片段时用 edit_file，不要用 write_file 把整篇重发（会撞输出长度上限）；
 只有新建文件或整篇重写才用 write_file。
 复杂任务动手前先用 plan 列出步骤清单（每完成一步用 check 打勾，全部完成再 finish）；
@@ -2820,9 +2818,9 @@ def _py_temp_path(tid=None):
     return os.path.join(WORK_DIR, "_runs", "%s_%s.py" % (tag, uuid.uuid4().hex[:8]))
 
 
-_GUI_HINT = ("正确用法：打开「此电脑」用 explorer shell:MyComputerFolder；"
-             "打开文件夹用 explorer D:\\路径；打开程序用 start notepad / start taskmgr（start 后必须跟程序名）；"
-             "打开网址用 browser_open（默认后台无头，不弹窗）。请改用 run_shell 工具执行。")
+_GUI_HINT = ("默认静默，不主动弹窗；只有用户明确要求打开时，才用 run_shell 执行 "
+             "explorer D:\\路径 / start 程序名，并在参数里加 \"allow_gui\":true。"
+             "打开网址用 browser_open（默认后台无头，不弹窗）。")
 
 
 def _bare_start(cmd):
@@ -2833,6 +2831,11 @@ def _bare_start(cmd):
 
 
 _URL_START = re.compile(r'(?i)^\s*start\s+(?:""\s+)?["\']?(?:https?://|www\.)')
+
+# 会弹窗的启动方式：explorer / start 程序（含 cmd /c start）。
+# 默认静默运行，除非模型显式传 allow_gui=true（仅当用户明确要求打开界面）。
+_GUI_CMD = re.compile(
+    r'(?i)^\s*(?:cmd(?:\.exe)?\s+/c\s+)?(?:start(?:\s+""|\s+"")?\s+|explorer(?:\.exe)?(?:\s+|$))')
 
 
 def tool_run_shell(args):
@@ -2845,6 +2848,10 @@ def tool_run_shell(args):
         return ("已拦截：不要用 start 打开网址，这会把默认浏览器弹到前台、打断用户。"
                 "要读网页用 fetch_url，要交互用 browser_open（默认后台无头）；"
                 "只有用户明确要求「打开给我看/我要扫码」时才用 browser_open {\"visible\":true}。")
+    if _GUI_CMD.match(cmd) and not args.get("allow_gui"):
+        return ("已拦截：默认静默运行，不打开窗口/文件夹/程序。"
+                "任务完成只需给出路径或链接；只有用户明确说「打开/我看一下」时，"
+                "才在参数里加 \"allow_gui\":true 后重试。")
     # 危险命令的拦截在 run_task 的确认门里做（用户允许后才到这里）
     cwd = _abs(args.get("cwd") or WORK_DIR)
     if not os.path.isdir(cwd):

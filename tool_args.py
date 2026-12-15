@@ -186,10 +186,11 @@ SPECS = {
         "params": {"code": _p(CODE_ALIASES, TYPE_STR, True)},
     },
     "run_shell": {
-        "usage": '{"command":"explorer D:\\\\资料"}',
+        "usage": '{"command":"python build.py"}',
         "params": {
             "command": _p(COMMAND_ALIASES, TYPE_STR, True),
             "cwd": _p(["cwd", "workdir", "working_dir"], TYPE_PATH, False),
+            "allow_gui": _p(["allow_gui", "show_window", "visible"], TYPE_BOOL, False),
         },
     },
     "start_process": {
@@ -391,9 +392,10 @@ SPECS = {
         "params": {"amount": _p(["amount", "clicks", "delta"], TYPE_INT, False, 3)},
     },
     "computer_open": {
-        "usage": '{"app":"notepad"}  或  {"path":"D:\\\\资料"}',
+        "usage": '{"app":"notepad","allow_gui":true}  或  {"path":"D:\\\\资料","allow_gui":true}',
         "params": {
             "app": _p(["app", "application", "name", "target", "path", "file"], TYPE_STR, True),
+            "allow_gui": _p(["allow_gui", "show_window", "visible"], TYPE_BOOL, False),
         },
     },
     "computer_wait": {
