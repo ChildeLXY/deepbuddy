@@ -117,6 +117,17 @@ SPECS = {
             "max_results": _p(["max_results", "limit", "max", "top"], TYPE_INT, False, 200),
         },
     },
+    # 蜂群：并行参谋，只读；主 Agent 汇总后自己动手
+    "swarm": {
+        "usage": '{"goal":"要不要把项目迁到新框架","roles":[{"name":"方案","focus":"给出最可行做法"},'
+                 '{"name":"反方","focus":"挑毛病"}],"context":"已知信息…","max_workers":3}',
+        "params": {
+            "goal": _p(["goal", "task", "question", "objective"], TYPE_STR, True),
+            "roles": _p(["roles", "agents", "branches", "experts"], TYPE_LIST, False),
+            "context": _p(["context", "background", "material", "info"], TYPE_STR, False, ""),
+            "max_workers": _p(["max_workers", "workers", "parallel", "n"], TYPE_INT, False, 3),
+        },
+    },
     # 跨文件字面替换：批量改名/换接口一次改完，省掉「逐文件 read_file + edit_file」
     "bulk_replace": {
         "usage": '{"old_string":"old_name","new_string":"new_name","path":"D:\\\\proj","glob":"*.py"}',

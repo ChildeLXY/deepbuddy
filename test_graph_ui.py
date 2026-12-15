@@ -57,6 +57,27 @@ with sync_playwright() as p:
     pg.evaluate("gvClose()")
     check("图谱可关闭", not pg.evaluate("document.getElementById('graphModal').classList.contains('on')"))
 
+    # 蜂群节点
+    pg.evaluate("gvOpen()")
+    pg.evaluate("""
+      gvOnEvent({kind:'swarm',roles:[{name:'方案',focus:'给做法'},{name:'反方',focus:'挑毛病'}],
+                 goal:'选型',step:3});
+    """)
+    pg.wait_for_timeout(150)
+    check("蜂群分叉出两个节点",
+          pg.evaluate("document.querySelectorAll('#gvSvg [data-nid]').length") == 10,
+          pg.evaluate("document.querySelectorAll('#gvSvg [data-nid]').length"))
+    check("蜂群节点有专用样式",
+          pg.evaluate("document.querySelectorAll('#gvSvg .gnode.swarm').length") == 2,
+          pg.evaluate("document.querySelectorAll('#gvSvg .gnode.swarm').length"))
+    pg.evaluate("""
+      gvOnEvent({kind:'swarm_result',seconds:4.2,items:[
+        {name:'方案',ok:true,secs:4.1,text:'方案结论'},{name:'反方',ok:true,secs:3.9,text:'反方结论'}]});
+      gvSelect('n4');
+    """)
+    pg.wait_for_timeout(150)
+    check("蜂群结论能点开", "方案结论" in pg.inner_text("#gvSide"), pg.inner_text("#gvSide")[:200])
+
     bad = [e for e in errs if "gv" in e.lower() or "graph" in e.lower()]
     check("无图谱相关 JS 异常", not bad, bad[:3])
     b.close()

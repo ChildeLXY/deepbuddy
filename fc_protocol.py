@@ -47,6 +47,9 @@ TOOL_DESC = {
             "带 context=2 会多给命中行前后各两行，通常看完就能直接改，不用再 read_file。"
             "大文件、日志、陌生代码库里找东西，第一步就用它定位，不要整文件翻页读。",
     "glob": "按文件名通配符查找文件（支持 ** 递归）。",
+    "swarm": "蜂群：把问题拆给 2–4 个只读参谋并行分析（方案/反方/风险/调研），"
+             "返回各自结论，由你自己合并。适合决策、评审、方案对比；"
+             "简单任务别用（每个参谋都是一次额外模型调用）。参谋不写文件，动手仍靠你。",
     "write_docx": "生成 Word 文档（.docx）。长文档先写骨架，再用 append_docx 分次补。",
     "append_docx": "往已存在的 .docx 尾部追加章节，不重写整个文档。",
     "run_python": "用本机 Python 执行代码，返回 stdout/stderr 与退出码。",
@@ -230,6 +233,20 @@ def schema_of(tool):
                     "layout": {"type": "string",
                                "description": "cover/content/section，默认 content"},
                 },
+            },
+        }
+    if tool == "swarm":
+        # 参谋要能分别指定名字和职责，不能压成字符串数组
+        props["roles"] = {
+            "type": "array",
+            "description": "2–4 个参谋，每个给 name（名字）和 focus（职责）",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "参谋名字，如 方案/反方/风险"},
+                    "focus": {"type": "string", "description": "这位参谋具体负责什么"},
+                },
+                "required": ["name", "focus"],
             },
         }
     req = [name for name, p in params.items() if p["required"]]

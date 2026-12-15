@@ -45,6 +45,7 @@ import browser_tools # Playwright 浏览器自动化（持久登录态）
 import computer_tools # 电脑键鼠接管（pyautogui）
 import loop_guard     # 死循环监控：重复动作 / 同结果 / 同错误 / 步数预算
 import workspace_monitor  # 工作区监控 Agent：文件变化 → 执行图谱节点
+import swarm              # 蜂群 v1：并行参谋（只读）
 
 import webview
 
@@ -129,7 +130,7 @@ CONFIRM_TIMEOUT = 120
 # 工作模式（WorkBuddy 的 Agent / Plan / Ask 三态，与 AutoClaw 的无人值守机制融合）：
 #   agent = 直接干活（默认）；plan = 先出计划、用户批准后再动手；ask = 只读咨询，不碰电脑
 READ_ONLY_TOOLS = {"list_dir", "read_file", "grep", "glob", "web_search",
-                   "fetch_url", "poll_process", "finish",
+                   "fetch_url", "poll_process", "finish", "swarm",
                    "browser_extract", "browser_tabs",
                    "computer_screen", "computer_windows"}
 
@@ -302,6 +303,11 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
 - grep        {"pattern":"def run_task","path":"目录","glob":"*.py","max_results":50}
               按内容搜索，返回「文件:行号: 命中行」；glob 可限定文件类型，支持逗号分隔。
 - glob        {"pattern":"**/*.py","path":"目录"}   按文件名找文件（支持 ** 递归，按时间倒序）
+- swarm       {"goal":"要解决的问题","roles":[{"name":"方案","focus":"给出最可行做法"},
+               {"name":"反方","focus":"挑毛病"}],"context":"可选已知信息","max_workers":3}
+              蜂群：2–4 个只读参谋并行分析，返回各自结论，由你自己合并。
+              适合选型/架构评审/方案对比/风险清单；单点查询和要动手改文件的任务不要用，
+              每个参谋都是一次额外调用。参谋不写文件，改代码仍由你来做。
 - write_docx  {"path":"文件.docx","title":"标题","sections":[{"heading":"章标题","paras":["段落",…],"bullets":["要点",…]}]}
               生成 Word 文档（.docx）。简单文档可只传 {"path":…,"title":…,"paras":["段落",…]}；
               也可以传 {"content":"整段纯文本"}（按空行分段）。
@@ -3452,6 +3458,38 @@ def tool_computer_clipboard(args):
     return computer_tools.tool_computer_clipboard(args, WORK_DIR)
 
 
+# ---------------- 蜂群（并行参谋） ----------------
+def _swarm_chat(messages, model, cancel, timeout):
+    resp = chat(messages=messages, model=model or _LAST_MODEL, think=False,
+                num_predict=900, timeout=timeout, cancel=cancel)
+    return (resp or {}).get("content") or (resp or {}).get("thinking") or ""
+
+
+def tool_swarm(args):
+    """把任务拆给 2–4 个只读参谋并行分析，结论回给主 Agent 自己合并。"""
+    args = args or {}
+    goal = str(args.get("goal") or "").strip()
+    if not goal:
+        return "错误：swarm 需要 goal（要说清楚这次要解决的问题）。"
+    roles = swarm._norm_roles(args.get("roles") or [])
+    if not roles:
+        roles = [{"name": "方案", "focus": "给出最可行的做法"},
+                 {"name": "反方", "focus": "挑毛病，指出最可能失败的地方"},
+                 {"name": "风险", "focus": "列出风险、成本与前置条件"}]
+    tid = _current_tid()
+    t = TASKS.get(tid) or {}
+    context = str(args.get("context") or "").strip()[:swarm.MAX_CONTEXT]
+    _emit(tid, "swarm", roles=[{"name": r["name"], "focus": r["focus"]} for r in roles],
+          goal=goal[:300])
+    items, wall = swarm.run(goal, roles, context, _swarm_chat, _LAST_MODEL,
+                            cancel=t.get("cancel"),
+                            max_workers=args.get("max_workers") or 3)
+    _emit(tid, "swarm_result", seconds=wall,
+          items=[{"name": x["name"], "ok": x["ok"], "secs": x["secs"],
+                  "text": x["text"][:1500]} for x in items])
+    return swarm.render(items, wall)
+
+
 TOOLS = {
     "list_dir": tool_list_dir,
     "read_file": tool_read_file,
@@ -3461,6 +3499,7 @@ TOOLS = {
     "bulk_replace": tool_bulk_replace,
     "grep": tool_grep,
     "glob": tool_glob,
+    "swarm": tool_swarm,
     "write_docx": tool_write_docx,
     "append_docx": tool_append_docx,
     "run_python": tool_run_python,
@@ -4168,7 +4207,7 @@ def _batch_kind(tool, mode, args, pol):
               写同一个路径仍退回串行。
     - 其余的 shell / python / 协议动作 / 未知 MCP 工具一律串行：副作用不可预判。
     """
-    if tool in ("finish", "plan", "check", "propose_plan"):
+    if tool in ("finish", "plan", "check", "propose_plan", "swarm"):
         return None
     if tool in READ_ONLY_TOOLS:
         return "read"
