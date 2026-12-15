@@ -64,9 +64,11 @@ SPECS = {
     },
     "read_file": {
         "usage": '{"path":"D:\\\\资料\\\\a.txt","offset":101,"limit":80}  或  '
-                 '{"path":"D:\\\\big.json","start_char":100000,"max_chars":8000}',
+                 '{"paths":["D:\\\\a.py","D:\\\\b.py","D:\\\\c.py"]}',
         "params": {
-            "path": _p(PATH_ALIASES, TYPE_PATH, True),
+            "path": _p(PATH_ALIASES, TYPE_PATH, False, ""),
+            # 一次读多个文件：模型改多文件前常要连读 3~5 个，一个个发就是 3~5 趟往返
+            "paths": _p(["paths", "files", "file_list", "path_list"], TYPE_LIST, False),
             "max_chars": _p(["max_chars", "limit_chars", "chars", "max_length"],
                             TYPE_INT, False, 8000),
             # 行区间读取（P0-3）：offset 从 1 开始；两者都不给就按老行为读头部

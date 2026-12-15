@@ -391,6 +391,7 @@ _FC_RULES = """【工具调用规则（必须严格遵守）】
 1. 用工具调用机制干活：要读文件就调 read_file，要跑命令就调 run_shell，不要用文字描述步骤代替动手。
 2. 不要输出 JSON 文本。工具名和参数走调用结构；正文里只说给用户听的话。
 3. 同一轮可以并行调用多个工具（例如同时 list_dir + read_file + run_shell）；互不依赖就一起发，少走往返。
+   要连读几个文件时，直接用 read_file 的 paths 一次读完（最多 8 个），不要一轮一个。
 4. 有依赖时必须等结果：先拿到 A 的输出，再决定 B 的参数。
 5. 结束任务必须调用 finish，answer 里写完整答复；不要在正文里说「已完成」就停。
 6. 绝不臆造文件内容、命令输出或搜索结果。不确定就先调用工具看清楚。
@@ -2136,8 +2137,54 @@ def tool_list_dir(args):
     return head + "\n" + ("\n".join(rows) if rows else "（空）") + more
 
 
+MAX_MANY_FILES = 8          # paths 一次最多读 8 个文件
+MAX_MANY_CHARS = 30000      # 多文件合计上限，防止一口气把上下文塞爆
+
+
+def _read_many_files(paths, args):
+    """一次读多个文件：逐段标注路径，单文件仍按 max_chars 截断，总量封顶。"""
+    picked, parts, total = [], [], 0
+    try:
+        per = int(args.get("max_chars") or 8000)
+    except (TypeError, ValueError):
+        per = 8000
+    per = max(1000, min(per, 12000))
+    for raw in paths[:MAX_MANY_FILES]:
+        p = _abs(str(raw))
+        if not p or p in picked:
+            continue
+        picked.append(p)
+        one = {k: v for k, v in args.items() if k not in ("paths", "files", "path")}
+        one["path"] = p
+        one["max_chars"] = per
+        body = tool_read_file(one)
+        room = MAX_MANY_CHARS - total
+        if room <= 0:
+            parts.append("…（已达单次 %d 字符上限，其余 %d 个文件没展开，"
+                         "需要就再用 paths 单独读）" % (MAX_MANY_CHARS, len(paths) - len(picked)))
+            break
+        if len(body) > room:
+            body = body[:room] + "\n…（本条被总上限截断）"
+        parts.append("=== %s ===\n%s" % (p, body))
+        total += len(body)
+    if len(paths) > MAX_MANY_FILES:
+        parts.append("…（一次最多读 %d 个，剩余 %d 个请分批）"
+                     % (MAX_MANY_FILES, len(paths) - MAX_MANY_FILES))
+    return "\n\n".join(parts)
+
+
 def tool_read_file(args):
+    # 多文件一次读完：paths 优先。模型做多文件改动前要连读几个文件，
+    # 一次调用就够，不用一轮读一个（每轮都是一次完整模型往返）。
+    many = args.get("paths") or args.get("files")
+    if isinstance(many, str):
+        many = [x.strip() for x in many.split(",") if x.strip()]
+    if isinstance(many, (list, tuple)) and many:
+        return _read_many_files(list(many), args)
+
     p = _abs(args.get("path", ""))
+    if not str(args.get("path") or "").strip():
+        return "【参数错误】read_file 需要 path，或用 paths 一次读多个文件。"
     if _is_credential_path(p):
         return ("已被安全策略拦截：%s 看起来是密钥/凭证文件，内容不会进入对话。"
                 "如需配置信息，请让用户自己粘贴相关片段。" % (os.path.basename(p) or p))

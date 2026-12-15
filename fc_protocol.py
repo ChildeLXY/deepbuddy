@@ -34,6 +34,7 @@ TOOL_DESC = {
                 "已经知道要找什么内容时，直接 grep，不要先 list_dir 再逐个读。",
     "read_file": "读取文本文件：默认读头部；可用 offset/limit 按行区间读，"
                  "或 start_char/max_chars 按字符续读超长单行文件。"
+                 "要同时看多个文件就传 paths（最多 8 个，一次读完），别一个个发。"
                  "只找某段内容时先用 grep 拿到行号，再用 offset/limit 精读那几十行。",
     "write_file": "覆盖写入文本文件；已存在时自动备份为 .dbak。",
     "append_file": "在文本文件末尾追加内容。",
