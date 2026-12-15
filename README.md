@@ -147,7 +147,7 @@ deepbuddy/
 ├─ ui.html                 # 单文件前端
 ├─ plugins/                # 插件框架
 ├─ docs/                   # 设计文档
-└─ test_*.py               # 单元测试（40+ 套）
+└─ test_*.py               # 单元测试（37 套）
 ```
 
 ## 七、跑测试
