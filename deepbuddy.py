@@ -1354,7 +1354,8 @@ def _api_output_cap(model, num_predict):
     return n
 
 
-def _api_payload(messages, model, pid, num_predict=3000, json_mode=False, tools=None):
+def _api_payload(messages, model, pid, num_predict=3000, json_mode=False, tools=None,
+                 reasoning=None):
     """拼 OpenAI 兼容请求体；DeepSeek 的思考模式参数单独处理。
 
     reasoning 是提供商级配置：disabled / low / high / max / 空（自动）。
@@ -1386,7 +1387,9 @@ def _api_payload(messages, model, pid, num_predict=3000, json_mode=False, tools=
     elif json_mode:
         payload["response_format"] = {"type": "json_object"}
     if _is_deepseek_model(model):
-        want = str(p.get("reasoning") or "").strip().lower()
+        prov = str(p.get("reasoning") or "").strip().lower()
+        # 提供商显式关掉思考时尊重它；否则允许单次调用覆盖思考档位
+        want = prov if prov == "disabled" else str(reasoning or prov or "").strip().lower()
         if want == "disabled":
             payload["thinking"] = {"type": "disabled"}
         elif want in ("low", "high", "max"):
@@ -1397,14 +1400,14 @@ def _api_payload(messages, model, pid, num_predict=3000, json_mode=False, tools=
 
 
 def _api_chat(messages, model, pid, num_predict=3000, timeout=300,
-              json_mode=False, cancel=None, tools=None):
+              json_mode=False, cancel=None, tools=None, reasoning=None):
     """直接调第三方 OpenAI 兼容端点（不走本地代理，Key 由用户自己填）。"""
     p = _api_provider(pid)
     if not p:
         raise RuntimeError("API 接入不存在：%s" % pid)
     url = _api_endpoint(p.get("base_url"))
     payload = _api_payload(messages, model, pid, num_predict=num_predict,
-                           json_mode=json_mode, tools=tools)
+                           json_mode=json_mode, tools=tools, reasoning=reasoning)
     headers = {"Content-Type": "application/json"}
     key = str(p.get("api_key") or "").strip()
     if key:
@@ -1686,7 +1689,8 @@ def _resp(content, thinking, calls=None):
 
 
 def chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
-         timeout=300, num_ctx=None, json_mode=False, cancel=None, tools=None):
+         timeout=300, num_ctx=None, json_mode=False, cancel=None, tools=None,
+         reasoning=None):
     """统一入口：按后缀路由到 Ollama / llama-server / 云端代理。
 
     json_mode=True 时让后端做结构化输出约束（agent 循环专用）：
@@ -1700,7 +1704,7 @@ def chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
         bare, pid = _api_split(model)
         return _api_chat(messages, bare, pid, num_predict=num_predict,
                          timeout=timeout, json_mode=json_mode,
-                         cancel=cancel, tools=tools)
+                         cancel=cancel, tools=tools, reasoning=reasoning)
     if model.endswith(PLUGIN_SUFFIX):
         return _plugin_chat(messages, model[: -len(PLUGIN_SUFFIX)],
                             num_predict=num_predict, timeout=timeout,
@@ -3460,8 +3464,9 @@ def tool_computer_clipboard(args):
 
 # ---------------- 蜂群（并行参谋） ----------------
 def _swarm_chat(messages, model, cancel, timeout):
+    # 参谋只做分析，不需要拉满思考：low 明显更快、更省，结论质量够用
     resp = chat(messages=messages, model=model or _LAST_MODEL, think=False,
-                num_predict=900, timeout=timeout, cancel=cancel)
+                num_predict=900, timeout=timeout, cancel=cancel, reasoning="low")
     return (resp or {}).get("content") or (resp or {}).get("thinking") or ""
 
 

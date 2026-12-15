@@ -2207,7 +2207,8 @@ function gvRender(){
                 out+'</g>';
   const empty=$('gvEmpty');
   if(empty) empty.style.display=(GV.tools.length||GV.fin)?'none':'flex';
-  $('gvSub').textContent=GV.tools.length+' 个节点 · 第 '+(gvData().length?gvData()[gvData().length-1].step:0)+' 步';
+  $('gvSub').textContent=(GV.tools.length+gvData().length+1+(GV.fin?1:0))+
+    ' 个节点 · 第 '+(gvData().length?gvData()[gvData().length-1].step:0)+' 步';
 }
 function gvRenderSide(){
   const side=$('gvSide'); if(!side) return;
