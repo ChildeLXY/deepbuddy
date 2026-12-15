@@ -102,7 +102,7 @@ DeepBuddy 现在只有 cmd_guard 的命令语义闸，`write_file` 写到哪里�
 - 真机 E2E（llama-server 8080）：裁剪后 17 条消息，估算 25,127 / 实际 prompt 23,752，HTTP 200，39.4s，模型合法返回 `{"tool":"finish"}`，距 32k 窗口余约 9k。
 - 剪枝：16,000 字符 → 4,096 头 + marker + 1,024 尾，共 5,167 字符并附省略数。
 
-**测试**：新增 `test_ctx_budget.py` 97 条断言全绿（含一条「旧实现必红」的留证断言）；既有 7 个套件（agent_loop 17、cli_agents 27、cmd_guard 53、model_providers 16、orchestrator 14、json_repair 35、tool_registry 23）全绿。`test_security_gate` / `test_fault_injection` 因导入 `deepbuddy` 需要 pywebview，在本机 python 环境缺失——已用 `git stash` 验证改动前同样失败，非本次回归。
+**测试**：新增 `test_ctx_budget.py` 97 条断言全绿（含一条「旧实现必红」的留证断言）；既有套件（agent_loop 17、cmd_guard 53、model_providers 16、json_repair 35、tool_registry 23）全绿。`test_security_gate` / `test_fault_injection` 因导入 `deepbuddy` 需要 pywebview，在本机 python 环境缺失——已用 `git stash` 验证改动前同样失败，非本次回归。
 
 **回滚**：`deepbuddy.py.bak-ctxbudget-20261124`、`agent_loop.py.bak-ctxbudget-20261124`。
 

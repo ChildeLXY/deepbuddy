@@ -6,7 +6,7 @@ tool_args 单元测试
 
 覆盖两类东西：
 1) 实测回归——训练里真实出现过的三种坏调用（file_path / dir / "8000字"）；
-2) 契约本身——全部 46 个工具的必填、别名、默认值、类型强转、未知参数。
+2) 契约本身——全部 48 个工具的必填、别名、默认值、类型强转、未知参数。
 """
 
 import os
@@ -176,12 +176,14 @@ def test_contract_coverage():
             "run_shell", "start_process", "poll_process", "stop_process",
             "web_search", "fetch_url"}
     check(base <= set(tool_args.SPECS), "原有 16 个工具全部还在")
-    check(len(tool_args.SPECS) == 46, "当前 46 个工具全部登记")
+    check(len(tool_args.SPECS) == 48, "当前 48 个工具全部登记")
     for t, s in tool_args.SPECS.items():
         check(bool(s.get("usage")), "%s 有用法示例" % t)
     for t in sorted(base):
         s = tool_args.SPECS[t]
-        check(any(p["required"] for p in s["params"].values()) or t == "list_dir",
+        has_required = any(p["required"] for p in s["params"].values())
+        has_any = bool(s.get("require_any")) if t == "read_file" else False
+        check(has_required or has_any or t == "list_dir",
               "%s 有必填参数（list_dir 除外）" % t)
 
 
@@ -198,3 +200,4 @@ if __name__ == "__main__":
     print("工具参数层测试：通过 %d，失败 %d" % (_passed, _failed))
     print("================================")
     sys.exit(1 if _failed else 0)
+

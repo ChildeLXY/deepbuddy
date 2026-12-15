@@ -57,7 +57,7 @@ def test_contract():
            "computer_wait", "computer_clipboard"}
     check(new <= set(db.TOOLS), "新工具全部进了 TOOLS")
     check(set(db.TOOLS) == set(tool_args.SPECS), "TOOLS 与 SPECS 一致")
-    check(len(db.TOOLS) == 46, "共 46 个工具")
+    check(len(db.TOOLS) == 48, "共 48 个工具")
     check(new <= set(fc.TOOL_DESC), "新工具都有 schema 描述")
     names = {x["function"]["name"] for x in fc.schema_for("agent", names=list(db.TOOLS))}
     check(new <= names, "agent schema 能发出新工具")
@@ -303,3 +303,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

@@ -20,10 +20,10 @@ DeepBuddy 是一个 Windows 桌面端的本地 Agent 客户端。前端是单文
 
 - **本地优先**：模型跑在自己机器上，对话与文件不出本机（除非你主动接入云端 API）。
 - **真工具调用**：原生 `tool_calls` 协议 + JSON 通道降级，不依赖提示词硬凑格式。
-- **可持续长任务**：统一 Agent 循环，支持多轮自我修正，步数不设硬上限。
-- **上下文可控**：256k 原生上下文，1M 为 YaRN 实验档；带 KV 缓存预算与分片（`ctxkv/`）。
+- **可持续长任务**：统一 Agent 循环，普通任务默认 120 步，长任务模式默认不限步数、按 8 小时预算运行。
+- **上下文可控**：256k 原生上下文，1M 为 YaRN 实验档；带上下文预算与工具结果剪枝。
 - **安全边界**：语义化命令安全门（`cmd_guard.py`）+ 沙箱策略（`sandbox_policy.py`），危险命令先拦后问。
-- **可扩展**：`plugins/` 插件框架、MCP 双向（客户端 + 服务端）、多 CLI Agent 编排。
+- **可扩展**：`plugins/` 插件框架、MCP 双向（客户端 + 服务端）。
 
 ## 二、能力清单
 
@@ -31,7 +31,7 @@ DeepBuddy 是一个 Windows 桌面端的本地 Agent 客户端。前端是单文
 | --- | --- |
 | 文件 | 读（offset/limit 续读）、写、精确编辑、grep、glob、批量扫描 |
 | 命令 | 本地 shell / PowerShell 执行，带安全门与超时、退出码判定 |
-| 代码 | 内置 Python 隔离执行、多 CLI Agent（zcode 等）调度 |
+| 代码 | 内置 Python 隔离执行、命令安全门与沙箱策略 |
 | 浏览器 | Playwright 驱动的页面操作、截图、表单填写 |
 | 桌面 | 键鼠控制、窗口管理、剪贴板、截屏 |
 | 文档 | Word（python-docx）、PPT（python-pptx）、PDF 处理 |
@@ -70,8 +70,6 @@ python -m pip install -r requirements.txt
 ```powershell
 python -m playwright install chromium
 ```
-
-> 只跑主程序不需要 `requirements-optional.txt`；里面的 `rembg` / `scipy` 仅用于生成头像素材的脚本。
 
 ### 3. 准备模型后端（二选一）
 
@@ -137,7 +135,6 @@ python deepbuddy.py
 deepbuddy/
 ├─ deepbuddy.py            # 主进程 / 窗口 / 路由
 ├─ agent_loop.py           # 统一 Agent 循环
-├─ agent_orchestrator.py   # 多 Agent 编排
 ├─ tool_registry.py        # 工具注册与 schema
 ├─ tool_args.py            # 参数校验与类型强转
 ├─ model_providers.py      # Ollama / OpenAI 兼容统一层
@@ -148,7 +145,6 @@ deepbuddy/
 ├─ computer_tools.py       # 桌面键鼠 / 窗口
 ├─ media_tools.py          # 图片 / 视频 / TTS
 ├─ ui.html                 # 单文件前端
-├─ ctxkv/                  # 上下文 KV 预算与分片
 ├─ plugins/                # 插件框架
 ├─ docs/                   # 设计文档
 └─ test_*.py               # 单元测试（40+ 套）

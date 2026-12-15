@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
 """DeepBuddy 插件网关：在本机 11436 端口提供 Ollama 协议。
 
-DeepBuddy 只认 Ollama / OpenAI 两种协议，所以三个反代插件统一在这里
+DeepBuddy 只认 Ollama / OpenAI 两种协议，所以两个反代插件统一在这里
 翻译成 Ollama 的 /api/tags 与 /api/chat。模型名前缀决定走哪个插件：
   wb/<id>   WorkBuddy
   db/<id>   豆包
-  free/<id> 免费模型
 """
 
 import json

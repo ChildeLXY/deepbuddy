@@ -125,12 +125,12 @@ LONG_TASK_MAX_HOURS = 24.0
 # 单步模型调用的重试次数（指数退避 2/4/8 秒）。0.40.x 云端限流 429 常见，
 # 只重试一次会让高峰期长任务直接死掉。
 MAX_API_RETRY = 3
-# 任务总超时（AutoClaw 的 wall-clock timeout：没人盯着时任务不能无限挂着）
+# 任务总超时（wall-clock timeout：没人盯着时任务不能无限挂着）
 TASK_TIMEOUT = 1200
 # 危险命令需要用户在界面上点「允许」的等待时限，超时视为拒绝
 CONFIRM_TIMEOUT = 120
 
-# 工作模式（WorkBuddy 的 Agent / Plan / Ask 三态，与 AutoClaw 的无人值守机制融合）：
+# 工作模式（Agent / Plan / Ask 三态，与无人值守机制融合）：
 #   agent = 直接干活（默认）；plan = 先出计划、用户批准后再动手；ask = 只读咨询，不碰电脑
 #   long  = 长任务/无人值守：默认 8 小时预算，放宽步数与循环阈值，持续落盘检查点
 READ_ONLY_TOOLS = {"list_dir", "read_file", "grep", "glob", "web_search",
@@ -475,7 +475,7 @@ def _pick_protocol(model, cfg=None):
 
 
 def _system_context():
-    """注入真实的系统与时间上下文（AutoClaw 的 Context Aware 思路）：
+    """注入真实的系统与时间上下文（Context Aware 思路）：
     模型没有时钟，不注入的话「今天」「下周一」全靠猜；平台信息也避免它
     想当然地生成 Linux 命令。每条任务开始时拼进 system 提示词。"""
     import datetime
@@ -1826,7 +1826,7 @@ def _family_params(model):
 
 
 def _split_think(content, thinking):
-    """统一处理 <think> 标签（AutoClaw 式的输出规范化）。
+    """统一处理 <think> 标签（输出规范化）。
 
     三家模型的思维链出口不统一：DeepSeek-R1 走 reasoning/thinking 字段，
     Qwen3 系（尤其蒸馏版）喜欢把 <think>…</think> 直接混进正文。
@@ -2926,7 +2926,7 @@ def tool_run_shell(args):
     return _run(cmd, cwd, timeout=120, shell=True)
 
 
-# ---------------- 后台进程（AutoClaw 的 Background Processes） ----------------
+# ---------------- 后台进程 ----------------
 # dev 服务器、文件监听这类长驻命令不该用 run_shell 硬等 120 秒超时。
 # 这里后台启动、输出落盘，模型用 poll_process 随时来看新输出，不阻塞任务。
 BG_DIR = os.path.join(WORK_DIR, "_bg")
@@ -4878,7 +4878,7 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
                 _step_label(step, limit), _ctx_label(messages, model)))
             fp = _family_params(model)
             try:
-                # AutoClaw 的 API retries：瞬时错误（超时/连接重置/限流 429）指数退避重试。
+                # API 重试：瞬时错误（超时/连接重置/限流 429）指数退避重试。
                 # 原来只重试一次、固定 3 秒：遇到持续限流（云端 429 code 1305）第二次
                 # 仍然失败就直接终止，长任务基本无法在高峰期跑完。
                 resp = None
