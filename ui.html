@@ -482,7 +482,7 @@
   .cbtn-deny:hover{color:var(--err-text,#ff6b6b);border-color:var(--err-text,#ff6b6b)}
 
   /* 工作模式（WorkBuddy 的 Agent / Plan / Ask） */
-  .mode-row{display:flex;gap:6px;margin-bottom:8px;padding:0 4px}
+  .mode-row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;padding:0 4px}
   .mode-row button{
     font-size:11.5px;color:var(--muted);background:var(--card);border:1px solid var(--border);
     border-radius:8px;padding:5px 11px;transition:.13s;font-weight:500;
@@ -1237,6 +1237,7 @@
           <button data-mode="agent" class="on" onclick="setMode('agent')" title="直接干活：模型边想边做，危险命令会先问你">⚡ 直接干活</button>
           <button data-mode="plan" onclick="setMode('plan')" title="先审后做：模型先交计划，你批准了才动手">📋 先审后做</button>
           <button data-mode="ask" onclick="setMode('ask')" title="只问不碰：只读文件、查资料，不写不改不执行">🔍 只问不碰</button>
+          <button data-mode="long" onclick="setMode('long')" title="长任务 / 无人值守：默认 8 小时预算，放宽步数并持续落盘检查点；适合构建、批量处理、整夜跑">🌙 长任务</button>
         </div>
         <div id="atts"></div>
         <div class="composer-input">
@@ -1445,9 +1446,9 @@ let expert='general';
 const EXPERTS_LOAD=[];            /* 专家目录（来自后端 Api.experts） */
 let planCard=null, planEl=null;   /* 审批卡 / 任务清单卡 */
 
-const MODE_SUB={agent:'说一句话，它自己动手',plan:'先给计划，你点头再动手',ask:'只查资料、读文件，不碰电脑'};
+const MODE_SUB={agent:'说一句话，它自己动手',plan:'先给计划，你点头再动手',ask:'只查资料、读文件，不碰电脑',long:'无人值守，默认 8 小时，持续落盘检查点'};
 function setMode(m){
-  if(['agent','plan','ask'].indexOf(m)<0) m='agent';
+  if(['agent','plan','ask','long'].indexOf(m)<0) m='agent';
   mode=m;
   try{ localStorage.setItem('db.mode',m); }catch(e){}
   document.querySelectorAll('#modeRow button').forEach(b=>b.classList.toggle('on',b.dataset.mode===m));
@@ -2699,7 +2700,7 @@ async function loadSessions(){
   }
   list.forEach(s=>{
     const d=document.createElement('div'); d.className='sess';
-    const mBadge=s.mode==='plan'?'Plan':(s.mode==='ask'?'Ask':'Agent');
+    const mBadge=s.mode==='plan'?'Plan':(s.mode==='ask'?'Ask':(s.mode==='long'?'Long':'Agent'));
     const tag=expertName(s.expert);
     d.title=(s.started||'')+' · '+mBadge+' · '+(s.n||0)+' 条记录';
     d.innerHTML='<span class="t">'+esc(s.title||'（无标题）')+'</span><span class="m">'+esc(tag)+'</span><span class="x" title="删除">&times;</span>';
@@ -2742,7 +2743,7 @@ async function openSession(id){
   nSteps=0; nTools=0;
   gvReset();
   $('chatTitle').textContent=expertName(d.expert)+' · '+(d.title||'会话');
-  const modeLabel=d.mode==='plan'?'Plan':(d.mode==='ask'?'Ask':'Agent');
+  const modeLabel=d.mode==='plan'?'Plan':(d.mode==='ask'?'Ask':(d.mode==='long'?'Long':'Agent'));
   const eprefix='['+expertName(d.expert)+' · '+modeLabel+'] ';
   (d.events||[]).forEach(ev=>{
     if(ev.kind==='user'){ addMsg('user',eprefix+(ev.text||'')); }

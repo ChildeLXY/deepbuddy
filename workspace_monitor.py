@@ -11,7 +11,7 @@ import os
 import threading
 import time
 
-SKIP_DIRS = {"_runs", "_bg", "_sessions", "browser_profile", "node_modules",
+SKIP_DIRS = {"_runs", "_bg", "_sessions", "_long", "browser_profile", "node_modules",
              ".git", "__pycache__", "dist", "build", ".venv", "venv",
              "site-packages", ".idea", ".vscode"}
 MAX_FILES = 3000

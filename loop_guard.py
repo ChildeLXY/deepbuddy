@@ -47,9 +47,18 @@ def _canon(args):
 
 
 class LoopGuard(object):
-    def __init__(self, max_steps=0, soft_ratio=0.75):
+    def __init__(self, max_steps=0, soft_ratio=0.75, long_mode=False):
         self.max_steps = int(max_steps or 0)
         self.soft_at = int(self.max_steps * soft_ratio) if self.max_steps > 0 else 0
+        self.long_mode = bool(long_mode)
+        # 长任务会合法地反复跑测试/轮询构建；阈值放宽，靠时间和“无产出”兜底。
+        self.warn_repeat = 10 if self.long_mode else WARN_REPEAT
+        self.block_repeat = 20 if self.long_mode else BLOCK_REPEAT
+        self.stop_repeat = 40 if self.long_mode else STOP_REPEAT
+        self.same_warn = 8 if self.long_mode else SAME_RESULT_WARN
+        self.same_stop = 20 if self.long_mode else SAME_RESULT_STOP
+        self.err_warn = 6 if self.long_mode else ERR_WARN
+        self.err_stop = 12 if self.long_mode else ERR_STOP
         self.repeats = {}          # key -> count
         self.same_sig = None
         self.same_count = 0
@@ -78,14 +87,14 @@ class LoopGuard(object):
         self.repeats[key] = n
         self.done_steps += 1
         self.last_tool = tool
-        if n >= STOP_REPEAT:
+        if n >= self.stop_repeat:
             return "stop", ("同一个动作（%s，参数完全相同）已经执行了 %d 次，"
                             "判定为死循环，任务已自动终止。" % (tool, n))
-        if n >= BLOCK_REPEAT:
+        if n >= self.block_repeat:
             return "block", ("【循环监控】这个动作（%s）已经重复 %d 次且参数一模一样，"
                             "结果不会变。不要再发它：换一种做法，或者直接 finish "
                             "把当前进度和卡点说清楚。" % (tool, n))
-        if n == WARN_REPEAT:
+        if n == self.warn_repeat:
             return "warn", ("【循环监控】这个动作已经重复 %d 次，请确认是不是在原地打转；"
                             "如果结果没变化，换方法或收尾。" % n)
         return "ok", ""
@@ -109,10 +118,10 @@ class LoopGuard(object):
             self.same_count += 1
         else:
             self.same_sig, self.same_count = sig, 1
-        if self.same_count >= SAME_RESULT_STOP:
+        if self.same_count >= self.same_stop:
             return "stop", ("连续 %d 次拿到完全一样的工具结果，任务已自动终止。"
                             % self.same_count)
-        if self.same_count >= SAME_RESULT_WARN:
+        if self.same_count >= self.same_warn:
             notes.append("【循环监控】这已经是第 %d 次拿到一模一样的返回，说明这条路走不通，"
                          "别再重复；换方法或 finish 说明卡点。" % self.same_count)
 
@@ -122,10 +131,10 @@ class LoopGuard(object):
                 self.err_count += 1
             else:
                 self.err_sig, self.err_count = esig, 1
-            if self.err_count >= ERR_STOP:
+            if self.err_count >= self.err_stop:
                 return "stop", ("同一个错误连续出现 %d 次，任务已自动终止，避免继续空转。"
                                 % self.err_count)
-            if self.err_count >= ERR_WARN:
+            if self.err_count >= self.err_warn:
                 notes.append("【循环监控】同一个错误已经出现 %d 次，说明当前做法不对，"
                              "停下来换方案，不要原样重试。" % self.err_count)
         else:
@@ -137,9 +146,9 @@ class LoopGuard(object):
 
     def hot(self):
         """是否已经处在「疑似打转」状态：此时关闭并发/批量，逐条盯。"""
-        if self.same_count >= SAME_RESULT_WARN - 1 or self.err_count >= ERR_WARN - 1:
+        if self.same_count >= self.same_warn - 1 or self.err_count >= self.err_warn - 1:
             return True
-        return any(v >= WARN_REPEAT - 1 for v in self.repeats.values())
+        return any(v >= self.warn_repeat - 1 for v in self.repeats.values())
 
     def summary(self):
         return "共执行 %d 个动作，%d 个不同动作" % (self.done_steps, len(self.repeats))

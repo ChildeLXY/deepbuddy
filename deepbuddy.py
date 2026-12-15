@@ -119,6 +119,9 @@ DEFAULT_MODEL = r"D:\models\qwen36\Qwen3.6-35B-A3B-Q3_K_M.gguf#cpp"
 # 默认 120 步；0 = 不限制（config.json 的 "agent_max_steps" 可覆盖）。
 # 之前是 0（无限）：模型一旦原地打转，任务会整夜空转，必须给默认上限。
 MAX_STEPS = 120
+# 长任务模式默认预算：8 小时；config.json 的 "long_task_hours" 可覆盖（0.5–24）。
+LONG_TASK_HOURS = 8.0
+LONG_TASK_MAX_HOURS = 24.0
 # 单步模型调用的重试次数（指数退避 2/4/8 秒）。0.40.x 云端限流 429 常见，
 # 只重试一次会让高峰期长任务直接死掉。
 MAX_API_RETRY = 3
@@ -129,6 +132,7 @@ CONFIRM_TIMEOUT = 120
 
 # 工作模式（WorkBuddy 的 Agent / Plan / Ask 三态，与 AutoClaw 的无人值守机制融合）：
 #   agent = 直接干活（默认）；plan = 先出计划、用户批准后再动手；ask = 只读咨询，不碰电脑
+#   long  = 长任务/无人值守：默认 8 小时预算，放宽步数与循环阈值，持续落盘检查点
 READ_ONLY_TOOLS = {"list_dir", "read_file", "grep", "glob", "web_search",
                    "fetch_url", "poll_process", "finish", "swarm",
                    "browser_extract", "browser_tabs",
@@ -145,6 +149,13 @@ _MODE_PROMPTS = {
            "用户只要答案，不要动电脑：只允许 list_dir / read_file / web_search / "
            "fetch_url / poll_process / finish 这几个只读工具，其余工具不要调用"
            "（程序也会拦截）。基于看到的信息作答，最后用 finish 给出完整答复。\n",
+    "long": "\n【长任务 / 无人值守模式（Long）】\n"
+            "这是一次可能连续运行数小时的无人值守任务。不要等用户确认，不要问「要不要继续」；"
+            "遇到需要人拍板的分叉，选最安全、可回滚的做法，把决定写进进度，然后继续。\n"
+            "先把目标拆成可验证的里程碑，用 plan/check 维护；每完成一个里程碑再进入下一个。"
+            "每 10–20 步用 status 简短汇报一次进度，不要刷屏。\n"
+            "同一个失败动作不要原样重试；改参数或换方法。破坏性/不可逆操作不要做，"
+            "除非用户明确授权。只有真的无法继续时才 finish，answer 里写清产物、验证结果和卡点。\n",
 }
 
 # 原生工具调用（P0-2）下的同义提示词：把「输出 JSON」换成「调用工具」。
@@ -159,6 +170,13 @@ _MODE_PROMPTS_FC = {
            "用户只要答案，不要动电脑：只允许 list_dir / read_file / web_search / "
            "fetch_url / poll_process / finish 这几个只读工具，其余工具不要调用"
            "（程序也会拦截）。基于看到的信息作答，最后用 finish 给出完整答复。\n",
+    "long": "\n【长任务 / 无人值守模式（Long）】\n"
+            "这是一次可能连续运行数小时的无人值守任务。不要等用户确认，不要问「要不要继续」；"
+            "遇到需要人拍板的分叉，选最安全、可回滚的做法，把决定写进进度，然后继续。\n"
+            "先把目标拆成可验证的里程碑，用 plan/check 维护；每完成一个里程碑再进入下一个。"
+            "每 10–20 步用 status 简短汇报一次进度，不要刷屏。\n"
+            "同一个失败动作不要原样重试；改参数或换方法。破坏性/不可逆操作不要做，"
+            "除非用户明确授权。只有真的无法继续时才 finish，answer 里写清产物、验证结果和卡点。\n",
 }
 
 # ---------------- 专家目录（WorkBuddy 式「专家中心」） ----------------
@@ -634,6 +652,52 @@ def _ask_confirm(tid, text, timeout=CONFIRM_TIMEOUT):
 # ---------------- 会话持久化（WorkBuddy 的「最近会话」） ----------------
 # 每个任务 = 一条会话，落盘成 JSON：左栏可回看历史，程序崩溃前也已保存。
 SESSIONS_DIR = os.path.join(WORK_DIR, "_sessions")
+LONG_DIR = os.path.join(WORK_DIR, "_long")
+
+
+def _fmt_duration(seconds):
+    seconds = max(0, int(seconds or 0))
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return ("%d:%02d:%02d" % (h, m, s)) if h else ("%02d:%02d" % (m, s))
+
+
+def _long_checkpoint(tid, messages, step, deadline, model, budget_secs, done=False):
+    """长任务检查点：把完整消息、步号、预算落盘，崩溃后可用于恢复/排查。
+
+    只写工作区 `_long/<tid>.json`，不调模型、不弹窗。写临时文件再 replace，
+    避免进程被杀时留下半个 JSON。
+    """
+    try:
+        os.makedirs(LONG_DIR, exist_ok=True)
+        t = TASKS.get(tid) or {}
+        data = {
+            "id": tid, "title": t.get("title") or "（无标题）",
+            "mode": "long", "model": model, "step": int(step or 0),
+            "budget_secs": int(budget_secs or 0),
+            "deadline": float(deadline or 0), "done": bool(done),
+            "saved_at": time.time(),
+            "messages": messages,
+        }
+        tmp = os.path.join(LONG_DIR, "%s.json.tmp" % tid)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, default=str)
+        os.replace(tmp, os.path.join(LONG_DIR, "%s.json" % tid))
+        return True
+    except Exception:
+        return False
+
+
+def _maybe_long_checkpoint(tid, messages, step, deadline, model, mode, budget_secs):
+    """长任务每 10 步或每 60 秒落一次盘，避免频繁写大 JSON。"""
+    if mode != "long":
+        return
+    now = time.time()
+    t = TASKS.get(tid) or {}
+    if step != 1 and step % 10 != 0 and now - float(t.get("_long_ckpt_ts") or 0) < 60:
+        return
+    t["_long_ckpt_ts"] = now
+    _long_checkpoint(tid, messages, step, deadline, model, budget_secs)
 
 
 def _save_session(tid):
@@ -4291,16 +4355,35 @@ def _exec_batch(tid, batch, mode, pol):
         return list(ex.map(work, batch))
 
 
-def _step_limit_now():
+def _long_task_hours():
+    """长任务预算（小时）：默认 8，config 可改，限制在 0.5–24 之间。"""
+    try:
+        raw = float(_load_cfg().get("long_task_hours", LONG_TASK_HOURS))
+    except Exception:
+        raw = LONG_TASK_HOURS
+    return max(0.5, min(raw, LONG_TASK_MAX_HOURS))
+
+
+def _task_budget_seconds(mode="agent"):
+    """普通任务 20 分钟；长任务按小时预算。"""
+    if mode == "long":
+        return int(_long_task_hours() * 3600)
+    return TASK_TIMEOUT
+
+
+def _step_limit_now(mode="agent"):
     """本次任务允许的最多步数；0 表示不限制。
 
-    config.json 的 "agent_max_steps" 可覆盖默认值（正整数才有效）。
+    普通任务用 "agent_max_steps"（默认 120）；长任务用 "long_task_max_steps"
+    （默认 0，不限步数，由时间预算和循环监控兜底）。
     """
+    key = "long_task_max_steps" if mode == "long" else "agent_max_steps"
+    default = 0 if mode == "long" else MAX_STEPS
     try:
-        raw = _load_cfg().get("agent_max_steps", MAX_STEPS)
+        raw = _load_cfg().get(key, default)
         n = int(raw)
     except Exception:
-        n = MAX_STEPS
+        n = default
     return n if n > 0 else 0
 
 
@@ -4331,7 +4414,8 @@ def _abort_pending(tid, messages, pending, reason):
     _emit(tid, "error", text=reason + "\n可以发「继续」接着做，或直接告诉我换哪种做法。")
 
 
-def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
+def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
+                     budget_secs=TASK_TIMEOUT):
     """原生工具调用主循环（P0-2）。
 
     与 JSON 循环的差别只有三处：
@@ -4347,16 +4431,25 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
     bad = 0
     fake_finish = 0
 
-    limit = _step_limit_now()
-    guard = loop_guard.LoopGuard(max_steps=limit) if _guard_on() else None
+    limit = _step_limit_now(mode)
+    long_mode = mode == "long"
+    guard = (loop_guard.LoopGuard(max_steps=limit, long_mode=long_mode)
+             if _guard_on() else None)
     for step in _step_numbers(limit):
         if cancel.is_set():
             _emit(tid, "cancel", text="已停止")
             return
         if time.time() > deadline:
-            _emit(tid, "error", text="任务已运行超过 %d 分钟，为防止无人值守时空转，已暂停。"
-                  "可以发「继续」接着做。" % (TASK_TIMEOUT // 60))
+            _emit(tid, "error", text="任务已运行超过 %s，为防止无人值守时空转，已暂停。"
+                  "可以发「继续」接着做。" % _fmt_duration(budget_secs))
             return
+        if long_mode:
+            _maybe_long_checkpoint(tid, messages, step, deadline, model, mode, budget_secs)
+            if step == 1 or step % 10 == 0:
+                left = max(0, deadline - time.time())
+                _emit(tid, "status", text="长任务运行中 · 第 %d 步 · 已用 %s / 预算 %s"
+                      % (step, _fmt_duration(budget_secs - left),
+                         _fmt_duration(budget_secs)))
         if guard is not None:
             note = guard.budget_note(step)
             if note:
@@ -4416,6 +4509,9 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
                                 "现在真的调用 write_docx（或 append_docx）把文件写出来，"
                                 "拿到工具结果确认成功后再 finish。" % fake})
                             continue
+                    if long_mode:
+                        _long_checkpoint(tid, messages, step, deadline, model,
+                                         budget_secs, done=True)
                     _emit(tid, "final", text=answer)
                     return
                 # 单步 JSON 回退：历史用文本形状（assistant 文本 + user 结果），
@@ -4436,6 +4532,9 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
                                  "content": "【工具 %s 的执行结果】\n%s" % (tool, note)})
                 continue
             if content.strip():
+                if long_mode:
+                    _long_checkpoint(tid, messages, step, deadline, model,
+                                     budget_secs, done=True)
                 _emit(tid, "final", text=content.strip())
                 return
             bad += 1
@@ -4579,6 +4678,9 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
                         "现在真的调用 write_docx（或 append_docx）把文件写出来，"
                         "拿到工具结果确认成功后再 finish。" % fake})
                     continue
+            if long_mode:
+                _long_checkpoint(tid, messages, step, deadline, model,
+                                 budget_secs, done=True)
             _emit(tid, "final", text=fin)
             return
 
@@ -4635,8 +4737,8 @@ def _run_loop_engine(tid, user_text, model, mode, pol, cancel, deadline, ex):
     system_prompt = (SYSTEM_PROMPT_FC + ex["prompt"] + _MODE_PROMPTS_FC.get(mode, "")
                      + _system_context() + sandbox_policy.render_context(pol))
     cfg = agent_loop.AgentConfig(
-        model, max_steps=_step_limit_now(),
-        mode={"agent": "act"}.get(mode, mode),
+        model, max_steps=_step_limit_now(mode),
+        mode={"agent": "act", "long": "act"}.get(mode, mode),
         system_prompt=system_prompt, protocol="native")
 
     def on_event(kind, **kw):
@@ -4705,7 +4807,14 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
         TASKS[tid]["expert"] = expert if expert in EXPERTS else "general"
         TASKS[tid]["title"] = (user_text or "").strip().replace("\n", " ")[:24] or "附件任务"
     _save_session(tid)
-    deadline = time.time() + TASK_TIMEOUT
+    budget_secs = _task_budget_seconds(mode)
+    deadline = time.time() + budget_secs
+    with _LOCK:
+        TASKS[tid]["budget_secs"] = budget_secs
+        TASKS[tid]["deadline"] = deadline
+    if mode == "long":
+        _emit(tid, "status", text="长任务模式：无人值守，预算 %s；每 10 步/60 秒落一次检查点。"
+              % _fmt_duration(budget_secs))
     turn, names = _compose_user_turn(user_text, atts, model)
     ex = EXPERTS.get(TASKS[tid]["expert"], EXPERTS["general"])
     _cfg_now = _load_cfg()
@@ -4746,17 +4855,25 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
     fake_finish = 0
     try:
         if proto == "native":
-            _run_native_loop(tid, messages, model, mode, pol, cancel, deadline)
+            _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
+                             budget_secs)
             return
-        limit = _step_limit_now()
+        limit = _step_limit_now(mode)
         for step in _step_numbers(limit):
             if cancel.is_set():
                 _emit(tid, "cancel", text="已停止")
                 break
             if time.time() > deadline:
-                _emit(tid, "error", text="任务已运行超过 %d 分钟，为防止无人值守时空转，已暂停。"
-                      "可以发「继续」接着做。" % (TASK_TIMEOUT // 60))
+                _emit(tid, "error", text="任务已运行超过 %s，为防止无人值守时空转，已暂停。"
+                      "可以发「继续」接着做。" % _fmt_duration(budget_secs))
                 break
+            if mode == "long":
+                _maybe_long_checkpoint(tid, messages, step, deadline, model, mode, budget_secs)
+                if step == 1 or step % 10 == 0:
+                    left = max(0, deadline - time.time())
+                    _emit(tid, "status", text="长任务运行中 · 第 %d 步 · 已用 %s / 预算 %s"
+                          % (step, _fmt_duration(budget_secs - left),
+                             _fmt_duration(budget_secs)))
             _emit(tid, "status", text="%s：思考中…%s" % (
                 _step_label(step, limit), _ctx_label(messages, model)))
             fp = _family_params(model)
@@ -4850,6 +4967,9 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
                             "不要报告没发生的事。现在真的调用 write_docx（或 append_docx）把文件写出来，"
                             "拿到工具结果确认成功后再 finish。" % fake})
                         continue
+                if mode == "long":
+                    _long_checkpoint(tid, messages, step, deadline, model,
+                                     budget_secs, done=True)
                 _emit(tid, "final", text=answer)
                 break
 
@@ -5329,7 +5449,7 @@ class Api:
         atts = [a for a in (atts or []) if isinstance(a, dict) and a.get("path")]
         if not text and not atts:
             return {"error": "内容为空"}
-        if mode not in ("agent", "plan", "ask"):
+        if mode not in ("agent", "plan", "ask", "long"):
             mode = "agent"
         if expert not in EXPERTS:
             expert = "general"
@@ -5371,7 +5491,7 @@ class Api:
         atts = [a for a in (atts or []) if isinstance(a, dict) and a.get("path")]
         if not text and not atts:
             return {"error": "内容为空"}
-        if mode not in ("agent", "plan", "ask"):
+        if mode not in ("agent", "plan", "ask", "long"):
             mode = "agent"
         if expert not in EXPERTS:
             expert = "general"

@@ -227,7 +227,7 @@ def main():
     print("J. 步数上限解除：连续 20 次工具调用仍能收尾")
     old_limit = db._step_limit_now
     old_guard = db._guard_on
-    db._step_limit_now = lambda: 0
+    db._step_limit_now = lambda *a, **k: 0
     db._guard_on = lambda: False   # 本项只验步数上限；重复动作监控另有测试
     try:
         script = Script(
