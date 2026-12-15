@@ -2102,11 +2102,15 @@ function gvEdges(L,net){
   const e=[], steps=L.steps;
   const add=(a,b,live)=>{ if(a&&b) e.push([a,b,live]); };
   if(net){
-    steps.forEach(s=>{
-      add(L.pos.__root,s.pos,false);
-      s.tools.forEach(t=>add(s.pos,t.pos,t.status==='run'));
-      s.tools.forEach(t=>add(t.pos,L.pos.__fin||L.pos.__err,t.status==='run'));
-    });
+    if(!steps.length){ add(L.pos.__root,L.pos.__fin||L.pos.__err,false); }
+    else{
+      add(L.pos.__root,steps[0].pos,false);
+      steps.forEach((s,i)=>{
+        s.tools.forEach(t=>add(s.pos,t.pos,t.status==='run'));
+        const nxt=steps[i+1];
+        add(s.pos,nxt?nxt.pos:(L.pos.__fin||L.pos.__err),false);
+      });
+    }
   }else{
     if(!steps.length){ add(L.pos.__root,L.pos.__fin||L.pos.__err,false); }
     else{
@@ -2127,6 +2131,10 @@ function gvPath(a,b){
   const x1=a.x+a.w/2, y1=a.y+a.h, x2=b.x+b.w/2, y2=b.y;
   const d=Math.max(24,Math.min(70,Math.abs(y2-y1)/2));
   return 'M'+x1+','+y1+' C'+x1+','+(y1+d)+' '+x2+','+(y2-d)+' '+x2+','+y2;
+}
+function gvPathNet(a,b){
+  const x1=a.x+a.w/2, y1=a.y+a.h/2, x2=b.x+b.w/2, y2=b.y+b.h/2;
+  return 'M'+x1+','+y1+' L'+x2+','+y2;
 }
 function gvNode(id,p,kind,label,sub,cls){
   const x=p.x,y=p.y,w=p.w,h=p.h;
@@ -2151,7 +2159,8 @@ function gvRender(){
     'markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" '+
     'fill="#8f8f86" opacity=".6"/></marker></defs>';
   gvEdges(L,net).forEach(a=>{
-    out+='<path class="gedge'+(a[2]?' live':'')+'" d="'+gvPath(a[0],a[1])+
+    out+='<path class="gedge'+(a[2]?' live':'')+'" d="'+
+         (net?gvPathNet(a[0],a[1]):gvPath(a[0],a[1]))+
          '" marker-end="url(#gvArr)"/>';
   });
   const title=($('chatTitle')&&$('chatTitle').textContent)||'任务';
