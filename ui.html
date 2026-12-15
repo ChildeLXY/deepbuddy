@@ -705,6 +705,18 @@
   .mm-hint{font-size:10.5px;color:var(--faint);line-height:1.55;margin:-3px 0 9px 96px}
   .mm-hint.warn{color:var(--warn)}
   .mm-hint.err{color:var(--err)}
+  .gw-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--border)}
+  .gw-row:first-of-type{border-top:0;padding-top:0}
+  .gw-copy{flex:1;min-width:0}
+  .gw-name{font-size:12.5px;font-weight:600;color:var(--text)}
+  .gw-sub{font-size:10.5px;color:var(--faint);line-height:1.5;margin-top:2px}
+  .gw-switch{flex:0 0 auto;min-width:62px;padding:6px 10px;border-radius:999px;border:1px solid var(--border);
+    background:var(--surface);color:var(--muted);font-size:11px;cursor:pointer;transition:all .15s}
+  .gw-switch.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .gw-switch:disabled{opacity:.45;cursor:not-allowed}
+  .gw-children{transition:opacity .15s}
+  .gw-children.off{opacity:.42;pointer-events:none}
+  .gw-msg{margin-top:8px}
   .mm-presets{display:flex;gap:5px;flex-wrap:wrap;margin:2px 0 8px 96px}
   .mm-presets button{font-size:10.5px;padding:3px 8px;border-radius:7px;border:1px solid var(--border);
     background:var(--surface);color:var(--text2);cursor:pointer}
@@ -1378,6 +1390,34 @@
         <div class="api-list" id="apiList"></div>
         <button class="api-addbtn" id="apiAddBtn" onclick="apiOpenAdd()">＋ 添加模型提供商</button>
         <div class="mm-hint">添加后模型自动进顶部下拉框；每个模型的上下文在下表里单独设。</div>
+      </div>
+
+      <div class="mm-section">
+        <div class="mm-title">模型网关（可选）</div>
+        <div class="gw-row">
+          <div class="gw-copy">
+            <div class="gw-name">启用模型网关</div>
+            <div class="gw-sub">复用本机 WorkBuddy / 豆包登录态；关闭时不启动 11436，也不显示相关模型。</div>
+          </div>
+          <button class="gw-switch" id="gwEnabled" type="button" onclick="gwToggle('enabled')">已关闭</button>
+        </div>
+        <div class="gw-children" id="gwChildren">
+          <div class="gw-row">
+            <div class="gw-copy">
+              <div class="gw-name">WorkBuddy</div>
+              <div class="gw-sub">wb/ 开头的模型</div>
+            </div>
+            <button class="gw-switch" id="gwWorkbuddy" type="button" onclick="gwToggle('workbuddy')">已开启</button>
+          </div>
+          <div class="gw-row">
+            <div class="gw-copy">
+              <div class="gw-name">豆包</div>
+              <div class="gw-sub">db/ 开头的模型，首次使用要扫码登录</div>
+            </div>
+            <button class="gw-switch" id="gwDoubao" type="button" onclick="gwToggle('doubao')">已开启</button>
+          </div>
+        </div>
+        <div class="mm-hint" id="gwMsg">默认关闭。开启后会复用本机第三方登录态，请确认你知道这一点。</div>
       </div>
 
       <div class="mm-section">
@@ -2762,6 +2802,7 @@ async function openSession(id){
 
 /* ---------------- 启动 ---------------- */
 let _mmData=null, _mmErrShown=false;
+let _gwCfg=null, _gwAvailable=false;
 const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 
 async function refreshModels(){
@@ -2830,6 +2871,7 @@ async function refreshModelPanel(){
   try{
     const p=await window.pywebview.api.model_panel();
     _mmData=p;
+    renderGateway(p.gateway||{});
     mmSetStatus(p.llama||{});
     $('mmExe').value=p.exe||'';
     const gg=$('mmGguf'); gg.innerHTML='';
@@ -2883,6 +2925,58 @@ async function refreshModelPanel(){
   }catch(e){
     $('mmStatus').textContent='读取模型信息失败：'+e;
   }
+}
+
+function renderGateway(g){
+  g=g||{};
+  _gwCfg={enabled:!!g.enabled,providers:{
+    workbuddy:!!((g.providers||{}).workbuddy),
+    doubao:!!((g.providers||{}).doubao)
+  }};
+  _gwAvailable=!!g.available;
+  const master=$('gwEnabled'), kids=$('gwChildren'), msg=$('gwMsg');
+  if(!master||!kids||!msg) return;
+  master.textContent=_gwAvailable?(_gwCfg.enabled?'已开启':'已关闭'):'不可用';
+  master.classList.toggle('on',_gwAvailable&&_gwCfg.enabled);
+  master.disabled=!_gwAvailable;
+  kids.classList.toggle('off',!_gwAvailable||!_gwCfg.enabled);
+  const setOne=function(id,on){
+    const b=$(id); if(!b) return;
+    b.textContent=on?'已开启':'已关闭';
+    b.classList.toggle('on',on);
+    b.disabled=!_gwAvailable||!_gwCfg.enabled;
+  };
+  setOne('gwWorkbuddy',_gwCfg.providers.workbuddy);
+  setOne('gwDoubao',_gwCfg.providers.doubao);
+  if(!_gwAvailable){
+    msg.textContent='未检测到模型网关文件（plugins/gateway.py），当前版本不可用。';
+  }else if(_gwCfg.enabled && g.running){
+    msg.textContent='网关运行中：127.0.0.1:11436';
+  }else if(_gwCfg.enabled){
+    msg.textContent='已开启，但网关还没连上；检查 plugins/gateway.py 和登录态。';
+  }else{
+    msg.textContent='默认关闭。开启后会复用本机第三方登录态，请确认你知道这一点。';
+  }
+}
+async function gwToggle(key){
+  if(!_gwCfg) return;
+  if(key==='enabled' && !_gwCfg.enabled){
+    if(!window.confirm('启用模型网关会复用本机 WorkBuddy / 豆包登录态，并拉起 127.0.0.1:11436。\n只在本机使用，确认开启？')) return;
+  }
+  if(key==='enabled') _gwCfg.enabled=!_gwCfg.enabled;
+  else _gwCfg.providers[key]=!_gwCfg.providers[key];
+  const msg=$('gwMsg'); if(msg) msg.textContent='正在保存…';
+  try{
+    const r=await window.pywebview.api.plugin_gateway_save({
+      enabled:_gwCfg.enabled,providers:_gwCfg.providers});
+    if(!r||!r.ok){
+      if(msg) msg.textContent=(r&&r.error)||'保存失败';
+      await refreshModelPanel();
+      return;
+    }
+    renderGateway(r.gateway||{});
+    await refreshModels();
+  }catch(e){ if(msg) msg.textContent='保存失败：'+e; }
 }
 
 function mmPickGguf(){

@@ -103,6 +103,8 @@ CLOUD_SUFFIX = "#cloud"
 # 网关实现不进仓库；本机没有 plugins/gateway.py 时自动跳过，不影响本地模型。
 PLUGIN_PROXY = "http://127.0.0.1:11436"
 PLUGIN_SUFFIX = "#plugin"
+# 模型前缀 -> config.json 里的开关名。客户可以在「模型与上下文」里单独开关。
+PLUGIN_PROVIDERS = {"wb": "workbuddy", "db": "doubao"}
 _PLUGIN_PROC = None
 # 自定义 API 接入：任意 OpenAI 兼容服务（官方 API / 中转 / 自建 / 本地 vLLM 等），
 # 用户在「模型与上下文」里自己填 Base URL + Key + 模型名，存在 config.json 的
@@ -1261,6 +1263,82 @@ def cloud_models():
     return [m["id"] + CLOUD_SUFFIX for m in _cloud_models()]
 
 
+def _as_bool(v, default=False):
+    """config.json 里的布尔值可能被手写成 0/1、"true"/"false"。"""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return bool(v)
+    if isinstance(v, str):
+        s = v.strip().lower()
+        if s in ("1", "true", "yes", "on", "开", "开启"):
+            return True
+        if s in ("0", "false", "no", "off", "关", "关闭"):
+            return False
+    return default
+
+
+def _plugin_gateway_conf():
+    """读取模型网关配置。默认关闭，客户显式打开才启用。"""
+    cfg = _load_cfg()
+    raw = cfg.get("plugin_gateway")
+    raw = raw if isinstance(raw, dict) else {}
+    providers = raw.get("providers")
+    providers = providers if isinstance(providers, dict) else {}
+    return {
+        "enabled": _as_bool(raw.get("enabled"), False),
+        "workbuddy": _as_bool(providers.get("workbuddy"), True),
+        "doubao": _as_bool(providers.get("doubao"), True),
+    }
+
+
+def _plugin_gateway_script():
+    """网关脚本路径；源码运行和打包后的查找位置不同。"""
+    root = os.path.dirname(os.path.abspath(__file__))
+    if getattr(sys, "frozen", False):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(sys.executable)))
+        return os.path.join(getattr(sys, "_MEIPASS", root), "plugins", "gateway.py")
+    return os.path.join(root, "plugins", "gateway.py")
+
+
+def _plugin_gateway_available():
+    return os.path.isfile(_plugin_gateway_script())
+
+
+def _plugin_provider_enabled(prefix):
+    conf = _plugin_gateway_conf()
+    key = PLUGIN_PROVIDERS.get(str(prefix or "").lower())
+    return bool(conf["enabled"] and (key is None or conf.get(key)))
+
+
+def _plugin_gateway_public():
+    """给 UI 的开关状态，不暴露任何登录态/密钥。"""
+    conf = _plugin_gateway_conf()
+    return {
+        "enabled": conf["enabled"],
+        "providers": {"workbuddy": conf["workbuddy"], "doubao": conf["doubao"]},
+        "running": _plugin_alive() if conf["enabled"] else False,
+        "available": _plugin_gateway_available(),
+    }
+
+
+def stop_plugin_gateway():
+    """只停本程序拉起的网关；外部手动启动的进程不碰。"""
+    global _PLUGIN_PROC
+    p = _PLUGIN_PROC
+    _PLUGIN_PROC = None
+    if p is None or p.poll() is not None:
+        return
+    try:
+        p.terminate()
+        p.wait(timeout=4)
+    except Exception:
+        try:
+            p.kill()
+        except Exception:
+            pass
+
+
 def _plugin_alive():
     """插件网关是否在线（1.5 秒探测，失败就当没装）。"""
     try:
@@ -1272,8 +1350,16 @@ def _plugin_alive():
 
 
 def ensure_plugin_gateway():
-    """网关没起就静默拉起（pythonw + CREATE_NO_WINDOW，绝不弹黑窗）。"""
+    """按客户开关决定是否拉起网关（pythonw + CREATE_NO_WINDOW，绝不弹黑窗）。"""
     global _PLUGIN_PROC
+    conf = _plugin_gateway_conf()
+    if not conf["enabled"]:
+        stop_plugin_gateway()
+        return False
+    prefixes = [p for p, key in PLUGIN_PROVIDERS.items() if conf.get(key)]
+    if not prefixes:
+        stop_plugin_gateway()
+        return False
     if _plugin_alive():
         return True
     try:
@@ -1281,9 +1367,7 @@ def ensure_plugin_gateway():
         frozen = bool(getattr(sys, "frozen", False))
         if frozen:
             root = os.path.dirname(os.path.dirname(os.path.abspath(sys.executable)))
-            script = os.path.join(getattr(sys, "_MEIPASS", root), "plugins", "gateway.py")
-        else:
-            script = os.path.join(root, "plugins", "gateway.py")
+        script = _plugin_gateway_script()
         if not os.path.isfile(script):
             return False
         exe = None
@@ -1303,6 +1387,7 @@ def ensure_plugin_gateway():
             return False
         env = dict(os.environ)
         env["DEEPBUDDY_PLUGIN_STATE"] = os.path.join(root, "plugins", "state")
+        env["DEEPBUDDY_PLUGIN_PROVIDERS"] = ",".join(prefixes)
         _PLUGIN_PROC = subprocess.Popen(
             [exe, script], cwd=root, env=env,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -1317,7 +1402,10 @@ def ensure_plugin_gateway():
 
 
 def plugin_models():
-    """插件模型清单，带 #plugin 后缀。网关离线返回空，不影响本地模型。"""
+    """插件模型清单，带 #plugin 后缀；总开关/单个 provider 关闭时不返回。"""
+    conf = _plugin_gateway_conf()
+    if not conf["enabled"]:
+        return []
     if not ensure_plugin_gateway():
         return []
     try:
@@ -1326,7 +1414,17 @@ def plugin_models():
             data = json.loads(r.read().decode("utf-8"))
     except Exception:
         return []
-    return [m["name"] + PLUGIN_SUFFIX for m in (data.get("models") or []) if m.get("name")]
+    out = []
+    for m in (data.get("models") or []):
+        name = str(m.get("name") or "")
+        if not name:
+            continue
+        prefix = name.split("/", 1)[0].lower()
+        key = PLUGIN_PROVIDERS.get(prefix)
+        if key and not conf.get(key):
+            continue
+        out.append(name + PLUGIN_SUFFIX)
+    return out
 
 
 # ---------------- 自定义 API 接入（OpenAI 兼容，可多个） ----------------
@@ -1681,6 +1779,9 @@ def _cloud_chat(messages, model, num_predict=3000, timeout=300, json_mode=False,
 def _plugin_chat(messages, model, num_predict=3000, timeout=300,
                  cancel=None, tools=None):
     """走可选本地模型网关，协议仍是 Ollama。"""
+    prefix = str(model or "").split("/", 1)[0].lower()
+    if not _plugin_provider_enabled(prefix):
+        raise RuntimeError("模型网关未开启，或该提供商已被客户关闭。")
     msgs = fc.to_ollama_messages(messages)
     payload = {"model": model, "messages": msgs,
                "options": {"temperature": 0.2, "num_predict": num_predict,
@@ -5121,6 +5222,7 @@ class Api:
         return {"llama": st, "ggufs": ggufs, "models": rows,
                 "mmprojs": _scan_mmproj(),
                 "presets": CTX_PRESETS,
+                "gateway": _plugin_gateway_public(),
                 "ctx_limits": {"min": CTX_MIN, "native": CTX_NATIVE, "max": CTX_MAX},
                 "ctx_estimate": _ctx_estimate(65536, extra),
                 "hardware": _gpu_inventory(),
@@ -5190,6 +5292,37 @@ class Api:
                         "enabled": bool(p.get("enabled", True)),
                         "has_key": bool(key), "key_hint": hint})
         return out
+
+    # ---------- 模型网关开关（客户自行启停，默认关闭） ----------
+    def plugin_gateway_save(self, data=None):
+        """保存总开关和 provider 开关；关闭时只停本程序拉起的网关。"""
+        data = data if isinstance(data, dict) else {}
+        cfg = _load_cfg()
+        old = cfg.get("plugin_gateway")
+        old = old if isinstance(old, dict) else {}
+        old_providers = old.get("providers")
+        old_providers = old_providers if isinstance(old_providers, dict) else {}
+        enabled = _as_bool(data.get("enabled"), _as_bool(old.get("enabled"), False))
+        raw_providers = data.get("providers")
+        raw_providers = raw_providers if isinstance(raw_providers, dict) else {}
+        providers = {}
+        for key in ("workbuddy", "doubao"):
+            providers[key] = _as_bool(raw_providers.get(key),
+                                      _as_bool(old_providers.get(key), True))
+        if enabled and not _plugin_gateway_available():
+            return {"ok": False, "error": "未检测到模型网关文件，无法开启",
+                    "gateway": _plugin_gateway_public()}
+        if not _save_cfg({"plugin_gateway": {"enabled": enabled, "providers": providers}}):
+            return {"ok": False, "error": "写入 config.json 失败",
+                    "gateway": _plugin_gateway_public()}
+        if not enabled:
+            stop_plugin_gateway()
+        else:
+            # 开关变化后重启一次，让网关按新的 provider 白名单工作。
+            if _PLUGIN_PROC is not None and _PLUGIN_PROC.poll() is None:
+                stop_plugin_gateway()
+            ensure_plugin_gateway()
+        return {"ok": True, "gateway": _plugin_gateway_public()}
 
     def api_provider_save(self, data=None):
         """新增或更新一个接入。data: {id?, name, base_url, api_key, models|models_text}"""

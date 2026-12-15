@@ -146,7 +146,7 @@ deepbuddy/
 ├─ media_tools.py          # 图片 / 视频 / TTS
 ├─ ui.html                 # 单文件前端
 ├─ docs/                   # 设计文档
-└─ test_*.py               # 单元测试（37 套）
+└─ test_*.py               # 单元测试（38 套）
 ```
 
 ## 七、跑测试

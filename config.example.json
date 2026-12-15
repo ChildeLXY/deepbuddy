@@ -18,6 +18,13 @@
   "agent_max_steps": 120,
   "long_task_hours": 8,
   "long_task_max_steps": 0,
+  "plugin_gateway": {
+    "enabled": false,
+    "providers": {
+      "workbuddy": true,
+      "doubao": true
+    }
+  },
   "mcp_servers": {},
   "scan_max_files": 20000,
   "scan_max_file_mb": 4,
