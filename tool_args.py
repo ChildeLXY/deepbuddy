@@ -126,6 +126,7 @@ SPECS = {
             "roles": _p(["roles", "agents", "branches", "experts"], TYPE_LIST, False),
             "context": _p(["context", "background", "material", "info"], TYPE_STR, False, ""),
             "max_workers": _p(["max_workers", "workers", "parallel", "n"], TYPE_INT, False, 3),
+            "merge": _p(["merge", "synthesize", "judge"], TYPE_BOOL, False, True),
         },
     },
     # 跨文件字面替换：批量改名/换接口一次改完，省掉「逐文件 read_file + edit_file」

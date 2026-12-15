@@ -653,6 +653,7 @@
   .gnode.ok rect{stroke:var(--ok)}
   .gnode.bad rect{stroke:var(--err)}
   .gnode.swarm rect{stroke:var(--accent2)}
+  .gnode.merge rect{stroke:var(--warn);stroke-width:1.6}
   .gnode.swarm text{font-weight:600}
   .gnode text{fill:var(--text);font-size:12px;font-family:inherit}
   .gnode .sub{fill:var(--faint);font-size:10px}
@@ -2046,8 +2047,21 @@ function gvOnEvent(ev){
     (ev.items||[]).forEach(it=>{
       const n=GV.tools.filter(x=>x.swarm&&x.status==='run'&&
                                  x.name==='蜂群·'+it.name).pop();
-      if(n){ n.res='耗时 '+(it.secs||0)+'s\n'+(it.text||''); n.status=it.ok?'ok':'bad'; }
+      if(n){
+        n.toolCalls=it.tool_calls||0;
+        n.res='耗时 '+(it.secs||0)+'s'+(n.toolCalls?(' · 工具 '+n.toolCalls+' 次'):'')+
+              '\n'+(it.text||'');
+        n.status=it.ok?'ok':'bad';
+      }
     });
+    if(GV.open){ gvRender(); gvRenderSide(); }
+  }else if(ev.kind==='swarm_merge'){
+    const step=ev.step||0;
+    if(step>0) gvStep(step);
+    const n={id:'n'+(GV.tools.length+1),step:step,name:'汇总裁决',args:'综合各参谋结论',
+             res:'耗时 '+(ev.seconds||0)+'s\n'+(ev.text||''),status:'ok',merge:true};
+    GV.tools.push(n);
+    if(step>0) GV.steps[step].tools.push(n);
     if(GV.open){ gvRender(); gvRenderSide(); }
   }else if(ev.kind==='workspace'){
     GV.mon=ev; gvMon();
@@ -2078,7 +2092,7 @@ function gvCut(s,n){
 }
 function gvBuildTree(){
   const steps=gvData();
-  const maxRow=Math.max(1,...steps.map(s=>s.tools.length));
+  const maxRow=Math.max(1,...steps.map(s=>s.tools.filter(t=>!t.merge).length));
   const W=Math.max(760,maxRow*190+180);
   const cx=W/2, pos={}; let y=96;
   pos.__root={x:cx-90,y:14,w:180,h:40,type:'root'};
@@ -2086,12 +2100,19 @@ function gvBuildTree(){
     s.pos={x:cx-46,y:y,w:92,h:34};
     pos['s'+s.step]=s.pos;
     y+=74;
-    const n=s.tools.length;
-    s.tools.forEach((t,j)=>{
+    const workers=s.tools.filter(t=>!t.merge);
+    const merge=s.tools.find(t=>t.merge);
+    const n=workers.length;
+    workers.forEach((t,j)=>{
       t.pos={x:cx+(j-(n-1)/2)*190-79,y:y,w:158,h:50};
       pos[t.id]=t.pos;
     });
     if(n) y+=74;
+    if(merge){
+      merge.pos={x:cx-90,y:y,w:180,h:44};
+      pos[merge.id]=merge.pos;
+      y+=66;
+    }
   });
   const endY=y+10;
   if(GV.fin) pos.__fin={x:cx-80,y:endY,w:160,h:38,type:'fin'};
@@ -2135,10 +2156,15 @@ function gvEdges(L,net){
     else{
       add(L.pos.__root,steps[0].pos,false);
       steps.forEach((s,i)=>{
-        s.tools.forEach(t=>add(s.pos,t.pos,t.status==='run'));
+        const workers=s.tools.filter(t=>!t.merge);
+        const merge=s.tools.find(t=>t.merge);
         const nxt=steps[i+1];
-        if(s.tools.length){
-          s.tools.forEach(t=>add(t.pos,nxt?nxt.pos:(L.pos.__fin||L.pos.__err),
+        workers.forEach(t=>add(s.pos,t.pos,t.status==='run'));
+        if(merge){
+          workers.forEach(t=>add(t.pos,merge.pos,false));
+          add(merge.pos,nxt?nxt.pos:(L.pos.__fin||L.pos.__err),false);
+        }else if(workers.length){
+          workers.forEach(t=>add(t.pos,nxt?nxt.pos:(L.pos.__fin||L.pos.__err),
                                  t.status==='run'));
         }else if(nxt){ add(s.pos,nxt.pos,false); }
       });
@@ -2190,7 +2216,8 @@ function gvRender(){
   L.steps.forEach(s=>{
     out+=gvNode('s'+s.step,s.pos,'step','第 '+s.step+' 步','');
     s.tools.forEach(t=>{
-      out+=gvNode(t.id,t.pos,'tool',t.name,t.args,t.status,t.swarm?'swarm':'');
+      out+=gvNode(t.id,t.pos,'tool',t.name,t.args,t.status,
+                  t.merge?'merge':(t.swarm?'swarm':''));
     });
   });
   if(L.pos.__fin) out+='<g class="gnode ok" data-nid="__fin"><rect x="'+L.pos.__fin.x+

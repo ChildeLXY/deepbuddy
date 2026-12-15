@@ -72,11 +72,27 @@ with sync_playwright() as p:
           pg.evaluate("document.querySelectorAll('#gvSvg .gnode.swarm').length"))
     pg.evaluate("""
       gvOnEvent({kind:'swarm_result',seconds:4.2,items:[
-        {name:'方案',ok:true,secs:4.1,text:'方案结论'},{name:'反方',ok:true,secs:3.9,text:'反方结论'}]});
+        {name:'方案',ok:true,secs:4.1,tool_calls:2,text:'方案结论'},
+        {name:'反方',ok:true,secs:3.9,tool_calls:1,text:'反方结论'}]});
+      gvOnEvent({kind:'swarm_merge',seconds:2.1,text:'共识：先做 A；冲突：无；建议：今天动手。',step:3});
       gvSelect('n4');
     """)
     pg.wait_for_timeout(150)
     check("蜂群结论能点开", "方案结论" in pg.inner_text("#gvSide"), pg.inner_text("#gvSide")[:200])
+
+    check("汇总裁决节点出现",
+          pg.evaluate("document.querySelectorAll('#gvSvg .gnode.merge').length") == 1,
+          pg.evaluate("document.querySelectorAll('#gvSvg .gnode.merge').length"))
+    check("节点总数含裁决（根+3步+3工具+2参谋+裁决+完成=11）",
+          pg.evaluate("document.querySelectorAll('#gvSvg [data-nid]').length") == 11,
+          pg.evaluate("document.querySelectorAll('#gvSvg [data-nid]').length"))
+    pg.evaluate("""
+      const m=document.querySelector('#gvSvg .gnode.merge');
+      gvSelect(m.getAttribute('data-nid'));
+    """)
+    pg.wait_for_timeout(120)
+    check("裁决节点能点开", "共识：先做 A" in pg.inner_text("#gvSide"),
+          pg.inner_text("#gvSide")[:240])
 
     bad = [e for e in errs if "gv" in e.lower() or "graph" in e.lower()]
     check("无图谱相关 JS 异常", not bad, bad[:3])

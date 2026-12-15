@@ -305,7 +305,8 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
 - glob        {"pattern":"**/*.py","path":"目录"}   按文件名找文件（支持 ** 递归，按时间倒序）
 - swarm       {"goal":"要解决的问题","roles":[{"name":"方案","focus":"给出最可行做法"},
                {"name":"反方","focus":"挑毛病"}],"context":"可选已知信息","max_workers":3}
-              蜂群：2–4 个只读参谋并行分析，返回各自结论，由你自己合并。
+              蜂群：2–4 个只读参谋并行分析，参谋会自己用 list_dir/read_file/grep/glob 查资料，
+              最后由「汇总裁决」给出共识、冲突、建议和未验证项，你再决定怎么动手。
               适合选型/架构评审/方案对比/风险清单；单点查询和要动手改文件的任务不要用，
               每个参谋都是一次额外调用。参谋不写文件，改代码仍由你来做。
 - write_docx  {"path":"文件.docx","title":"标题","sections":[{"heading":"章标题","paras":["段落",…],"bullets":["要点",…]}]}
@@ -3463,15 +3464,26 @@ def tool_computer_clipboard(args):
 
 
 # ---------------- 蜂群（并行参谋） ----------------
-def _swarm_chat(messages, model, cancel, timeout):
+def _swarm_chat(messages, model, cancel, timeout, tools=None):
     # 参谋只做分析，不需要拉满思考：low 明显更快、更省，结论质量够用
     resp = chat(messages=messages, model=model or _LAST_MODEL, think=False,
-                num_predict=900, timeout=timeout, cancel=cancel, reasoning="low")
-    return (resp or {}).get("content") or (resp or {}).get("thinking") or ""
+                num_predict=1200, timeout=timeout, cancel=cancel,
+                tools=tools, reasoning="low")
+    return resp or {}
+
+
+def _swarm_tool(name, args):
+    """参谋的只读工具执行器：不走 _exec_tool，不污染主任务时间线。"""
+    if name not in swarm.ALLOWED_TOOLS:
+        return "参谋只能用 list_dir / read_file / grep / glob。"
+    args, err = tool_args.normalize(name, args or {})
+    if err:
+        return err
+    return str(TOOLS[name](args))
 
 
 def tool_swarm(args):
-    """把任务拆给 2–4 个只读参谋并行分析，结论回给主 Agent 自己合并。"""
+    """把任务拆给 2–4 个只读参谋并行分析，可自行查文件，最后汇总裁决。"""
     args = args or {}
     goal = str(args.get("goal") or "").strip()
     if not goal:
@@ -3484,15 +3496,21 @@ def tool_swarm(args):
     tid = _current_tid()
     t = TASKS.get(tid) or {}
     context = str(args.get("context") or "").strip()[:swarm.MAX_CONTEXT]
+    schema = [fc.schema_of(n) for n in swarm.ALLOWED_TOOLS if fc.schema_of(n)]
     _emit(tid, "swarm", roles=[{"name": r["name"], "focus": r["focus"]} for r in roles],
           goal=goal[:300])
-    items, wall = swarm.run(goal, roles, context, _swarm_chat, _LAST_MODEL,
-                            cancel=t.get("cancel"),
-                            max_workers=args.get("max_workers") or 3)
+    items, wall, merged, msec = swarm.run(
+        goal, roles, context, _swarm_chat, _LAST_MODEL, cancel=t.get("cancel"),
+        max_workers=args.get("max_workers") or 3, tool_fn=_swarm_tool,
+        schema=schema, root=WORK_DIR, merge=bool(args.get("merge", True)))
     _emit(tid, "swarm_result", seconds=wall,
           items=[{"name": x["name"], "ok": x["ok"], "secs": x["secs"],
+                  "tool_calls": x.get("tool_calls", 0),
+                  "tools": (x.get("tools") or [])[:8],
                   "text": x["text"][:1500]} for x in items])
-    return swarm.render(items, wall)
+    if merged:
+        _emit(tid, "swarm_merge", seconds=msec, text=merged[:1500])
+    return swarm.render(items, wall, merged, msec)
 
 
 TOOLS = {
