@@ -103,6 +103,7 @@ class LoopGuard(object):
             # 真的改了文件，算有效进展：清空「原地打转」计数
             self.same_sig, self.same_count = None, 0
             self.err_sig, self.err_count = None, 0
+            self.repeats.clear()   # 有产出就不算打转，允许后续再读同一文件
         sig = _digest(text)
         if sig == self.same_sig and tool not in WRITE_TOOLS:
             self.same_count += 1
