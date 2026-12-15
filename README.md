@@ -201,13 +201,15 @@ WebView2 运行时缺失。安装 [Microsoft Edge WebView2 Runtime](https://deve
 
 不想自己配环境，可以直接用打包好的安装包（Windows x64，单文件，不用装 Python）：
 
-- Gitee 发行版（推荐，国内直连）：<https://gitee.com/liu-xingyuec/deepbuddy/releases/tag/v1.1.4>
+- Gitee 发行版（推荐，国内直连）：<https://gitee.com/liu-xingyuec/deepbuddy/releases/tag/v1.1.5>
 - 官网镜像：<https://dabaifan.cn/download/DeepBuddy.exe>
 
 v1.0.1 起是**单文件直下**，下载完直接双击运行，不用再合并分卷。
 
-大小 83.71 MB（87,779,288 字节），SHA256：`e04dc9cdaf1546d2abf1b4074c3b5f5865501abb6aa59cf5910c0f475a9acc0a`
+大小 83.75 MB（87,816,104 字节），SHA256：`206e88ff89e8621d32b66e635504117c3eb5413193abe0eee55b16026033af7d`
 
+> v1.1.5 更新（长任务 / 无人值守模式，可选）：输入框上方新增第四个模式按钮「🌙 长任务」。默认 8 小时预算（`long_task_hours` 可调 0.5–24），默认不限步数（`long_task_max_steps`），循环监控阈值放宽到同动作 10/20/40、同结果 8/20、同错误 6/12；每 10 步或 60 秒把完整消息与预算原子写入 `workspace/_long/<任务id>.json`，每 10 步汇报一次进度。普通三模式行为不变，仍是 20 分钟 / 120 步。
+>
 > v1.1.4 更新（Harness 对齐 DSH）：DeepSeek 系采样改成 DSH 官方基准口径 temperature=1.0 / top_p=0.95（可在提供商里覆盖）；超长工具结果剪枝后完整原文落盘，附路径可回读；上下文裁剪不再只写「省略 N 条」，会带上已执行动作摘要；grep 支持 `context=N` 带上下文行；提示词增加「先 grep 定位、批量改名用 replace_all、不要重复读同一文件」。
 >
 > v1.1.3：DeepSeek V4.1 Flash 支持直接看图（附件图片转成 OpenAI `image_url`，1M 上下文 + Agent 思考拉满 + 32K 输出上限）。
