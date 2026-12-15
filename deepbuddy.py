@@ -99,8 +99,8 @@ CPP_SUFFIX = "#cpp"
 # 空 content 兜底都已经在里面了，不重复造。
 CLOUD_PROXY = "http://127.0.0.1:11435"
 CLOUD_SUFFIX = "#cloud"
-# 模型插件网关（WorkBuddy / 豆包 / 免费模型）：本机 11436，同样说 Ollama 协议。
-# 插件源码在 plugins/ 下，模型名带 #plugin 后缀；网关没起时 DeepBuddy 会静默拉起。
+# 可选本地模型网关：本机 11436，Ollama 协议。
+# 网关实现不进仓库；本机没有 plugins/gateway.py 时自动跳过，不影响本地模型。
 PLUGIN_PROXY = "http://127.0.0.1:11436"
 PLUGIN_SUFFIX = "#plugin"
 _PLUGIN_PROC = None
@@ -1680,7 +1680,7 @@ def _cloud_chat(messages, model, num_predict=3000, timeout=300, json_mode=False,
 
 def _plugin_chat(messages, model, num_predict=3000, timeout=300,
                  cancel=None, tools=None):
-    """走插件网关（WorkBuddy / 豆包 / 免费模型），协议仍是 Ollama。"""
+    """走可选本地模型网关，协议仍是 Ollama。"""
     msgs = fc.to_ollama_messages(messages)
     payload = {"model": model, "messages": msgs,
                "options": {"temperature": 0.2, "num_predict": num_predict,

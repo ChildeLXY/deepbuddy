@@ -37,9 +37,6 @@ else:
     print('WARN: 未找到 _build_assets/ffmpeg，回退为完整打包 imageio_ffmpeg')
     datas += collect_data_files('imageio_ffmpeg')
 
-datas += [('plugins/*.py', 'plugins'), ('plugins/*.js', 'plugins'), ('plugins/*.md', 'plugins')]
-
-
 a = Analysis(
     ['deepbuddy.py'],
     pathex=[],
