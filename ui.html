@@ -192,6 +192,15 @@
   }
   .rail-foot .ghost:hover{color:var(--text);border-color:var(--border-h);background:var(--accent-soft)}
   .rail-foot .ghost svg{width:12px;height:12px}
+  .app-ver{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;
+    padding:6px 8px;border:1px dashed var(--border);border-radius:8px;background:transparent;
+    color:var(--faint);font-size:10.5px;cursor:pointer;transition:all .15s;user-select:none}
+  .app-ver:hover{color:var(--text2);border-color:var(--border-h);background:var(--card2)}
+  .app-ver .av-dot{width:6px;height:6px;border-radius:50%;background:var(--faint);flex:0 0 6px;
+    transition:background .15s,box-shadow .15s}
+  .app-ver .av-refresh{font-size:11px;opacity:.65}
+  .app-ver.has-update{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+  .app-ver.has-update .av-dot{background:#ff4d6d;box-shadow:0 0 0 3px rgba(255,77,109,.14)}
 
   /* ---------- 中：对话 ---------- */
   .chat{flex:1;display:flex;flex-direction:column;min-width:0;position:relative;background:var(--bg);isolation:isolate}
@@ -1220,6 +1229,11 @@
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 5.2h12M2 5.2V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V5.2M2 5.2l1.2-2h9.6L14 5.2"/></svg>
         打开工作目录
       </button>
+      <button class="app-ver" id="appVer" type="button" onclick="onVersionClick()" title="检查更新">
+        <span class="av-dot" id="avDot"></span>
+        <span id="avText">v1.15</span>
+        <span class="av-refresh">↻</span>
+      </button>
     </div>
   </aside>
 
@@ -1739,6 +1753,75 @@ function toast(msg,ms){
   t.classList.add('on');
   clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>t.classList.remove('on'),ms||2600);
+}
+
+/* ---------------- 左下角版本号 / 自动检查更新 ---------------- */
+function setVersionUI(hasUpdate){
+  const box=$('appVer'), txt=$('avText');
+  if(!box||!txt) return;
+  box.classList.toggle('has-update',!!hasUpdate);
+  txt.textContent='v'+_appVersion+(hasUpdate?' · 新版本':'');
+  box.title=hasUpdate
+    ? ('发现新版本 '+((_updateInfo&&_updateInfo.latest)||'')+'，点击查看')
+    : ('当前版本 v'+_appVersion+'，点击检查更新');
+}
+async function initVersion(){
+  try{
+    const info=await window.pywebview.api.app_info();
+    if(info&&info.version) _appVersion=String(info.version).replace(/^v/i,'');
+  }catch(e){}
+  setVersionUI(false);
+  setTimeout(function(){ checkUpdate(false); },1500);
+  setInterval(function(){ if(!_updateInfo) checkUpdate(false); },6*3600*1000);
+}
+async function checkUpdate(manual){
+  if(_updateChecking) return;
+  _updateChecking=true;
+  const txt=$('avText');
+  if(manual&&txt) txt.textContent='检查中…';
+  try{
+    const r=await window.pywebview.api.check_update(!!manual);
+    if(!r||!r.ok){
+      if(manual) toast('检查更新失败：'+((r&&r.error)||'网络错误'),4200);
+      setVersionUI(!!_updateInfo);
+      return;
+    }
+    if(r.current) _appVersion=String(r.current).replace(/^v/i,'');
+    if(r.has_update){
+      _updateInfo=r;
+      setVersionUI(true);
+      if(manual) showUpdateDialog();
+      else toast('发现新版本 '+r.latest+'，点击左下角版本号查看',5200);
+    }else{
+      _updateInfo=null;
+      setVersionUI(false);
+      if(manual) toast('当前 v'+_appVersion+'，线上最新 v'+(r.latest||'—'),3600);
+    }
+  }catch(e){
+    if(manual) toast('检查更新失败：'+e,4200);
+  }finally{
+    _updateChecking=false;
+  }
+}
+function showUpdateDialog(){
+  const u=_updateInfo;
+  if(!u) return;
+  let note=String(u.notes||'').replace(/\s+/g,' ').trim();
+  if(note.length>650) note=note.slice(0,650)+'…';
+  const msg='发现新版本 '+u.latest+'（当前 v'+_appVersion+'）\n\n'+
+            (note?note+'\n\n':'')+'打开下载页面？';
+  if(!window.confirm(msg)) return;
+  const url=u.download_url||u.release_url;
+  if(!url) return;
+  try{
+    const p=window.pywebview.api.open_url(url);
+    if(p&&p.then) p.then(function(ok){ if(!ok) toast('打开下载页失败，请手动访问 '+url,5000); })
+                    .catch(function(e){ toast('打开下载页失败：'+e,5000); });
+  }catch(e){ toast('打开下载页失败：'+e,5000); }
+}
+function onVersionClick(){
+  if(_updateInfo) showUpdateDialog();
+  else checkUpdate(true);
 }
 
 function showLiveTasks(){
@@ -2803,6 +2886,7 @@ async function openSession(id){
 /* ---------------- 启动 ---------------- */
 let _mmData=null, _mmErrShown=false;
 let _gwCfg=null, _gwAvailable=false;
+let _appVersion='1.15', _updateInfo=null, _updateChecking=false;
 const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 
 async function refreshModels(){
@@ -3594,6 +3678,7 @@ async function boot(){
   loadExperts();
   loadSessions();
   ta.focus();
+  initVersion();
 
   await refreshModels();
 }

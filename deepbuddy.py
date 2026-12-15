@@ -87,6 +87,10 @@ ATTACH_DIR = os.path.join(WORK_DIR, "_attachments")
 # UI 偏好（主题等）落盘到这里：前端是 file:// 页面，localStorage 在部分 WebView2
 # 环境里会被清掉，所以除了 localStorage 再写一一份到磁盘做兜底。
 CONFIG_PATH = os.path.join(_DATA_BASE, "config.json")
+# 当前版本与更新检查：Gitee 发行版作为唯一更新源。
+APP_VERSION = "1.15"
+APP_REPO = "liu-xingyuec/deepbuddy"
+APP_RELEASES_URL = "https://gitee.com/%s/releases" % APP_REPO
 OLLAMA = "http://localhost:11434"
 # Bonsai-2 必须跑在 PrismML 的 llama.cpp fork（llama-server）上：它的权重是三元 +
 # Hadamard 旋转 + 混合注意力的自定义格式，Ollama 内置的 llama.cpp 不认这套架构，
@@ -5191,7 +5195,92 @@ def set_titlebar_dark(dark):
         return False
 
 
+# ---------------- 版本检查 ----------------
+_UPDATE_CACHE = {"at": 0.0, "data": None}
+_UPDATE_TTL = 3600
+
+
+def _version_tuple(v):
+    """把 v1.15 / 1.1.5 / v2 这类标签变成可比较的整数元组。"""
+    parts = re.findall(r"\d+", str(v or ""))
+    return tuple(int(x) for x in parts[:6]) if parts else (0,)
+
+
+def _release_info(data):
+    """把 Gitee release JSON 转成 UI 要的字段，不在这里发网络请求。"""
+    if not isinstance(data, dict):
+        return {"ok": False, "error": "发行版数据格式不对", "current": APP_VERSION}
+    tag = str(data.get("tag_name") or "").strip()
+    if not tag:
+        return {"ok": False, "error": "线上没有可用的发行版", "current": APP_VERSION}
+    latest = tag.lstrip("vV")
+    notes = str(data.get("body") or "")
+    release_url = "https://gitee.com/%s/releases/tag/%s" % (APP_REPO, tag)
+    download_url = release_url
+    for a in (data.get("assets") or []):
+        if not isinstance(a, dict):
+            continue
+        name = str(a.get("name") or "")
+        url = str(a.get("browser_download_url") or "")
+        if url and name.lower().endswith(".exe"):
+            download_url = url
+            break
+    return {
+        "ok": True,
+        "current": APP_VERSION,
+        "latest": latest,
+        "tag": tag,
+        "has_update": _version_tuple(latest) > _version_tuple(APP_VERSION),
+        "name": str(data.get("name") or tag),
+        "notes": notes,
+        "release_url": release_url,
+        "download_url": download_url,
+        "published_at": str(data.get("created_at") or ""),
+    }
+
+
+def check_latest_release(force=False):
+    """查 Gitee 最新发行版；成功结果缓存 1 小时，手动检查时强制刷新。"""
+    now = time.time()
+    cached = _UPDATE_CACHE.get("data")
+    if cached and not force and (now - float(_UPDATE_CACHE.get("at") or 0)) < _UPDATE_TTL:
+        return cached
+    url = "https://gitee.com/api/v5/repos/%s/releases/latest" % APP_REPO
+    try:
+        req = urllib.request.Request(url, headers={
+            "Accept": "application/json",
+            "User-Agent": "DeepBuddy/%s" % APP_VERSION,
+        })
+        with urllib.request.urlopen(req, timeout=6) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        info = _release_info(data)
+        if info.get("ok"):
+            _UPDATE_CACHE["at"] = now
+            _UPDATE_CACHE["data"] = info
+        return info
+    except Exception as e:
+        return {"ok": False, "error": str(e), "current": APP_VERSION}
+
+
 class Api:
+    # ---------- 版本与更新 ----------
+    def app_info(self):
+        return {"version": APP_VERSION, "repo": APP_REPO,
+                "releases_url": APP_RELEASES_URL}
+
+    def check_update(self, force=False):
+        return check_latest_release(bool(force))
+
+    def open_url(self, url=None):
+        u = str(url or "").strip()
+        if not (u.startswith("http://") or u.startswith("https://")):
+            return False
+        try:
+            import webbrowser
+            return bool(webbrowser.open(u))
+        except Exception:
+            return False
+
     # ---------- 模型与上下文（UI 弹窗） ----------
     def model_panel(self):
         cfg = _load_cfg()

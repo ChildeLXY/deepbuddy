@@ -16,6 +16,8 @@
 
 DeepBuddy 是一个 Windows 桌面端的本地 Agent 客户端。前端是单文件 `ui.html`（WebView2 渲染），后端是 Python 进程，通过 Ollama 或 llama.cpp 连接本地模型，用原生 `tool_calls` 驱动工具完成实际工作，而不是只会在对话框里聊天。
 
+当前源码版本：**v1.15**（左下角显示版本号，启动后自动检查 Gitee 发行版更新）。
+
 核心特征：
 
 - **本地优先**：模型跑在自己机器上，对话与文件不出本机（除非你主动接入云端 API）。
@@ -146,7 +148,7 @@ deepbuddy/
 ├─ media_tools.py          # 图片 / 视频 / TTS
 ├─ ui.html                 # 单文件前端
 ├─ docs/                   # 设计文档
-└─ test_*.py               # 单元测试（38 套）
+└─ test_*.py               # 单元测试（39 套）
 ```
 
 ## 七、跑测试
