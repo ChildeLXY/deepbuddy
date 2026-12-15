@@ -32,9 +32,12 @@ def _as_int(v, default):
 
 
 class BrowserSession:
-    def __init__(self, base_dir):
+    def __init__(self, base_dir, headless=True):
         self.base_dir = base_dir or os.getcwd()
         self.profile_dir = os.path.join(self.base_dir, "browser_profile")
+        # 默认无头：后台跑，不抢焦点、不弹窗。用户明确要看着操作/扫码登录时
+        # 才用 browser_open {"visible": true} 切成有头。
+        self.headless = bool(headless)
         self._q = queue.Queue()
         self._thread = None
         self._ready = threading.Event()
@@ -69,11 +72,14 @@ class BrowserSession:
             from playwright.sync_api import sync_playwright
             os.makedirs(self.profile_dir, exist_ok=True)
             self._pw = sync_playwright().start()
+            args = ["--disable-blink-features=AutomationControlled"]
+            if not self.headless:
+                args = ["--start-maximized"] + args
             self._ctx = self._pw.chromium.launch_persistent_context(
                 user_data_dir=self.profile_dir,
-                headless=False,
+                headless=self.headless,
                 no_viewport=True,
-                args=["--start-maximized", "--disable-blink-features=AutomationControlled"],
+                args=args,
             )
             self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
             try:
@@ -125,6 +131,27 @@ class BrowserSession:
             self._thread.join(timeout=15)
             self._thread = None
             self._page = None
+            self._ctx = None
+
+    def show(self):
+        """切到有头模式（扫码登录、需要用户看着操作时用）。"""
+        with self._lock:
+            if not self.headless and self._thread and self._thread.is_alive():
+                return "浏览器已经是可见模式"
+            self.close()
+            self.headless = False
+            self._ensure()
+            return "已切换为可见浏览器窗口（保留登录态）"
+
+    def hide(self):
+        """切回无头（默认）。无头下不再弹任何窗口。"""
+        with self._lock:
+            if self.headless and self._thread and self._thread.is_alive():
+                return "浏览器已经是后台模式"
+            self.close()
+            self.headless = True
+            self._ensure()
+            return "浏览器已切回后台模式（不会弹窗）"
 
     # ------------------------------------------------------------ 页面动作
     def _live_page(self):
@@ -146,7 +173,11 @@ class BrowserSession:
             url = "https://" + str(url)
         p.goto(str(url), wait_until="domcontentloaded", timeout=int(timeout) * 1000)
         time.sleep(0.25)
-        p.bring_to_front()
+        if not self.headless:
+            try:
+                p.bring_to_front()
+            except Exception:
+                pass
         return ("已打开：%s\n标题：%s\n当前地址：%s"
                 % (url, p.title(), p.url))
 
@@ -278,12 +309,17 @@ def _resolve(base_dir, path, default):
 
 # ---------------------------------------------------------------- 工具入口
 def tool_browser_open(args, base_dir=None):
-    url = str((args or {}).get("url") or (args or {}).get("query") or "").strip()
+    args = args or {}
+    url = str(args.get("url") or args.get("query") or "").strip()
     if not url:
         return "打开浏览器失败：url 为空。"
     try:
         s = _session(base_dir)
-        return s.call(s.open, url, timeout=_as_int((args or {}).get("timeout"), 30))
+        if _as_bool(args.get("visible")) or _as_bool(args.get("show")):
+            s.show()
+        elif _as_bool(args.get("headless")) or _as_bool(args.get("hidden")):
+            s.hide()
+        return s.call(s.open, url, timeout=_as_int(args.get("timeout"), 30))
     except Exception as e:
         return "打开浏览器失败：%s" % e
 

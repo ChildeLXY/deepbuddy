@@ -63,7 +63,9 @@ TOOL_DESC = {
     "ai_video": "调用即梦 Seedance 2.5 生成 AI 视频并下载 MP4；会消耗积分，"
                 "调用前会弹确认，且受 max_credits 上限保护。",
     "text_to_speech": "用 edge-tts 生成配音 mp3/wav；可指定中文音色与语速。",
-    "browser_open": "打开 Playwright 浏览器并访问网址（保留登录态，可继续点击/输入）。",
+    "browser_open": "打开 Playwright 浏览器并访问网址（保留登录态，可继续点击/输入）。"
+                     "默认后台无头，不弹窗、不抢焦点；只有用户明确要看着操作或扫码登录时"
+                     "才传 visible=true。",
     "browser_click": "在浏览器里点击 CSS 选择器或可见文字。",
     "browser_type": "在浏览器里输入文字（可按回车提交）。",
     "browser_extract": "读取当前网页的可见文字（可按选择器截取）。",

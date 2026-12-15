@@ -266,10 +266,12 @@ SPECS = {
     },
     # ---------------- 浏览器 ----------------
     "browser_open": {
-        "usage": '{"url":"https://www.baidu.com"}',
+        "usage": '{"url":"https://www.baidu.com"}  需要用户看着操作/扫码时：{"url":…,"visible":true}',
         "params": {
             "url": _p(URL_ALIASES + ["address", "site"], TYPE_STR, True),
             "timeout": _p(["timeout", "seconds"], TYPE_INT, False, 30),
+            "visible": _p(["visible", "show", "headed"], TYPE_BOOL, False, False),
+            "headless": _p(["headless", "hidden", "background"], TYPE_BOOL, False, False),
         },
     },
     "browser_click": {

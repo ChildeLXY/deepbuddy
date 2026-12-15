@@ -43,6 +43,7 @@ import mcp_client    # MCP 客户端：外部工具生态入口（stdio）
 import media_tools   # PPT / 本地视频 / 配音 / 即梦 AI 视频
 import browser_tools # Playwright 浏览器自动化（持久登录态）
 import computer_tools # 电脑键鼠接管（pyautogui）
+import loop_guard     # 死循环监控：重复动作 / 同结果 / 同错误 / 步数预算
 
 import webview
 
@@ -113,9 +114,9 @@ DFY_CLOUD_CONFIG = os.path.join(DFY_DIR, "cloud_config.json")
 # 默认用非思考型指令模型：deepseek-r1 是推理模型，Ollama 0.40.x 里 think=false 不生效，
 # 思维链会吃光输出额度导致 JSON 被截断，且每步要 40~60s，不适合多步 agent 循环。
 DEFAULT_MODEL = r"D:\models\qwen36\Qwen3.6-35B-A3B-Q3_K_M.gguf#cpp"
-# 0 = 不限制 agent 步数；可在 config.json 的 "agent_max_steps" 覆盖。
-# 之前固定 15 步，复杂长任务（多文件、逐页 PPT、网页流程）很容易被截断。
-MAX_STEPS = 0
+# 默认 120 步；0 = 不限制（config.json 的 "agent_max_steps" 可覆盖）。
+# 之前是 0（无限）：模型一旦原地打转，任务会整夜空转，必须给默认上限。
+MAX_STEPS = 120
 # 单步模型调用的重试次数（指数退避 2/4/8 秒）。0.40.x 云端限流 429 常见，
 # 只重试一次会让高峰期长任务直接死掉。
 MAX_API_RETRY = 3
@@ -314,8 +315,10 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
   · 打开「此电脑」：run_shell {"command":"explorer shell:MyComputerFolder"}
   · 打开某个文件夹：run_shell {"command":"explorer D:\\路径"}（路径含空格要加引号）
   · 打开记事本/任务管理器等程序：run_shell {"command":"start notepad"}、{"command":"start taskmgr"}
-  · 打开网址：run_shell {"command":"start https://..."}
-  规则：`start` 后面【必须】跟程序名或网址，单独一个 `start` 只会弹出一个多余的 cmd 黑框，
+  · 打开网址：用 browser_open（默认后台无头，不弹窗、不抢焦点）；
+    只有用户明确说「我看着你操作」「我来扫码登录」时才传 {"visible":true}。
+    不要用 start https://...，那会弹出默认浏览器，打断用户。
+  规则：`start` 后面【必须】跟程序名，单独一个 `start` 只会弹出一个多余的 cmd 黑框，
   是错误用法；打开文件夹/此电脑一律用 `explorer`，不要用 start。
   这些图形程序用 start / explorer 启动会立即返回，不会卡住；
   直接写程序名（不带 start）才会一直等它关闭直到超时。
@@ -2799,7 +2802,7 @@ def _py_temp_path(tid=None):
 
 _GUI_HINT = ("正确用法：打开「此电脑」用 explorer shell:MyComputerFolder；"
              "打开文件夹用 explorer D:\\路径；打开程序用 start notepad / start taskmgr（start 后必须跟程序名）；"
-             "打开网址用 start https://...。请改用 run_shell 工具执行。")
+             "打开网址用 browser_open（默认后台无头，不弹窗）。请改用 run_shell 工具执行。")
 
 
 def _bare_start(cmd):
@@ -2809,12 +2812,19 @@ def _bare_start(cmd):
     return c == "start" or c.startswith('start ""') and c.strip('" ') == "start"
 
 
+_URL_START = re.compile(r'(?i)^\s*start\s+(?:""\s+)?["\']?(?:https?://|www\.)')
+
+
 def tool_run_shell(args):
     cmd = str(args.get("command") or "")
     if not cmd.strip():
         return "错误：缺少 command"
     if _bare_start(cmd):
         return "用法错误：单独执行 `start` 只会弹出一个多余的 cmd 窗口，没有打开任何东西。" + _GUI_HINT
+    if _URL_START.match(cmd):
+        return ("已拦截：不要用 start 打开网址，这会把默认浏览器弹到前台、打断用户。"
+                "要读网页用 fetch_url，要交互用 browser_open（默认后台无头）；"
+                "只有用户明确要求「打开给我看/我要扫码」时才用 browser_open {\"visible\":true}。")
     # 危险命令的拦截在 run_task 的确认门里做（用户允许后才到这里）
     cwd = _abs(args.get("cwd") or WORK_DIR)
     if not os.path.isdir(cwd):
@@ -4222,6 +4232,24 @@ def _step_label(step, limit):
     return ("第 %d/%d 步" % (step, limit)) if limit > 0 else ("第 %d 步" % step)
 
 
+def _guard_on():
+    """config.json 的 "agent_loop_guard": false 可关掉死循环监控（默认开）。"""
+    try:
+        return bool(_load_cfg().get("agent_loop_guard", True))
+    except Exception:
+        return True
+
+
+def _abort_pending(tid, messages, pending, reason):
+    """终止循环前，把没执行的 tool_calls 全部回填，否则「继续」时历史非法（400）。"""
+    for c in pending:
+        try:
+            messages.append(fc.tool_turn(c["id"], c["name"], "任务已被循环监控终止，本动作未执行"))
+        except Exception:
+            pass
+    _emit(tid, "error", text=reason + "\n可以发「继续」接着做，或直接告诉我换哪种做法。")
+
+
 def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
     """原生工具调用主循环（P0-2）。
 
@@ -4239,6 +4267,7 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
     fake_finish = 0
 
     limit = _step_limit_now()
+    guard = loop_guard.LoopGuard(max_steps=limit) if _guard_on() else None
     for step in _step_numbers(limit):
         if cancel.is_set():
             _emit(tid, "cancel", text="已停止")
@@ -4247,6 +4276,11 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
             _emit(tid, "error", text="任务已运行超过 %d 分钟，为防止无人值守时空转，已暂停。"
                   "可以发「继续」接着做。" % (TASK_TIMEOUT // 60))
             return
+        if guard is not None:
+            note = guard.budget_note(step)
+            if note:
+                messages.append({"role": "user", "content": note})
+                _emit(tid, "status", text="预算已用 %d/%d 步，开始收尾…" % (step, limit))
         _emit(tid, "status", text="%s：思考中…%s" % (
             _step_label(step, limit), _ctx_label(messages, model)))
         # schema 也占 prompt，先从预算里扣掉，否则裁完仍可能撞窗口
@@ -4358,9 +4392,26 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
                 messages.append(fc.tool_turn(cid, name, body))
                 idx += 1
                 continue
+            # ---- 循环监控：执行前判重，重复动作直接拦下，不再浪费一轮 ----
+            gv, gmsg = "ok", ""
+            if guard is not None:
+                gv, gmsg = guard.before(name, c.get("args") or {})
+                if gv == "stop":
+                    _emit(tid, "status", text="循环监控：同一动作重复过多，正在终止…")
+                    _abort_pending(tid, messages, calls[idx:], gmsg)
+                    return
+                if gv == "block":
+                    _emit(tid, "tool", tool=name, args="已拦截", ok=False)
+                    _emit(tid, "result", tool=name, text=gmsg, truncated=False)
+                    messages.append(fc.tool_turn(cid, name, gmsg))
+                    idx += 1
+                    continue
             # 只读可以并发；不同路径的写文件也可以并发（P2 收尾）。
             # 同路径写、shell/python、需确认、协议动作仍严格串行。
+            # 进入「疑似打转」后关闭批量，避免同一轮里重复动作绕过判重。
             kind = _batch_kind(name, mode, c.get("args") or {}, pol)
+            if guard is not None and guard.hot():
+                kind = None
             if kind:
                 batch = [c]
                 used = set()
@@ -4382,7 +4433,9 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
                     batch.append(nxt)
                     j += 1
                 results = _exec_batch(tid, batch, mode, pol)
-                for c2, res in zip(batch, results):
+                for pos, (c2, res) in enumerate(zip(batch, results)):
+                    if pos > 0 and guard is not None:
+                        guard.before(c2["name"], c2.get("args") or {})
                     res = str(res)
                     _emit(tid, "result", tool=c2["name"], text=res[:4000],
                           truncated=len(res) > 4000)
@@ -4391,7 +4444,18 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
                                      c2["args"] if isinstance(c2["args"], dict) else {})
                     if hint:
                         body += "\n\n" + hint
+                    if pos == 0 and gv == "warn" and gmsg:
+                        body += "\n\n" + gmsg
+                    gv2, gnote = "ok", ""
+                    if guard is not None:
+                        gv2, gnote = guard.after(c2["name"], c2.get("args") or {}, res)
+                        if gnote:
+                            body += "\n\n" + gnote
                     messages.append(fc.tool_turn(c2["id"], c2["name"], body))
+                    if gv2 == "stop":
+                        _emit(tid, "status", text="循环监控：检测到空转，正在终止…")
+                        _abort_pending(tid, messages, list(batch[pos + 1:]) + calls[j:], gnote)
+                        return
                 idx = j
                 continue
             result = _exec_protocol(tid, name, c["args"], mode)
@@ -4404,7 +4468,18 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline):
             hint = reps.feed(name, c["args"] if isinstance(c["args"], dict) else {})
             if hint:
                 body += "\n\n" + hint
+            if gv == "warn" and gmsg:
+                body += "\n\n" + gmsg
+            gv2, gnote = "ok", ""
+            if guard is not None:
+                gv2, gnote = guard.after(name, c.get("args") or {}, result)
+                if gnote:
+                    body += "\n\n" + gnote
             messages.append(fc.tool_turn(cid, name, body))
+            if gv2 == "stop":
+                _emit(tid, "status", text="循环监控：检测到空转，正在终止…")
+                _abort_pending(tid, messages, calls[idx + 1:], gnote)
+                return
             idx += 1
 
         if fin is not None:
