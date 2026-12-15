@@ -24,7 +24,7 @@ import cmd_guard  # noqa: E402
 __all__ = ["Tool", "ToolRegistry", "SecurityPolicy", "ToolBlocked", "READ_ONLY_DEFAULT"]
 
 READ_ONLY_DEFAULT = {"list_dir", "read_file", "grep", "glob", "web_search",
-                     "fetch_url", "poll_process", "finish",
+                     "fetch_url", "poll_process", "finish", "swarm",
                      "browser_extract", "browser_tabs",
                      "computer_screen", "computer_windows"}
 _SHELL_TOOLS = {"run_shell", "start_process"}

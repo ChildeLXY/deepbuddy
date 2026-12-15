@@ -291,7 +291,7 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
 
 【可用工具】
 - list_dir    {"path":"目录"}                     列出目录内容（含大小）
-- read_file   {"path":"文件","max_chars":8000}     读取文本内容
+- read_file   {"path":"文件","max_chars":8000}     读取文本内容；多文件用 {"paths":["a","b"]}（最多 8 个）
 - 行区间读    {"path":"文件","offset":101,"limit":80}  从第 101 行读 80 行（长日志/长源码用这个）
 - write_file  {"path":"文件","content":"完整内容"}   覆盖写入（旧文件自动备份为 .dbak）
 - append_file {"path":"文件","content":"追加内容"}   在末尾追加
@@ -300,6 +300,9 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
               old_string 必须与文件里的原文逐字符一致（含缩进），且在文件里唯一；
               出现多次会报错并给出行号，此时补上前一行让它唯一，或传 replace_all=true。
               找不到原文时先 read_file 看一眼真实内容，别猜。
+- bulk_replace {"old_string":"原文","new_string":"新文本","glob":"*.py","path":"目录"}
+              跨文件批量替换同一个标识符/字符串，逐文件 .dbak 备份并自动复查残留；
+              多文件改名优先用它一次改完，不要一个文件调一次 edit_file。
 - grep        {"pattern":"def run_task","path":"目录","glob":"*.py","max_results":50}
               按内容搜索，返回「文件:行号: 命中行」；glob 可限定文件类型，支持逗号分隔。
 - glob        {"pattern":"**/*.py","path":"目录"}   按文件名找文件（支持 ** 递归，按时间倒序）
@@ -2205,7 +2208,7 @@ def tool_read_file(args):
 
     p = _abs(args.get("path", ""))
     if not str(args.get("path") or "").strip():
-        return "【参数错误】read_file 需要 path，或用 paths 一次读多个文件。"
+        return "【参数错误】缺少必填参数 path；也可以用 paths 一次读多个文件。"
     if _is_credential_path(p):
         return ("已被安全策略拦截：%s 看起来是密钥/凭证文件，内容不会进入对话。"
                 "如需配置信息，请让用户自己粘贴相关片段。" % (os.path.basename(p) or p))

@@ -114,7 +114,7 @@ def main():
                   for m in last), "原生路径不再往 user 消息里塞工具结果")
 
     print("C. 请求真的带了 tools schema，且按模式取子集")
-    check(len(script.requests[0]["tools"]) == 49, "agent 模式发 46 工具 + plan/check/finish")
+    check(len(script.requests[0]["tools"]) == 51, "agent 模式发 48 工具 + plan/check/finish")
     names = [t["function"]["name"] for t in script.requests[0]["tools"]]
     check("write_file" in names and "finish" in names, "schema 里有写类工具与 finish")
     check(all("parameters" in t["function"] for t in script.requests[0]["tools"]),
@@ -125,9 +125,9 @@ def main():
     ask_names = [t["function"]["name"] for t in script_ask.requests[0]["tools"]]
     check(sorted(ask_names) == sorted(["list_dir", "read_file", "grep", "glob",
                                        "web_search", "fetch_url", "poll_process",
-                                       "finish", "browser_extract", "browser_tabs",
+                                       "finish", "swarm", "browser_extract", "browser_tabs",
                                        "computer_screen", "computer_windows"]),
-          "ask 模式只发 12 个只读工具")
+          "ask 模式只发 13 个只读工具")
     check("write_docx" not in ask_names, "ask 模式不含写文档工具")
 
     print("D. 并行调用里有一个参数坏掉，不影响另外两个")
@@ -226,7 +226,9 @@ def main():
 
     print("J. 步数上限解除：连续 20 次工具调用仍能收尾")
     old_limit = db._step_limit_now
+    old_guard = db._guard_on
     db._step_limit_now = lambda: 0
+    db._guard_on = lambda: False   # 本项只验步数上限；重复动作监控另有测试
     try:
         script = Script(
             [native("", [call("t%d" % i, "list_dir", {"path": DOCS})]) for i in range(20)]
@@ -237,6 +239,7 @@ def main():
         check(not events(tid, "error"), "没有触达最大步数错误")
     finally:
         db._step_limit_now = old_limit
+        db._guard_on = old_guard
 
     print("\n================================")
     if FAIL:

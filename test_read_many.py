@@ -48,7 +48,7 @@ out = db.tool_read_file({"path": a})
 check("单文件 path 仍可用", out.strip() == "ALPHA", out)
 
 out = db.tool_read_file({})
-check("空参数给提示", "需要 path" in out, out)
+check("空参数给提示", "path" in out and "paths" in out, out)
 
 print("\n==== %d passed, %d failed ====" % (len(OK), len(FAIL)))
 sys.exit(1 if FAIL else 0)

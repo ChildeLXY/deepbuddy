@@ -44,7 +44,7 @@ def test_schema():
     check(p["type"] == "object", "parameters 是 object")
     check(p["properties"]["path"]["type"] == "string", "path 是 string")
     check(p["properties"]["max_chars"]["type"] == "integer", "max_chars 是 integer")
-    check(p["required"] == ["path"], "只有 path 是必填")
+    check(p.get("required", []) == [], "path 与 paths 二选一，都不是必填")
     check("description" in p["properties"]["path"], "参数带说明")
 
     for t in ALL_TOOLS:

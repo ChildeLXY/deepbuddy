@@ -65,6 +65,7 @@ SPECS = {
     "read_file": {
         "usage": '{"path":"D:\\\\资料\\\\a.txt","offset":101,"limit":80}  或  '
                  '{"paths":["D:\\\\a.py","D:\\\\b.py","D:\\\\c.py"]}',
+        "require_any": [("path", "paths")],
         "params": {
             "path": _p(PATH_ALIASES, TYPE_PATH, False, ""),
             # 一次读多个文件：模型改多文件前常要连读 3~5 个，一个个发就是 3~5 趟往返
@@ -585,6 +586,12 @@ def normalize(tool, args):
             return {}, ("【参数错误】%s 的 %s 不能为空。\n正确用法：%s"
                         % (tool, canon, usage_of(tool)))
         clean[canon] = got
+
+    # 二选一必填（如 read_file 的 path / paths）：至少给一个，否则在参数层就拦住
+    for group in spec.get("require_any", []):
+        if not any(clean.get(k) not in (None, "", [], {}) for k in group):
+            return {}, ("【参数错误】%s 缺少必填参数 %s。\n正确用法：%s"
+                        % (tool, " 或 ".join(group), usage_of(tool)))
 
     # 未识别的额外键保留（不参与执行，但不至于把调用方的其它字段吃掉）
     for k in unknown:

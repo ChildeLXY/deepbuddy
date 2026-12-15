@@ -24,7 +24,7 @@ __all__ = ["TOOL_DESC", "schema_of", "schema_for", "normalize_calls",
 
 # ask 模式只读白名单（与 deepbuddy.READ_ONLY_TOOLS 同口径，这里独立一份免得循环依赖）
 READ_ONLY = ("list_dir", "read_file", "grep", "glob", "web_search",
-             "fetch_url", "poll_process", "finish",
+             "fetch_url", "poll_process", "finish", "swarm",
              "browser_extract", "browser_tabs",
              "computer_screen", "computer_windows")
 
