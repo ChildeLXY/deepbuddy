@@ -482,6 +482,44 @@
   .panel-foot{display:flex;align-items:center;gap:7px;padding:9px 16px;border-top:1px solid var(--border2);
     font-size:11px;color:var(--muted);min-height:34px}
 
+  /* 蜂群卡片（右栏）：并行参谋 + 汇总裁决 */
+  .swarm-card{margin:0 0 10px;border:1px solid color-mix(in srgb,var(--accent) 34%,var(--border));
+    border-radius:12px;overflow:hidden;background:var(--card);box-shadow:var(--shadow-sm);
+    animation:rise .22s ease both}
+  .swarm-h{display:flex;align-items:center;gap:7px;padding:8px 10px;cursor:pointer;user-select:none;
+    background:linear-gradient(135deg,var(--accent-soft),transparent 78%);border-bottom:1px solid var(--border2)}
+  .swarm-h .sh-ico{width:21px;height:21px;border-radius:7px;display:grid;place-items:center;flex:none;
+    background:var(--accent);color:var(--on-accent);font-size:12px;line-height:1}
+  .swarm-h b{font-size:12px;font-weight:700;color:var(--text);white-space:nowrap}
+  .swarm-h .sh-goal{flex:1;min-width:0;font-size:10.5px;color:var(--muted);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .swarm-h .sh-cnt{flex:none;font-size:10px;color:var(--faint);
+    background:var(--card2);border:1px solid var(--border2);border-radius:5px;padding:0 6px;line-height:1.7}
+  .swarm-card.closed .swarm-b{display:none}
+  .swarm-b{padding:9px 10px}
+  .swarm-goal{font-size:11.5px;line-height:1.55;color:var(--text2);margin-bottom:8px;
+    background:var(--card2);border:1px solid var(--border2);border-radius:8px;padding:7px 9px;
+    white-space:pre-wrap;word-break:break-word}
+  .swarm-roles{display:flex;flex-direction:column;gap:6px}
+  .swarm-role{border:1px solid var(--border2);border-radius:9px;padding:7px 9px;background:var(--card2)}
+  .swarm-role-top{display:flex;align-items:center;gap:6px;min-width:0}
+  .swarm-role-name{font-size:11.5px;font-weight:650;color:var(--text);flex:none}
+  .swarm-role-focus{flex:1;min-width:0;font-size:10.5px;color:var(--muted);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .swarm-role-state{flex:none;font-size:10px;font-weight:600;color:var(--accent)}
+  .swarm-role.done .swarm-role-state{color:var(--ok,#12a150)}
+  .swarm-role.bad .swarm-role-state{color:var(--err,#d93025)}
+  .swarm-role-meta{display:none;font-size:10px;color:var(--faint);margin-top:3px}
+  .swarm-role.done .swarm-role-meta,.swarm-role.bad .swarm-role-meta{display:block}
+  .swarm-role details{margin-top:4px}
+  .swarm-role summary{font-size:10.5px}
+  .swarm-role pre{max-height:130px;margin-top:4px;font-size:10.5px}
+  .swarm-merge{margin-top:8px;border-top:1px dashed var(--border);padding-top:8px}
+  .swarm-merge-h{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:650;color:var(--text2);margin-bottom:4px}
+  .swarm-merge-h span{font-size:10px;font-weight:400;color:var(--faint)}
+  .swarm-merge-txt{font-size:11.5px;line-height:1.65;color:var(--text2);white-space:pre-wrap;
+    word-break:break-word;max-height:190px;overflow:auto}
+
   /* 危险命令确认条 */
   .confirm-bar{margin:10px 14px;padding:11px 13px;border:1px solid var(--warn,#e8b34b);
     border-radius:11px;background:rgba(232,179,75,.09);animation:rise .22s ease both}
@@ -1267,7 +1305,7 @@
     </div>
 
     <div class="rail-nav">
-      <button class="nav-item" id="navLive" onclick="showLiveTasks()" title="打开右侧执行时间线">
+      <button class="nav-item" id="navLive" onclick="showLiveTasks()" title="打开右侧蜂群">
         <span class="ni"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3.5h12M2 8h8M2 12.5h5"/><circle cx="13" cy="11.5" r="2.3"/></svg></span>
         <span>实时任务</span>
         <span class="nav-badge" id="liveBadge">0</span>
@@ -1349,7 +1387,7 @@
       <div class="grow"></div>
       <div class="state"><i class="dot" id="dot"></i><span id="stateText">检测后端…</span></div>
       <button class="chip-btn burst-btn" id="btnBurst" onclick="toggleBurst()" title="破甲模式：跳过确认，所有权限直接放行">破甲模式</button>
-      <button class="chip-btn" id="btnPanel" onclick="togglePanel()" title="显示/隐藏执行时间线">执行明细</button>
+      <button class="chip-btn" id="btnPanel" onclick="togglePanel()" title="显示/隐藏蜂群面板">执行明细</button>
       <button class="chip-btn" id="btnStop" onclick="stopTask()" disabled>停止</button>
     </div>
 
@@ -1400,7 +1438,7 @@
         <span><kbd>Enter</kbd> 发送</span>
         <span><kbd>Shift</kbd>+<kbd>Enter</kbd> 换行</span>
         <span>回形针或拖文件进窗口可带附件</span>
-        <span>每一步动作都会留在「执行明细」</span>
+        <span>每一步动作都会留在「蜂群」</span>
       </div>
     </div>
   </section>
@@ -1408,7 +1446,7 @@
   <!-- ============ 右栏 ============ -->
   <aside class="panel" id="panel">
     <div class="panel-head">
-      <b>执行时间线</b>
+      <b>蜂群</b>
       <span class="cnt" id="stepCount">0 步</span>
       <button class="graph-btn" id="btnGraph" onclick="gvOpen()" title="AI 自动绘制的执行图谱">图谱</button>
     </div>
@@ -1761,7 +1799,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   });
   // 欢迎页/空时间线先渲染出来，不等后端就绪
   if(!$('msgs').children.length) renderEmpty();
-  $('steps').innerHTML='<div class="empty-steps">还没有动作。<br>发一条任务，它会一步步动手。</div>';
+  $('steps').innerHTML='<div class="empty-steps">蜂群待命中。<br>发一条任务，主 Agent 会带着参谋一起动手。</div>';
   bumpStats();
 });
 
@@ -2729,6 +2767,69 @@ function gvExport(){
   });
 })();
 
+/* ---------------- 蜂群卡片（右栏：并行参谋 + 汇总裁决） ---------------- */
+let CUR_SWARM=null;
+function pushSwarmStart(ev){
+  const box=$('steps');
+  const empty=box.querySelector('.empty-steps'); if(empty) empty.remove();
+  const roles=(ev.roles||[]).map(function(r){
+    return {name:String(r.name||'参谋'),focus:String(r.focus||''),el:null};
+  });
+  const d=document.createElement('div'); d.className='swarm-card';
+  d.innerHTML='<div class="swarm-h"><span class="sh-ico">✦</span><b>蜂群 · 并行参谋</b>'+
+    '<span class="sh-goal"></span><span class="sh-cnt">'+roles.length+' 位</span></div>'+
+    '<div class="swarm-b"><div class="swarm-goal"></div><div class="swarm-roles"></div>'+
+    '<div class="swarm-merge" style="display:none"></div></div>';
+  d.querySelector('.sh-goal').textContent=ev.goal||'';
+  d.querySelector('.swarm-goal').textContent=ev.goal||'并行分析中…';
+  const rolesBox=d.querySelector('.swarm-roles');
+  roles.forEach(function(r){
+    const re=document.createElement('div'); re.className='swarm-role';
+    re.innerHTML='<div class="swarm-role-top"><span class="swarm-role-name"></span>'+
+      '<span class="swarm-role-focus"></span><span class="swarm-role-state">分析中…</span></div>'+
+      '<div class="swarm-role-meta"></div>'+
+      '<details><summary>查看结论</summary><pre></pre></details>';
+    re.querySelector('.swarm-role-name').textContent=r.name;
+    re.querySelector('.swarm-role-focus').textContent=r.focus;
+    r.el=re; rolesBox.appendChild(re);
+  });
+  d.querySelector('.swarm-h').onclick=function(){ d.classList.toggle('closed'); };
+  box.appendChild(d);
+  CUR_SWARM={el:d,roles:roles,map:{}};
+  roles.forEach(function(r){ CUR_SWARM.map[r.name]=r; });
+  nSteps++; nTools++; bumpStats(); scrollSteps();
+}
+function pushSwarmResult(ev){
+  if(!CUR_SWARM||!CUR_SWARM.el) return;
+  (ev.items||[]).forEach(function(it){
+    const r=CUR_SWARM.map[String(it.name||'')];
+    if(!r||!r.el) return;
+    r.el.classList.add(it.ok?'done':'bad');
+    r.el.querySelector('.swarm-role-state').textContent=it.ok?'完成':'失败';
+    const tools=(it.tools||[]).map(function(t){ return t&&t.name?t.name:''; }).filter(Boolean).slice(0,3);
+    let meta='耗时 '+(it.secs||0)+'s'+(it.tool_calls?(' · 工具 '+it.tool_calls+' 次'):'');
+    if(tools.length) meta+=' · '+tools.join(' / ');
+    r.el.querySelector('.swarm-role-meta').textContent=meta;
+    r.el.querySelector('pre').textContent=String(it.text||'');
+  });
+  if(ev.seconds!=null){
+    const cnt=CUR_SWARM.el.querySelector('.sh-cnt');
+    if(cnt) cnt.textContent=CUR_SWARM.roles.length+' 位 · '+ev.seconds+'s';
+  }
+  scrollSteps();
+}
+function pushSwarmMerge(ev){
+  if(!CUR_SWARM||!CUR_SWARM.el) return;
+  const m=CUR_SWARM.el.querySelector('.swarm-merge');
+  if(!m) return;
+  m.style.display='block';
+  m.innerHTML='<div class="swarm-merge-h">汇总裁决'+
+    (ev.seconds!=null?('<span>'+esc(ev.seconds+'s')+'</span>'):'')+'</div>'+
+    '<div class="swarm-merge-txt"></div>';
+  m.querySelector('.swarm-merge-txt').textContent=String(ev.text||'');
+  scrollSteps();
+}
+
 /* ---------------- 时间线 ---------------- */
 function pushStep(ev){
   const empty=$('steps').querySelector('.empty-steps'); if(empty) empty.remove();
@@ -2793,7 +2894,7 @@ async function send(){
   updateCtxRing({used:0,pct:0}); refreshCtxBase();
   setPanel(true);
   $('steps').innerHTML='<div class="tree-root"><span class="tr-dot"></span><div><div class="tr-k">任务</div><div class="tr-v">'+esc(ct)+'</div></div></div>';
-  curStep=null;
+  curStep=null; CUR_SWARM=null;
   gvReset();
   planEl=null; planCard=null;
   const arts=$('arts'); if(arts) arts.remove();
@@ -3055,8 +3156,11 @@ async function tick(){
     else if(ev.kind==='think_start'){ thinkStart(); }
     else if(ev.kind==='think_delta'){ thinkDelta(ev.text||''); }
     else if(ev.kind==='think_end'){ thinkEnd(ev.secs); }
-    else if(ev.kind==='tool'){ toolRow(ev); pushStep(ev); }
-    else if(ev.kind==='result'){ toolResult(ev); pushStep(ev); }
+    else if(ev.kind==='tool'){ toolRow(ev); if(ev.tool!=='swarm') pushStep(ev); }
+    else if(ev.kind==='result'){ toolResult(ev); if(ev.tool!=='swarm') pushStep(ev); }
+    else if(ev.kind==='swarm'){ pushSwarmStart(ev); }
+    else if(ev.kind==='swarm_result'){ pushSwarmResult(ev); }
+    else if(ev.kind==='swarm_merge'){ pushSwarmMerge(ev); }
     else if(ev.kind==='final'){
       if(CUR_THINK) thinkEnd();
       traceEnd();
@@ -3134,8 +3238,9 @@ function newTask(){
   renderEmpty();
   planEl=null; planCard=null;
   const arts=$('arts'); if(arts) arts.remove();
-  $('steps').innerHTML='<div class="empty-steps">还没有动作。<br>发一条任务，它会一步步动手。</div>';
+  $('steps').innerHTML='<div class="empty-steps">蜂群待命中。<br>发一条任务，主 Agent 会带着参谋一起动手。</div>';
   traceReset();
+  CUR_SWARM=null;
   setStatus('空闲',false);
   updateCtxRing({used:0,pct:0});
   refreshCtxBase();
@@ -3279,7 +3384,7 @@ async function openSession(id){
   if(!d){ setStatus('会话读取失败',false); return; }
   lastTaskId=id;              /* 在这个会话里继续发消息，而不是另开一个 */
   renderEmpty();
-  $('steps').innerHTML='<div class="empty-steps">还没有动作。<br>发一条任务，它会一步步动手。</div>';
+  $('steps').innerHTML='<div class="empty-steps">蜂群待命中。<br>发一条任务，主 Agent 会带着参谋一起动手。</div>';
   const arts=$('arts'); if(arts) arts.remove();
   planEl=null; planCard=null; curStep=null;
   nSteps=0; nTools=0;
@@ -4089,7 +4194,7 @@ async function boot(){
   setMode(mode);
   try{ const e=localStorage.getItem('db.expert'); if(e) expert=e; }catch(e){}
   renderEmpty();
-  $('steps').innerHTML='<div class="empty-steps">还没有动作。<br>发一条任务，它会一步步动手。</div>';
+  $('steps').innerHTML='<div class="empty-steps">蜂群待命中。<br>发一条任务，主 Agent 会带着参谋一起动手。</div>';
   bumpStats();
   setPanel(false);
   const modelSel=$('model'); if(modelSel) modelSel.addEventListener('change',refreshCtxBase);
