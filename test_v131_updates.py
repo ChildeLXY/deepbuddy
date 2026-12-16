@@ -190,6 +190,20 @@ with sync_playwright() as p:
     check("浅色主题背景已压暗不再纯白", bg.lower() in ("#f1f0ec", "#f1f0ec"), bg)
     check("浅色主题卡片不再纯白", card.lower() in ("#faf9f6",), card)
 
+    # By Childe 花体签名：必须用实色可见，不能再依赖 background-clip:text
+    pg.evaluate("setTheme('dark'); renderEmpty();")
+    pg.wait_for_timeout(60)
+    chk = pg.evaluate("""() => {
+      const el=document.querySelector('.by-childe'); if(!el) return null;
+      const cs=getComputedStyle(el);
+      return {text:el.textContent, color:cs.color, fill:cs.webkitTextFillColor,
+              bg:cs.backgroundImage, w:el.getBoundingClientRect().width};
+    }""")
+    check("空状态有 By Childe 花体签名", bool(chk) and chk.get("text") == "By Childe", chk)
+    check("By Childe 为实色可见（不依赖 background-clip）",
+          bool(chk) and chk.get("bg") == "none" and chk.get("color") != "rgba(0, 0, 0, 0)"
+          and chk.get("w", 0) > 40 and "255, 211, 154" in chk.get("fill", ""), chk)
+
     check("无 JS 异常", not errs, errs[:3])
     b.close()
 

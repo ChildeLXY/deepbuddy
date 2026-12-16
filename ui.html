@@ -18,6 +18,7 @@
     --shadow:0 8px 24px rgba(30,30,24,.07); --shadow-sm:0 1px 2px rgba(30,30,24,.045);
     --wm-op:0; --wm-filter:none; --wm-blend:normal;
     --glow:rgba(22,22,18,.03);
+    --by-childe:#b25f1f;
     --mono:ui-monospace,SFMono-Regular,Consolas,"Cascadia Mono",monospace;
   }
   /* 深色变量写两份：显式深色 + 跟随系统（首屏兜底，避免闪白），两者必须一致 */
@@ -34,6 +35,7 @@
     --shadow:0 10px 34px rgba(0,0,0,.38); --shadow-sm:0 1px 2px rgba(0,0,0,.3);
     --wm-op:0.16; --wm-filter:none; --wm-blend:normal;
     --glow:rgba(91,141,239,.14);
+    --by-childe:#ffd39a;
   }
   @media (prefers-color-scheme: dark){
     html:not([data-theme="light"]){
@@ -49,6 +51,7 @@
       --shadow:0 10px 34px rgba(0,0,0,.38); --shadow-sm:0 1px 2px rgba(0,0,0,.3);
       --wm-op:0.16; --wm-filter:none; --wm-blend:normal;
       --glow:rgba(91,141,239,.14);
+      --by-childe:#ffd39a;
     }
   }
   *{box-sizing:border-box}
@@ -273,11 +276,12 @@
   #empty .empty-brand h2{margin:0}
   #empty .by-childe{
     font-family:"Lucida Handwriting","Segoe Script","Brush Script MT","STXingkai","KaiTi",cursive;
-    font-size:21px;font-style:italic;font-weight:500;line-height:1;letter-spacing:.01em;
-    white-space:nowrap;display:inline-block;padding:0 2px 3px;
-    background:linear-gradient(120deg,var(--accent),var(--accent2));
-    -webkit-background-clip:text;background-clip:text;color:transparent;
-    transform:rotate(-6deg) translateY(-1px);opacity:.92
+    font-size:22px;font-style:italic;font-weight:600;line-height:1;letter-spacing:.02em;
+    white-space:nowrap;display:inline-block;padding:0 3px 3px;
+    color:var(--by-childe,#b25f1f);
+    -webkit-text-fill-color:var(--by-childe,#b25f1f);
+    text-shadow:0 1px 7px rgba(0,0,0,.18);
+    transform:rotate(-6deg) translateY(-1px);opacity:.96
   }
   #empty h2 em{font-style:normal;background:linear-gradient(120deg,var(--accent),var(--accent2));
     -webkit-background-clip:text;background-clip:text;color:transparent}
