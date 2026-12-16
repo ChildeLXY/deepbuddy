@@ -49,7 +49,7 @@ a = Analysis(
                    'pptx', 'pptx.util', 'pptx.enum.text', 'pptx.enum.shapes',
                    'pptx.dml.color', 'edge_tts', 'imageio_ffmpeg',
                    'pyautogui', 'pygetwindow', 'pyperclip', 'mss',
-                   'playwright', 'playwright.sync_api', 'remote_control', 'bot_channel',
+                   'playwright', 'playwright.sync_api', 'remote_control', 'bot_channel', 'app_updater',
                    'qrcode', 'qrcode.image.pil', 'qrcode.image.base', 'qrcode.main', 'qrcode.util', 'qrcode.constants',
                    'httpx', 'httpcore', 'h11', 'anyio', 'sniffio', 'pydantic', 'pydantic_core',
                    'cryptography', 'aiohttp', 'multidict', 'yarl', 'frozenlist', 'aiosignal', 'propcache', 'attrs']

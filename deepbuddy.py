@@ -29,6 +29,7 @@ import urllib.request
 import urllib.error
 import webbrowser
 import platform
+import tempfile
 
 _HERE_DIR = os.path.dirname(os.path.abspath(__file__))
 if _HERE_DIR not in sys.path:
@@ -53,6 +54,7 @@ import rollout            # 运行事件流 jsonl
 import worktree_util      # git worktree 工作副本
 import remote_control     # 手机扫码远程控制（局域网控制页 + 二维码）
 import bot_channel        # 手机机器人通道（微信 / QQ 扫码绑定，聊天窗口远程控制）
+import app_updater        # 应用内更新（后台下载、校验、隐藏脚本替换重启）
 
 import webview
 
@@ -95,7 +97,7 @@ ATTACH_DIR = os.path.join(WORK_DIR, "_attachments")
 # 环境里会被清掉，所以除了 localStorage 再写一一份到磁盘做兜底。
 CONFIG_PATH = os.path.join(_DATA_BASE, "config.json")
 # 当前版本与更新检查：Gitee 发行版作为唯一更新源。
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 APP_REPO = "liu-xingyuec/deepbuddy"
 APP_RELEASES_URL = "https://gitee.com/%s/releases" % APP_REPO
 OLLAMA = "http://localhost:11434"
@@ -5571,6 +5573,28 @@ def set_titlebar_dark(dark):
 # ---------------- 版本检查 ----------------
 _UPDATE_CACHE = {"at": 0.0, "data": None}
 _UPDATE_TTL = 3600
+_UPDATE_DIR = app_updater.default_update_dir()
+_UPDATER = None
+_UPDATER_LOCK = threading.RLock()
+_UPDATE_RESTART_SCHEDULED = False
+
+
+def _extract_exe_url_from_text(text):
+    """从发行版说明里找安装包直链（只取 .exe 结尾的链接）。"""
+    for raw in re.findall(r"https?://[^\s<>\"'()\[\]{}，。；、]+", str(text or "")):
+        url = raw.rstrip(".,;:!?，。；：！？）)]】>")
+        try:
+            path = urllib.parse.urlsplit(url).path.lower()
+        except Exception:
+            continue
+        if path.endswith(".exe"):
+            return url
+    return ""
+
+
+def _extract_sha256_from_text(text):
+    m = re.search(r"SHA-?256[^0-9a-fA-F]{0,16}([0-9a-fA-F]{64})", str(text or ""))
+    return m.group(1).lower() if m else ""
 
 
 def _version_tuple(v):
@@ -5590,6 +5614,7 @@ def _release_info(data):
     notes = str(data.get("body") or "")
     release_url = "https://gitee.com/%s/releases/tag/%s" % (APP_REPO, tag)
     download_url = release_url
+    direct = False
     for a in (data.get("assets") or []):
         if not isinstance(a, dict):
             continue
@@ -5597,7 +5622,13 @@ def _release_info(data):
         url = str(a.get("browser_download_url") or "")
         if url and name.lower().endswith(".exe"):
             download_url = url
+            direct = True
             break
+    if not direct:
+        body_url = _extract_exe_url_from_text(notes)
+        if body_url:
+            download_url = body_url
+            direct = True
     return {
         "ok": True,
         "current": APP_VERSION,
@@ -5608,6 +5639,8 @@ def _release_info(data):
         "notes": notes,
         "release_url": release_url,
         "download_url": download_url,
+        "direct_download": direct,
+        "sha256": _extract_sha256_from_text(notes),
         "published_at": str(data.get("created_at") or ""),
     }
 
@@ -5633,6 +5666,73 @@ def check_latest_release(force=False):
         return info
     except Exception as e:
         return {"ok": False, "error": str(e), "current": APP_VERSION}
+
+
+# ---------------- 应用内更新（下载 / 校验 / 重启替换） ----------------
+def _get_updater():
+    global _UPDATER
+    with _UPDATER_LOCK:
+        if _UPDATER is None:
+            _UPDATER = app_updater.AppUpdater(_UPDATE_DIR)
+        return _UPDATER
+
+
+def _update_snapshot():
+    snap = _get_updater().snapshot()
+    snap["frozen"] = bool(getattr(sys, "frozen", False))
+    return snap
+
+
+def _update_target_exe():
+    if getattr(sys, "frozen", False):
+        return os.path.abspath(sys.executable)
+    return os.path.abspath(os.path.join(APP_DIR, "DeepBuddy.exe"))
+
+
+def _dir_writable(path):
+    try:
+        os.makedirs(path, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".db_write_", dir=path)
+        os.close(fd)
+        os.remove(tmp)
+        return True
+    except Exception:
+        return False
+
+
+def _running_task_count():
+    with _LOCK:
+        return sum(1 for t in TASKS.values() if not t.get("done"))
+
+
+def _schedule_restart_for_update():
+    global _UPDATE_RESTART_SCHEDULED
+    with _UPDATER_LOCK:
+        if _UPDATE_RESTART_SCHEDULED:
+            return
+        _UPDATE_RESTART_SCHEDULED = True
+
+    def _worker():
+        time.sleep(0.9)
+        try:
+            if _BOT_CHANNEL is not None:
+                _BOT_CHANNEL.shutdown()
+        except Exception:
+            pass
+        try:
+            if _REMOTE_HUB is not None:
+                _REMOTE_HUB.stop()
+        except Exception:
+            pass
+        try:
+            if _WINDOW is not None:
+                _WINDOW.destroy()
+        except Exception:
+            pass
+        time.sleep(1.2)
+        os._exit(0)
+
+    threading.Thread(target=_worker, name="DeepBuddy-UpdateRestart", daemon=True).start()
 
 
 # ---------------- 手机扫码远程控制 ----------------
@@ -5787,6 +5887,83 @@ class Api:
 
     def check_update(self, force=False):
         return check_latest_release(bool(force))
+
+    def update_progress(self):
+        try:
+            return _update_snapshot()
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def start_update_download(self, url=None, version=None, sha256=None):
+        info = None
+        if not url:
+            info = check_latest_release(True)
+            if not info or not info.get("ok"):
+                return {"ok": False, "error": (info or {}).get("error") or "检查更新失败"}
+            if not info.get("has_update"):
+                return {"ok": False, "error": "当前已经是最新版本"}
+            url = info.get("download_url") or ""
+            version = version or info.get("latest") or ""
+            sha256 = sha256 or info.get("sha256") or ""
+        url = str(url or "").strip()
+        if not (url.lower().startswith("https://") or url.lower().startswith("http://")):
+            return {"ok": False, "error": "下载地址无效"}
+        try:
+            path = urllib.parse.urlsplit(url).path.lower()
+        except Exception:
+            path = ""
+        if not path.endswith(".exe"):
+            return {"ok": False, "error": "当前发行版没有提供安装包直接下载地址，请稍后再试"}
+        ver = str(version or "").strip().lstrip("vV")
+        if not ver:
+            m = re.search(r"v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)", os.path.basename(path))
+            ver = m.group(1) if m else "latest"
+        sha = str(sha256 or "").strip().lower()
+        if not re.match(r"^[0-9a-f]{64}$", sha):
+            sha = ""
+        up = _get_updater()
+        cur = _update_snapshot()
+        if cur.get("state") in ("downloading", "verifying"):
+            if cur.get("version") and cur.get("version") != ver:
+                return {"ok": False, "error": "另一个版本正在下载，请先取消后再试"}
+            return cur
+        if cur.get("state") == "ready" and cur.get("version") == ver:
+            f = cur.get("file") or ""
+            if f and os.path.isfile(f):
+                return cur
+        up.start(url, ver, sha)
+        return _update_snapshot()
+
+    def cancel_update_download(self):
+        try:
+            _get_updater().cancel()
+            return _update_snapshot()
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def apply_update(self):
+        try:
+            up = _get_updater()
+            snap = up.snapshot()
+            if snap.get("state") != "ready" or not os.path.isfile(snap.get("file") or ""):
+                return {"ok": False, "error": "安装包尚未下载完成"}
+            if _running_task_count() > 0:
+                return {"ok": False, "error": "当前有任务正在运行，请等待完成或先停止后再重启安装"}
+            if not getattr(sys, "frozen", False):
+                return {"ok": False, "error": "当前为源码运行模式，安装包已保存到：" + str(snap.get("file") or "")}
+            target = _update_target_exe()
+            if not _dir_writable(os.path.dirname(target) or "."):
+                return {"ok": False, "error": "程序所在目录没有写入权限，请以管理员身份运行或手动覆盖安装"}
+            log_path = os.path.join(os.path.dirname(snap["file"]), "update.log")
+            try:
+                app_updater.launch_installer(snap["file"], target, os.getpid(), log_path=log_path)
+            except Exception as e:
+                return {"ok": False, "error": "启动更新程序失败：" + str(e)}
+            up.mark_applying()
+            _schedule_restart_for_update()
+            return {"ok": True, "state": "applying", "message": "正在重启并替换新版本…"}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     def open_url(self, url=None):
         u = str(url or "").strip()

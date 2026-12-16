@@ -1467,6 +1467,23 @@
     background:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
   .upd-item b{color:var(--text)}
   .upd-meta{margin:9px 0 7px;font-size:11px;line-height:1.5;color:var(--faint)}
+  .upd-prog{margin:0 0 10px;padding:10px 12px;border-radius:12px;background:var(--card2);border:1px solid var(--border2)}
+  .upd-prog[hidden]{display:none}
+  .upd-prog-top{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;color:var(--text2);margin-bottom:7px}
+  .upd-prog-top span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .upd-prog-top b{flex:0 0 auto;color:var(--accent);font-variant-numeric:tabular-nums}
+  .upd-prog-bar{height:7px;border-radius:999px;background:var(--bg);overflow:hidden}
+  .upd-prog-bar i{position:relative;display:block;height:100%;width:0%;border-radius:inherit;background:var(--accent);
+    transition:width .25s ease;overflow:hidden}
+  .upd-prog-bar i::after{content:"";position:absolute;inset:0;transform:translateX(-100%);
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);animation:updBarShine 1.15s linear infinite}
+  .upd-prog.done .upd-prog-bar i{background:#19b378}
+  .upd-prog.done .upd-prog-top b{color:#19b378}
+  .upd-prog.done .upd-prog-bar i::after{display:none}
+  .upd-prog.err .upd-prog-top b{color:var(--err)}
+  .upd-prog.err .upd-prog-bar i{background:var(--err)}
+  .upd-prog.err .upd-prog-bar i::after{display:none}
+  @keyframes updBarShine{to{transform:translateX(100%)}}
   .upd-actions{display:flex;align-items:center;gap:7px;padding:11px 20px 16px;border-top:1px solid var(--border2)}
   .upd-btn{padding:9px 13px;border-radius:10px;font-size:12.5px;font-weight:650;transition:all .15s;white-space:nowrap}
   .upd-btn.primary{flex:1;background:var(--accent);color:var(--on-accent);box-shadow:0 6px 18px var(--accent-soft)}
@@ -1482,7 +1499,7 @@
   .upd-card.latest-mode .upd-badge::before{background:#7ad8ff;box-shadow:0 0 8px #7ad8ff}
   .upd-btn.primary:disabled{opacity:.55;cursor:default}
   @media (prefers-reduced-motion: reduce){
-    .upd-poster,.upd-poster::before,.upd-poster::after,.upd-fx *,.upd-badge::before{animation:none!important}
+    .upd-poster,.upd-poster::before,.upd-poster::after,.upd-fx *,.upd-badge::before,.upd-prog-bar i::after{animation:none!important}
   }
   .app-ver.update-off .av-dot{background:var(--faint);box-shadow:none}
   .app-ver.update-off{color:var(--faint);border-color:var(--border)}
@@ -1676,7 +1693,7 @@
       </button>
       <button class="app-ver" id="appVer" type="button" onclick="onVersionClick()" title="检查更新">
         <span class="av-dot" id="avDot"></span>
-        <span id="avText">v1.4.0</span>
+        <span id="avText">v1.5.0</span>
         <span class="av-refresh">↻</span>
       </button>
     </div>
@@ -1927,7 +1944,7 @@
       <div class="upd-vers">
         <span class="upd-old" id="updOld">v1.16</span>
         <span class="upd-arrow" id="updArrow">→</span>
-        <span class="upd-new" id="updNew">v1.4.0</span>
+        <span class="upd-new" id="updNew">v1.5.0</span>
       </div>
       <div class="upd-name" id="updName"></div>
     </div>
@@ -1935,10 +1952,14 @@
       <div class="upd-sec-title" id="updSecTitle">本次更新与优化</div>
       <ul class="upd-list" id="updList"></ul>
       <div class="upd-meta" id="updMeta"></div>
+      <div class="upd-prog" id="updProg" hidden>
+        <div class="upd-prog-top"><span id="updProgMsg">准备下载…</span><b id="updProgPct">0%</b></div>
+        <div class="upd-prog-bar"><i id="updProgFill"></i></div>
+      </div>
     </div>
     <div class="upd-actions">
       <button class="upd-btn primary" id="updNow" type="button" onclick="updatePrimaryAction()">立即更新</button>
-      <button class="upd-btn ghost" id="updLater" type="button" onclick="closeUpdateCard()">暂不更新</button>
+      <button class="upd-btn ghost" id="updLater" type="button" onclick="updateLaterAction()">暂不更新</button>
       <button class="upd-btn danger" id="updStop" type="button" onclick="stopUpdateChecking()" title="停止自动检测更新，可在左下角重新开启">停止更新</button>
     </div>
   </div>
@@ -2635,14 +2656,14 @@ function showUpdateDialog(){
   if(metaEl){
     const date=String(u.published_at||'').slice(0,10);
     if(isUpdate){
-      metaEl.textContent='当前 v'+_appVersion+' · 最新 v'+latest+(date?(' · '+date):'')+' · 点击“立即更新”打开下载页';
+      metaEl.textContent='当前 v'+_appVersion+' · 最新 v'+latest+(date?(' · '+date):'')+' · 在软件内下载并自动安装';
     }else{
       metaEl.textContent='当前 v'+_appVersion+' · 已是最新版本'+(date?(' · '+date):'')+(u._checked_now?' · 刚刚完成检测':'');
     }
   }
   const nowBtn=$('updNow'), laterBtn=$('updLater'), stopBtn=$('updStop');
   if(nowBtn){ nowBtn.disabled=false; nowBtn.textContent=isUpdate?'立即更新':'检查新版本'; }
-  if(laterBtn) laterBtn.textContent=isUpdate?'暂不更新':'关闭';
+  if(laterBtn){ laterBtn.disabled=false; laterBtn.textContent=isUpdate?'暂不更新':'关闭'; }
   if(stopBtn){
     stopBtn.style.display='';
     stopBtn.textContent=(_updateEnabled===false)?'开启更新检测':'停止更新';
@@ -2650,7 +2671,18 @@ function showUpdateDialog(){
   }
   $('updMask')?.classList.add('on');
   $('updCard')?.classList.add('on');
-  if(isUpdate) _shownUpdateVersion=latest;
+  if(isUpdate){
+    _shownUpdateVersion=latest;
+    if(_updateDl && String(_updateDl.version||'') && String(_updateDl.version||'')!==latest){
+      _updateDl=null; stopUpdatePolling();
+    }
+    resetUpdateProgressUI(latest);
+    if(_updateDl && _updateDl.state && _updateDl.state!=='idle') renderUpdateSnapshot(_updateDl);
+    syncUpdateDownloadUI(latest);
+  }else{
+    _updateDl=null; stopUpdatePolling();
+    const box=$('updProg'); if(box){ box.hidden=true; box.className='upd-prog'; }
+  }
 }
 function closeUpdateCard(ev){
   if(ev && ev.target && ev.target.id!=='updMask') return;
@@ -2662,17 +2694,193 @@ function updatePrimaryAction(){
   if(card && card.dataset.mode==='latest'){ checkUpdate(true,true); return; }
   doUpdateNow();
 }
-function doUpdateNow(){
+function updateLaterAction(){
+  if(_updateDl && (_updateDl.state==='downloading' || _updateDl.state==='verifying')){
+    cancelUpdateDownload();
+    return;
+  }
+  closeUpdateCard();
+}
+function updateCardLatest(){
+  const u=_updateInfo || ((_latestRelease && _latestRelease.has_update)?_latestRelease:null);
+  if(!u) return '';
+  return String(u.latest || u.tag || '').replace(/^v/i,'');
+}
+function fmtUpdateMB(n){
+  const v=Number(n||0);
+  if(!v) return '0 MB';
+  if(v>=1073741824) return (v/1073741824).toFixed(2)+' GB';
+  return (v/1048576).toFixed(1)+' MB';
+}
+function resetUpdateProgressUI(latest){
+  const box=$('updProg');
+  if(box){ box.hidden=true; box.className='upd-prog'; }
+  const cur=String(_appVersion||'').replace(/^v/i,'');
+  const meta=$('updMeta');
+  if(meta) meta.textContent='当前 v'+cur+' · 最新 v'+latest+' · 在软件内下载并自动安装';
+  const nowBtn=$('updNow'); if(nowBtn){ nowBtn.disabled=false; nowBtn.textContent='立即更新'; }
+  const laterBtn=$('updLater'); if(laterBtn){ laterBtn.disabled=false; laterBtn.textContent='暂不更新'; }
+  const stopBtn=$('updStop'); if(stopBtn) stopBtn.style.display='';
+}
+function renderUpdateSnapshot(s){
+  if(!s || !s.state) return;
+  const st=s.state;
+  if(st==='idle'){ return; }
+  const box=$('updProg'), pm=$('updProgMsg'), pp=$('updProgPct'), pf=$('updProgFill');
+  const meta=$('updMeta'), nowBtn=$('updNow'), laterBtn=$('updLater'), stopBtn=$('updStop');
+  const u=updateCardLatest() || {};
+  const latest=String(s.version || u.latest || '').replace(/^v/i,'');
+  const cur=String(_appVersion||'').replace(/^v/i,'');
+  const defaultMeta='当前 v'+cur+' · 最新 v'+latest+' · 在软件内下载并自动安装';
+  function showBar(cls, pctText, widthPct, msgText){
+    if(box){ box.hidden=false; box.className='upd-prog'+(cls?' '+cls:''); }
+    if(pm) pm.textContent=msgText||'';
+    if(pp) pp.textContent=pctText||'';
+    if(pf) pf.style.width=Math.max(0,Math.min(100,Number(widthPct||0)))+'%';
+  }
+  function hideBar(){
+    if(box){ box.hidden=true; box.className='upd-prog'; }
+    if(pf) pf.style.width='0%';
+  }
+  if(st==='downloading'){
+    const total=Number(s.total||0), got=Number(s.downloaded||0), sp=Number(s.speed||0);
+    const p=total?Math.max(0,Math.min(100,Number(s.percent||0))):0;
+    showBar('', total?(p.toFixed(0)+'%'):'下载中', total?p:6, s.message||'正在下载安装包…');
+    if(meta) meta.textContent='已下载 '+fmtUpdateMB(got)+(total?(' / '+fmtUpdateMB(total)):'')+
+      (sp>0?(' · '+fmtUpdateMB(sp)+'/s'):'')+' · 关掉弹窗也会继续下载';
+    if(nowBtn){ nowBtn.disabled=true; nowBtn.textContent=total?('下载中 '+p.toFixed(0)+'%'):'下载中…'; }
+    if(laterBtn){ laterBtn.disabled=false; laterBtn.textContent='取消下载'; }
+    if(stopBtn) stopBtn.style.display='none';
+  }else if(st==='verifying'){
+    showBar('', '校验中', 100, '正在校验安装包完整性…');
+    if(meta) meta.textContent='正在核对 SHA256 校验值，请稍候…';
+    if(nowBtn){ nowBtn.disabled=true; nowBtn.textContent='校验中…'; }
+    if(laterBtn){ laterBtn.disabled=false; laterBtn.textContent='取消下载'; }
+    if(stopBtn) stopBtn.style.display='none';
+  }else if(st==='ready'){
+    showBar('done', '100%', 100, s.message||'安装包已下载并通过校验');
+    if(meta){
+      meta.textContent=(s.frozen===false)
+        ? ('当前为源码运行模式，安装包已保存到：'+(s.file||'本地更新目录'))
+        : '点击“重启安装”将关闭当前程序、替换为新版本并自动重新打开';
+    }
+    if(nowBtn){
+      nowBtn.disabled=(s.frozen===false);
+      nowBtn.textContent=(s.frozen===false)?'源码模式不自动安装':'重启安装';
+    }
+    if(laterBtn){ laterBtn.disabled=false; laterBtn.textContent=(s.frozen===false?'关闭':'暂不更新'); }
+    if(stopBtn) stopBtn.style.display='none';
+  }else if(st==='applying'){
+    showBar('done', '重启中', 100, s.message||'正在重启并替换新版本…');
+    if(meta) meta.textContent='正在关闭当前窗口并安装新版本，稍后会自动重新打开 DeepBuddy';
+    if(nowBtn){ nowBtn.disabled=true; nowBtn.textContent='正在重启…'; }
+    if(laterBtn){ laterBtn.disabled=true; laterBtn.textContent='请稍候'; }
+    if(stopBtn) stopBtn.style.display='none';
+  }else if(st==='error'){
+    const err=s.error||s.message||'下载失败，请检查网络后重试';
+    showBar('err', '失败', 100, err);
+    if(meta) meta.textContent='下载失败：'+err;
+    if(nowBtn){ nowBtn.disabled=false; nowBtn.textContent='重试下载'; }
+    if(laterBtn){ laterBtn.disabled=false; laterBtn.textContent='暂不更新'; }
+    if(stopBtn) stopBtn.style.display='none';
+  }else if(st==='cancelled'){
+    hideBar();
+    if(meta) meta.textContent=defaultMeta+' · 已取消下载';
+    if(nowBtn){ nowBtn.disabled=false; nowBtn.textContent='立即更新'; }
+    if(laterBtn){ laterBtn.disabled=false; laterBtn.textContent='暂不更新'; }
+    if(stopBtn) stopBtn.style.display='';
+  }
+}
+function stopUpdatePolling(){
+  if(_updateDlTimer){ clearInterval(_updateDlTimer); _updateDlTimer=null; }
+}
+let _updatePollBusy=false;
+async function pollUpdateProgress(){
+  if(_updatePollBusy) return;
+  _updatePollBusy=true;
+  let s=null;
+  try{ s=await window.pywebview.api.update_progress(); }catch(e){ _updatePollBusy=false; return; }
+  _updatePollBusy=false;
+  if(!s||!s.ok) return;
+  const prev=_updateDl||{};
+  _updateDl=s;
+  renderUpdateSnapshot(s);
+  if(s.state==='ready'){
+    if(prev.state!=='ready'){ stopUpdatePolling(); toast('新版本已下载并通过校验，点击“重启安装”即可更新',3600); }
+  }else if(s.state==='error'){
+    stopUpdatePolling();
+    toast('更新下载失败：'+(s.error||'请检查网络后重试'),5000);
+  }else if(s.state==='cancelled'){
+    stopUpdatePolling();
+    toast('已取消下载',2200);
+  }else if(s.state==='applying'){
+    stopUpdatePolling();
+  }
+}
+function startUpdatePolling(){
+  if(_updateDlTimer) return;
+  _updateDlTimer=setInterval(pollUpdateProgress, 420);
+  pollUpdateProgress();
+}
+async function syncUpdateDownloadUI(latest){
+  let s=null;
+  try{ s=await window.pywebview.api.update_progress(); }catch(e){ return; }
+  if(!s||!s.ok||!s.state||s.state==='idle') return;
+  if(latest && String(s.version||'') && String(s.version)!==String(latest)) return;
+  const card=$('updCard'); if(!card || card.dataset.mode!=='update') return;
+  _updateDl=s;
+  renderUpdateSnapshot(s);
+  if(s.state==='downloading' || s.state==='verifying') startUpdatePolling();
+}
+async function cancelUpdateDownload(){
+  const ghost=$('updLater');
+  if(ghost){ ghost.disabled=true; ghost.textContent='正在取消…'; }
+  let s=null;
+  try{ s=await window.pywebview.api.cancel_update_download(); }catch(e){ s=null; }
+  if(s && s.ok && s.state==='cancelled'){
+    stopUpdatePolling();
+    _updateDl=s;
+    renderUpdateSnapshot(s);
+    toast('已取消下载',2200);
+  }else{
+    toast('正在取消下载…',1600);
+  }
+}
+async function doUpdateNow(){
   const u=_updateInfo || ((_latestRelease && _latestRelease.has_update)?_latestRelease:null);
   if(!u){ toast('当前已经是最新版本',2600); return; }
-  const url=u.download_url||u.release_url;
-  if(!url){ toast('没有可用的下载地址',4200); return; }
-  closeUpdateCard();
-  try{
-    const p=window.pywebview.api.open_url(url);
-    if(p&&p.then) p.then(function(ok){ if(!ok) toast('打开下载页失败，请手动访问 '+url,5000); })
-                    .catch(function(e){ toast('打开下载页失败：'+e,5000); });
-  }catch(e){ toast('打开下载页失败：'+e,5000); }
+  if(_updateDl && _updateDl.state==='ready'){ return applyUpdateNow(); }
+  if(_updateDl && (_updateDl.state==='downloading' || _updateDl.state==='verifying' || _updateDl.state==='applying')) return;
+  const latest=String(u.latest||u.tag||'').replace(/^v/i,'');
+  const nowBtn=$('updNow');
+  if(nowBtn){ nowBtn.disabled=true; nowBtn.textContent='准备下载…'; }
+  let r=null;
+  try{ r=await window.pywebview.api.start_update_download(u.download_url||'', latest, u.sha256||''); }
+  catch(e){ r={ok:false,error:String(e)}; }
+  if(!r||!r.ok){
+    const err=(r&&r.error)||'未知错误';
+    _updateDl={state:'error',error:err,version:latest};
+    renderUpdateSnapshot(_updateDl);
+    toast('无法下载更新：'+err,5000);
+    return;
+  }
+  _updateDl=r;
+  renderUpdateSnapshot(r);
+  startUpdatePolling();
+}
+async function applyUpdateNow(){
+  const nowBtn=$('updNow');
+  if(nowBtn){ nowBtn.disabled=true; nowBtn.textContent='正在重启…'; }
+  let r=null;
+  try{ r=await window.pywebview.api.apply_update(); }catch(e){ r={ok:false,error:String(e)}; }
+  if(!r||!r.ok){
+    const err=(r&&r.error)||'未知错误';
+    toast('无法安装更新：'+err,5000);
+    if(_updateDl && _updateDl.state==='ready') renderUpdateSnapshot(_updateDl);
+    return;
+  }
+  _updateDl=Object.assign({}, _updateDl||{}, {state:'applying', message:r.message||'正在重启并替换新版本…'});
+  renderUpdateSnapshot(_updateDl);
 }
 async function stopUpdateChecking(){
   _updateEnabled=false;
@@ -4460,7 +4668,8 @@ async function openSession(id){
 /* ---------------- 启动 ---------------- */
 let _mmData=null, _mmErrShown=false;
 let _gwCfg=null, _gwAvailable=false;
-let _appVersion='1.4.0', _latestRelease=null, _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='', _pendingShowCard=false;
+let _appVersion='1.5.0', _latestRelease=null, _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='', _pendingShowCard=false;
+let _updateDl=null, _updateDlTimer=null;
 const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 
 async function refreshModels(){

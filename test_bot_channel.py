@@ -475,7 +475,7 @@ finally:
 html = open(r"D:\DeepBuddy\ui.html", encoding="utf-8").read()
 for token in ("id=\"botModal\"", "openBotModal", "botWechatAction", "botQqAction",
               "bot_state", "bot_wechat_qr", "bot_qq_qr", "bot_wechat_unbind", "bot_qq_unbind",
-              "微信机器人", "QQ 机器人", "手机远程控制", "v1.4.0"):
+              "微信机器人", "QQ 机器人", "手机远程控制", "v1.5.0"):
     check("UI 含 " + token, token in html)
 seg = html[html.find("id=\"botModal\""):html.find("id=\"remoteMask\"")]
 for bad in ("ZCode", "zcode", "ClawBot", "OpenClaw", "openclaw", "WorkBuddy", "Codex"):
