@@ -25,7 +25,7 @@ sys.stdout, sys.stderr = _saved_stdout, _saved_stderr
 
 FAIL = []
 DOCS = os.path.join(BASE, "docs")
-DRAFT = os.path.join(DOCS, "dsh-port-design.md")
+DRAFT = os.path.join(DOCS, "architecture-v132.md")
 
 
 def check(cond, label):
@@ -86,8 +86,8 @@ def main():
     check(len(tools) == 2, "两次工具调用都上报")
     check(all(t.get("ok") for t in tools), "两次调用都判成功")
     joined = "\n".join(str(r.get("text")) for r in results)
-    check("dsh-port-design.md" in joined, "list_dir 结果里有 docs 的文件名")
-    check("DSH 架构设计" in joined, "read_file 真的读到了正文")
+    check("architecture-v132.md" in joined, "list_dir 结果里有 docs 的文件名")
+    check("DeepBuddy v1.3.2 架构说明" in joined, "read_file 真的读到了正文")
     check(not joined.lstrip().startswith("错误"), "没有把参数错怪到文件头上")
     check("_attachments" not in joined, "没有静默回落到工作区")
     check(ev(events, "final"), "任务正常 finish")
@@ -108,7 +108,7 @@ def main():
     check("invalid literal" not in first, "没有把 Python 异常丢给模型")
     check(results[0].get("truncated") is False, "参数错误不算截断")
     second = str(results[1].get("text")) if len(results) > 1 else ""
-    check("DSH 架构设计" in second, "第二步用正确参数读到了内容")
+    check("DeepBuddy v1.3.2 架构说明" in second, "第二步用正确参数读到了内容")
     check(ev(events, "final"), "改对后任务正常收尾")
     check(not ev(events, "error"), "全程没有 error 事件")
 

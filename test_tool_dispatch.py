@@ -27,7 +27,7 @@ from tool_registry import ToolRegistry  # noqa: E402
 
 FAIL = []
 DOCS = os.path.join(BASE, "docs")
-DRAFT = os.path.join(DOCS, "dsh-port-design.md")
+DRAFT = os.path.join(DOCS, "architecture-v132.md")
 
 
 def check(cond, label):
@@ -50,11 +50,11 @@ def main():
 
     print("A. 别名跑通（原来报错或走错目录的三种写法）")
     out = loop._dispatch("read_file", {"file_path": DRAFT})
-    check("DSH 架构设计" in out, "read_file + file_path 真读到了内容")
+    check("DeepBuddy v1.3.2 架构说明" in out, "read_file + file_path 真读到了内容")
     check(not out.startswith("错误"), "不再把参数错怪到文件头上")
 
     out = loop._dispatch("list_dir", {"dir": DOCS})
-    check("dsh-port-design.md" in out, "list_dir + dir 真列了 docs")
+    check("architecture-v132.md" in out, "list_dir + dir 真列了 docs")
     check("_attachments" not in out, "不再静默回落到工作区")
     check(DOCS in out, "返回的目标目录是对的")
 
@@ -84,7 +84,7 @@ def main():
 
     print("D. 原有行为不回归")
     out = loop._dispatch("list_dir", {"path": DOCS})
-    check("dsh-port-design.md" in out, "正名 path 照旧可用")
+    check("architecture-v132.md" in out, "正名 path 照旧可用")
     out = loop._dispatch("不存在的工具", {"x": 1})
     check("不存在工具" in out, "未知工具仍报不存在")
     out = loop._dispatch("run_python", {"script": "print(6*7)"})

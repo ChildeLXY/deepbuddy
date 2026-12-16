@@ -28,7 +28,7 @@ sys.stdout, sys.stderr = _saved_stdout, _saved_stderr
 
 FAIL = []
 DOCS = os.path.join(BASE, "docs")
-DRAFT = os.path.join(DOCS, "dsh-port-design.md")
+DRAFT = os.path.join(DOCS, "architecture-v132.md")
 
 
 def check(cond, label):
@@ -93,8 +93,8 @@ def main():
           "3 个工具都判成功")
     check(len(results) == 4, "3 条工具结果 + finish 回执")
     joined = "\n".join(str(r.get("text")) for r in results)
-    check("dsh-port-design.md" in joined, "list_dir 结果进历史")
-    check("DSH 架构设计" in joined, "read_file 真读到正文")
+    check("architecture-v132.md" in joined, "list_dir 结果进历史")
+    check("DeepBuddy v1.3.2 架构说明" in joined, "read_file 真读到正文")
     check(re.search(r"\b[0-9a-f]{40}\b", joined) is not None, "run_shell 真跑了 git")
     check(events(tid, "final"), "finish 收尾")
 
@@ -140,8 +140,8 @@ def main():
     tid = run(script)
     results = [str(r.get("text")) for r in events(tid, "result")]
     check("参数错误" in results[0], "坏参数的那条给参数错误")
-    check("dsh-port-design.md" in results[1], "同批的 list_dir 照常成功")
-    check("DSH 架构设计" in results[2], "同批的 read_file 照常成功")
+    check("architecture-v132.md" in results[1], "同批的 list_dir 照常成功")
+    check("DeepBuddy v1.3.2 架构说明" in results[2], "同批的 read_file 照常成功")
     check(events(tid, "final"), "整批之后任务正常收尾")
     check(not events(tid, "error"), "没有 error 事件")
 
@@ -185,7 +185,7 @@ def main():
     ])
     tid = run(script)
     res = [str(r.get("text")) for r in events(tid, "result")]
-    check("dsh-port-design.md" in res[0], "回退路径照样执行了工具")
+    check("architecture-v132.md" in res[0], "回退路径照样执行了工具")
     check(events(tid, "final"), "回退路径也能收尾")
     hist = script.requests[-1]["messages"]
     check(any(m.get("role") == "user" and "【工具 list_dir 的执行结果】" in str(m.get("content"))
