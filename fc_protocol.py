@@ -54,10 +54,10 @@ TOOL_DESC = {
             "带 context=2 会多给命中行前后各两行，通常看完就能直接改，不用再 read_file。"
             "大文件、日志、陌生代码库里找东西，第一步就用它定位，不要整文件翻页读。",
     "glob": "按文件名通配符查找文件（支持 ** 递归）。",
-    "swarm": "蜂群：把问题拆给 2–4 个只读参谋并行分析（方案/反方/风险/调研）。"
-             "参谋能自己用 list_dir/read_file/grep/glob 查资料，最后由汇总裁决给出"
-             "共识、冲突、建议与未验证项。适合决策、评审、方案对比；简单任务别用"
-             "（每个参谋都是一次额外模型调用）。参谋不写文件，动手仍靠你。",
+    "swarm": "蜂群：把复杂任务拆给 2–6 个并发子 Agent，每个子 Agent 有独立上下文和工具，"
+             "可以真正读写文件、跑 Python/命令验证并把改动落地；前端蜂群面板会展示每个"
+             "子 Agent 的详细步骤与改动文件，最后汇总裁决。用 mode=\"work\"（默认）执行子任务，"
+             "mode=\"advice\" 只做只读分析。适合 2+ 个互不依赖的子任务；有先后依赖时自己做。",
     "write_docx": "生成 Word 文档（.docx）。长文档先写骨架，再用 append_docx 分次补。",
     "append_docx": "往已存在的 .docx 尾部追加章节，不重写整个文档。",
     "run_python": "用本机 Python 执行代码，返回 stdout/stderr 与退出码。",
@@ -122,6 +122,9 @@ PARAM_DESC = {
     "pattern": "搜索用的正则或普通文本（正则写坏了会按纯文本匹配）",
     "glob": "只搜这些文件，如 *.py 或 *.js,*.ts",
     "max_results": "最多返回多少个结果",
+    "max_workers": "最多同时并发的子 Agent 数量（1–6）",
+    "mode": "work=真正执行子任务（默认）；advice=只读参谋分析",
+    "merge": "是否在子 Agent 完成后做汇总裁决",
     "ignore_case": "忽略大小写",
     "content": "要写入或追加的完整文本",
     "title": "文档标题",
@@ -244,18 +247,24 @@ def schema_of(tool):
             },
         }
     if tool == "swarm":
-        # 参谋要能分别指定名字和职责，不能压成字符串数组
+        # 子 Agent 要能分别指定名字、职责和只读/执行模式
         props["roles"] = {
             "type": "array",
-            "description": "2–4 个参谋，每个给 name（名字）和 focus（职责）",
+            "description": "2–6 个并发子 Agent，每个给 name（名字）和 focus（独立可执行的子任务）",
             "items": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "参谋名字，如 方案/反方/风险"},
-                    "focus": {"type": "string", "description": "这位参谋具体负责什么"},
+                    "name": {"type": "string", "description": "子 Agent 名字，如 前端/后端/验证"},
+                    "focus": {"type": "string", "description": "这位子 Agent 具体负责什么"},
+                    "mode": {"type": "string", "enum": ["work", "advice"],
+                             "description": "work=可读写执行；advice=只读参谋（可选，默认 work）"},
                 },
                 "required": ["name", "focus"],
             },
+        }
+        props["mode"] = {
+            "type": "string", "enum": ["work", "advice"],
+            "description": "整体模式：work=子 Agent 真正干活（默认）；advice=只读分析",
         }
     req = [name for name, p in params.items() if p["required"]]
     fn = {"name": tool,

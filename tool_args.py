@@ -134,15 +134,18 @@ SPECS = {
             "max_results": _p(["max_results", "limit", "max", "top"], TYPE_INT, False, 200),
         },
     },
-    # 蜂群：并行参谋，只读；主 Agent 汇总后自己动手
+    # 蜂群：并发子 Agent（可执行子任务；mode=advice 时可退回只读参谋）
     "swarm": {
-        "usage": '{"goal":"要不要把项目迁到新框架","roles":[{"name":"方案","focus":"给出最可行做法"},'
-                 '{"name":"反方","focus":"挑毛病"}],"context":"已知信息…","max_workers":3}',
+        "usage": '{"goal":"把官网首页改成 v1.3.1 并验证","mode":"work",'
+                 '"roles":[{"name":"页面","focus":"修改首页文案与版本号"},'
+                 '{"name":"验证","focus":"检查下载链接与页面一致性"}],'
+                 '"context":"已知信息…","max_workers":4}',
         "params": {
             "goal": _p(["goal", "task", "question", "objective"], TYPE_STR, True),
+            "mode": _p(["mode", "execution", "work_mode"], TYPE_STR, False, "work"),
             "roles": _p(["roles", "agents", "branches", "experts"], TYPE_LIST, False),
             "context": _p(["context", "background", "material", "info"], TYPE_STR, False, ""),
-            "max_workers": _p(["max_workers", "workers", "parallel", "n"], TYPE_INT, False, 3),
+            "max_workers": _p(["max_workers", "workers", "parallel", "n"], TYPE_INT, False, 0),
             "merge": _p(["merge", "synthesize", "judge"], TYPE_BOOL, False, True),
         },
     },

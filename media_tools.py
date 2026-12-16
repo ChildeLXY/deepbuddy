@@ -24,6 +24,7 @@ import time
 import uuid
 
 # ---------------------------------------------------------------- 基础工具
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 FONT_CN = r"C:\Windows\Fonts\msyh.ttc"
 FONT_CN_BOLD = r"C:\Windows\Fonts\msyhbd.ttc"
 FONT_FALLBACK = r"C:\Windows\Fonts\simhei.ttf"
@@ -413,7 +414,8 @@ def _probe_duration(path):
         if not exe:
             return 0.0
         r = subprocess.run([exe, "-hide_banner", "-i", path], capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", timeout=30)
+                           text=True, encoding="utf-8", errors="replace", timeout=30,
+                           creationflags=_NO_WINDOW)
         txt = (r.stderr or "") + (r.stdout or "")
         m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)", txt)
         if m:
@@ -730,7 +732,7 @@ def make_video(args, base_dir=None):
         cmd += [out]
 
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=900)
+                           errors="replace", timeout=900, creationflags=_NO_WINDOW)
         if r.returncode != 0 or not os.path.isfile(out):
             tail = ((r.stderr or "") + (r.stdout or ""))[-1200:]
             raise RuntimeError("ffmpeg 编码失败（exit %s）：%s" % (r.returncode, tail))
@@ -789,7 +791,8 @@ def text_to_speech(args, base_dir=None):
                 return "配音失败：要输出 %s 需要 ffmpeg。" % ext
             r = subprocess.run([ff, "-hide_banner", "-y", "-i", tmp, "-ar", "44100",
                                 "-ac", "1", out], capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=120)
+                               encoding="utf-8", errors="replace", timeout=120,
+                               creationflags=_NO_WINDOW)
             try:
                 os.remove(tmp)
             except Exception:
@@ -815,7 +818,7 @@ def _dreamina_exe():
 
 def _run_cli(exe, argv, timeout=180):
     r = subprocess.run([exe] + argv, capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=timeout)
+                       errors="replace", timeout=timeout, creationflags=_NO_WINDOW)
     txt = (r.stdout or "").strip()
     obj = _json_load(txt)
     if obj is None:

@@ -17,11 +17,14 @@ import time
 __all__ = ["is_repo", "repo_root", "create", "list_worktrees", "remove"]
 
 
+_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+
 def _git(args, cwd, timeout=60):
     try:
         p = subprocess.run(["git"] + list(args), cwd=cwd,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=timeout)
+                           timeout=timeout, creationflags=_NO_WINDOW)
         out = p.stdout.decode("utf-8", "replace").strip()
         err = p.stderr.decode("utf-8", "replace").strip()
         return p.returncode, out, err

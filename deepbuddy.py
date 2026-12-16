@@ -46,7 +46,7 @@ import browser_tools # Playwright 浏览器自动化（持久登录态）
 import computer_tools # 电脑键鼠接管（pyautogui）
 import loop_guard     # 死循环监控：重复动作 / 同结果 / 同错误 / 步数预算
 import workspace_monitor  # 工作区监控 Agent：文件变化 → 执行图谱节点
-import swarm              # 蜂群 v1：并行参谋（只读）
+import swarm              # 蜂群 v3：并发子 Agent（可执行子任务 + 汇总）
 import apply_patch        # 补丁式多文件编辑（参考 openai/codex 的补丁格式）
 import project_doc        # 项目说明分层加载（DEEPBUDDY.md / AGENTS.md / CLAUDE.md）
 import execpolicy         # 命令前缀规则（破甲模式下只记录不拦）
@@ -347,12 +347,13 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
 - grep        {"pattern":"def run_task","path":"目录","glob":"*.py","max_results":50}
               按内容搜索，返回「文件:行号: 命中行」；glob 可限定文件类型，支持逗号分隔。
 - glob        {"pattern":"**/*.py","path":"目录"}   按文件名找文件（支持 ** 递归，按时间倒序）
-- swarm       {"goal":"要解决的问题","roles":[{"name":"方案","focus":"给出最可行做法"},
-               {"name":"反方","focus":"挑毛病"}],"context":"可选已知信息","max_workers":3}
-              蜂群：2–4 个只读参谋并行分析，参谋会自己用 list_dir/read_file/grep/glob 查资料，
-              最后由「汇总裁决」给出共识、冲突、建议和未验证项，你再决定怎么动手。
-              适合选型/架构评审/方案对比/风险清单；单点查询和要动手改文件的任务不要用，
-              每个参谋都是一次额外调用。参谋不写文件，改代码仍由你来做。
+- swarm       {"goal":"总目标","mode":"work","roles":[{"name":"子Agent A","focus":"独立子任务 A"},
+               {"name":"子Agent B","focus":"独立子任务 B"}],"context":"可选已知信息","max_workers":4}
+              蜂群：把任务拆给 2–6 个并发子 Agent，每个子 Agent 有独立上下文，可自行读写文件、
+              跑代码验证并回报改动文件；面板会展示每个子 Agent 的详细执行步骤。
+              mode="work"（默认）让子 Agent 真正执行；mode="advice" 只做只读分析。
+              适合可拆成 2+ 个互不依赖子任务的复杂任务（如一边写代码一边查资料/验证），
+              子任务有先后依赖时不要用，直接自己按顺序做。子 Agent 不要改同一个文件。
 - write_docx  {"path":"文件.docx","title":"标题","sections":[{"heading":"章标题","paras":["段落",…],"bullets":["要点",…]}]}
               生成 Word 文档（.docx）。简单文档可只传 {"path":…,"title":…,"paras":["段落",…]}；
               也可以传 {"content":"整段纯文本"}（按空行分段）。
@@ -3285,6 +3286,60 @@ def _run(cmd_args, cwd, timeout=120, shell=False):
     return text[:6000] if text else "（执行成功，无输出）"
 
 
+def _python_for_tools():
+    """返回执行 run_python 用的真实 Python 解释器。
+
+    关键：PyInstaller 冻结后 sys.executable 是 DeepBuddy.exe 本身，拿它去跑
+    `DeepBuddy.exe tmp.py` 会重新启动整个应用，任务执行中不断弹出新的
+    「DeepBuddy · 本地 AI 工作台」窗口。打包版必须改找外部 Python。
+    """
+    if not getattr(sys, "frozen", False):
+        return sys.executable
+    cfg = {}
+    try:
+        cfg = _load_cfg() or {}
+    except Exception:
+        pass
+    cands = []
+    for key in ("python_exe", "run_python_exe"):
+        v = str(cfg.get(key) or "").strip().strip('"')
+        if v:
+            cands.append(v)
+    env_py = str(os.environ.get("DEEPBUDDY_PYTHON") or "").strip().strip('"')
+    if env_py:
+        cands.append(env_py)
+    exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+    cands += [
+        os.path.join(exe_dir, "python.exe"),
+        os.path.join(exe_dir, "python", "python.exe"),
+        os.path.join(exe_dir, "runtime", "python.exe"),
+        os.path.join(exe_dir, "venv", "Scripts", "python.exe"),
+        os.path.join(exe_dir, "Scripts", "python.exe"),
+        os.path.join(os.path.dirname(exe_dir), "python", "python.exe"),
+        r"D:\本地部署大肥鱼环境\venv312\Scripts\python.exe",
+        r"D:\本地部署大肥鱼环境\python312\python.exe",
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Python", "bin", "python.exe"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Python",
+                     "pythoncore-3.14-64", "python.exe"),
+    ]
+    for p in (shutil.which("python"), shutil.which("python3")):
+        if p and "windowsapps" not in p.lower():
+            cands.insert(0, p)
+    for cand in cands:
+        if not cand:
+            continue
+        try:
+            if not os.path.isfile(cand):
+                continue
+            # 绝不能再落到 DeepBuddy.exe 自己（又会弹出一个工作台）
+            if os.path.basename(cand).lower() in ("deepbuddy.exe",):
+                continue
+            return os.path.abspath(cand)
+        except Exception:
+            continue
+    return ""
+
+
 def tool_run_python(args):
     code = str(args.get("code") or "")
     if not code.strip():
@@ -3292,6 +3347,11 @@ def tool_run_python(args):
     g = cmd_guard.analyze_code(code, "python")
     if g["level"] == "danger":
         return "已被安全策略拦截：" + _guard_reason(g["level"], g["reasons"])
+    py = _python_for_tools()
+    if not py:
+        return ("未找到可用的外部 Python 解释器，已阻止用 DeepBuddy.exe 自身重跑脚本"
+                "（那会弹出新的工作台窗口）。请在 config.json 里配置 "
+                "\"python_exe\": \"C:\\\\路径\\\\python.exe\"，或安装 Python 后重试。")
     tmp = _py_temp_path()
     try:
         os.makedirs(os.path.dirname(tmp), exist_ok=True)
@@ -3300,7 +3360,7 @@ def tool_run_python(args):
     except Exception as e:
         return "临时文件写入失败：%s" % e
     try:
-        return _run([sys.executable, tmp], WORK_DIR, timeout=180)
+        return _run([py, tmp], WORK_DIR, timeout=180)
     finally:
         try:
             os.remove(tmp)       # 跑完就删，工作区不留垃圾
@@ -3971,53 +4031,142 @@ def tool_computer_clipboard(args):
     return computer_tools.tool_computer_clipboard(args, WORK_DIR)
 
 
-# ---------------- 蜂群（并行参谋） ----------------
+# ---------------- 蜂群（并发子 Agent） ----------------
+_SWARM_PATH_LOCKS = {}
+_SWARM_PATH_LOCKS_GUARD = threading.Lock()
+
+
 def _swarm_chat(messages, model, cancel, timeout, tools=None):
-    # 参谋只做分析，不需要拉满思考：low 明显更快、更省，结论质量够用
+    # 子 Agent 默认 low 思考，速度和成本更稳；正文仍给足 1600 token
     resp = chat(messages=messages, model=model or _LAST_MODEL, think=False,
-                num_predict=1200, timeout=timeout, cancel=cancel,
+                num_predict=1600, timeout=timeout, cancel=cancel,
                 tools=tools, reasoning="low")
     return resp or {}
 
 
+def _swarm_write_lock(name, args):
+    """同一个文件/补丁的并发写入串行化；不同文件允许真正并行。"""
+    if name not in swarm.WRITE_TOOLS:
+        return None
+    if name == "apply_patch":
+        key = "__apply_patch__"
+    else:
+        key = os.path.normcase(_abs((args or {}).get("path") or ""))
+    with _SWARM_PATH_LOCKS_GUARD:
+        lk = _SWARM_PATH_LOCKS.get(key)
+        if lk is None:
+            lk = threading.RLock()
+            _SWARM_PATH_LOCKS[key] = lk
+        return lk
+
+
 def _swarm_tool(name, args):
-    """参谋的只读工具执行器：不走 _exec_tool，不污染主任务时间线。"""
+    """子 Agent 的工具执行器：支持读写文件与静默运行验证，不污染主任务时间线。"""
     if name not in swarm.ALLOWED_TOOLS:
-        return "参谋只能用 list_dir / read_file / grep / glob。"
+        return "子 Agent 只能用：%s。" % " / ".join(swarm.ALLOWED_TOOLS)
     args, err = tool_args.normalize(name, args or {})
     if err:
         return err
-    return str(TOOLS[name](args))
+    if name == "run_shell":
+        cmd = str(args.get("command") or "")
+        if (_bare_start(cmd) or _URL_START.match(cmd)
+                or _GUI_CMD.match(cmd)):
+            return ("已拦截：子 Agent 默认静默运行，不能打开窗口/文件夹/程序/浏览器；"
+                    "需要验证就用无窗口命令或 run_python。")
+        args.pop("allow_gui", None)
+        args.pop("gui", None)
+    lk = _swarm_write_lock(name, args)
+    try:
+        if lk is not None:
+            with lk:
+                return str(TOOLS[name](args))
+        return str(TOOLS[name](args))
+    except Exception as e:
+        return "工具执行失败：%s" % e
 
 
 def tool_swarm(args):
-    """把任务拆给 2–4 个只读参谋并行分析，可自行查文件，最后汇总裁决。"""
+    """把任务拆给 2–6 个并发子 Agent 执行，可读可写可运行，最后汇总裁决。"""
     args = args or {}
     goal = str(args.get("goal") or "").strip()
     if not goal:
-        return "错误：swarm 需要 goal（要说清楚这次要解决的问题）。"
-    roles = swarm._norm_roles(args.get("roles") or [])
-    if not roles:
-        roles = [{"name": "方案", "focus": "给出最可行的做法"},
-                 {"name": "反方", "focus": "挑毛病，指出最可能失败的地方"},
-                 {"name": "风险", "focus": "列出风险、成本与前置条件"}]
+        return "错误：swarm 需要 goal（要说清楚总目标）。"
     tid = _current_tid()
     t = TASKS.get(tid) or {}
+    task_mode = str(t.get("mode") or "agent").lower()
+    mode_arg = str(args.get("mode") or args.get("execution") or "").strip().lower()
+    if mode_arg in ("advice", "advise", "readonly", "read", "ro", "参谋", "分析"):
+        mode = "advice"
+    elif mode_arg in ("work", "execute", "exec", "delegate", "worker", "执行"):
+        mode = "work"
+    else:
+        mode = "work"
+    # Ask / Plan 模式必须只读；Agent / Long 才允许子 Agent 真正动手
+    if task_mode in ("ask", "plan"):
+        mode = "advice"
+
+    roles = swarm._norm_roles(args.get("roles") or [])
+    if not roles:
+        src = ([{"name": "方案", "focus": "给出最可行的做法", "mode": "advice"},
+                {"name": "反方", "focus": "挑毛病，指出最可能失败的地方", "mode": "advice"},
+                {"name": "风险", "focus": "列出风险、成本与前置条件", "mode": "advice"}]
+               if mode == "advice" else
+               [{"name": "执行", "focus": "完成核心落地步骤"},
+                {"name": "验证", "focus": "并行检查实现并运行验证"},
+                {"name": "风险", "focus": "检查遗漏、风险与前置条件"}])
+        roles = swarm._norm_roles(src)
+    for r in roles:
+        if mode == "advice":
+            r["mode"] = "advice"
+        elif r.get("mode") != "advice":
+            r["mode"] = "work"
+
     context = str(args.get("context") or "").strip()[:swarm.MAX_CONTEXT]
-    schema = [fc.schema_of(n) for n in swarm.ALLOWED_TOOLS if fc.schema_of(n)]
-    _emit(tid, "swarm", roles=[{"name": r["name"], "focus": r["focus"]} for r in roles],
-          goal=goal[:300])
+    schema = [fc.schema_of(n) for n in swarm.WORKER_TOOLS if fc.schema_of(n)]
+    try:
+        mw = int(args.get("max_workers") or 0)
+    except Exception:
+        mw = 0
+    if mw <= 0:
+        mw = min(swarm.MAX_WORKERS, len(roles))
+    mw = max(1, min(mw, swarm.MAX_WORKERS, len(roles)))
+    merge = bool(args.get("merge", True))
+
+    _emit(tid, "swarm",
+          roles=[{"id": r["id"], "name": r["name"], "focus": r["focus"],
+                  "icon": r["icon"], "mode": r["mode"]} for r in roles],
+          goal=goal[:300], mode=mode, max_workers=mw, merge=merge)
+
+    def _swarm_event(ev):
+        ev = dict(ev or {})
+        kind = ev.pop("kind", None)
+        if not kind:
+            return
+        try:
+            _emit(tid, kind, **ev)
+        except Exception:
+            pass
+
     items, wall, merged, msec = swarm.run(
         goal, roles, context, _swarm_chat, _LAST_MODEL, cancel=t.get("cancel"),
-        max_workers=args.get("max_workers") or 3, tool_fn=_swarm_tool,
-        schema=schema, root=WORK_DIR, merge=bool(args.get("merge", True)))
-    _emit(tid, "swarm_result", seconds=wall,
-          items=[{"name": x["name"], "ok": x["ok"], "secs": x["secs"],
+        max_workers=mw, tool_fn=_swarm_tool, schema=schema,
+        root=WORK_DIR, merge=merge, mode=mode, event_fn=_swarm_event)
+
+    _emit(tid, "swarm_result", seconds=wall, mode=mode, max_workers=mw,
+          items=[{"id": x.get("id"), "name": x["name"], "focus": x.get("focus", ""),
+                  "icon": x.get("icon", "general"), "mode": x.get("mode", mode),
+                  "ok": x["ok"], "secs": x["secs"],
+                  "start_offset": x.get("start_offset", 0),
+                  "end_offset": x.get("end_offset", x.get("secs", 0)),
                   "tool_calls": x.get("tool_calls", 0),
-                  "tools": (x.get("tools") or [])[:8],
-                  "text": x["text"][:1500]} for x in items])
+                  "model_rounds": x.get("model_rounds", 0),
+                  "changed_files": (x.get("changed_files") or [])[:30],
+                  "tools": (x.get("tools") or [])[:20],
+                  "steps": (x.get("steps") or [])[:30],
+                  "error": x.get("error", ""),
+                  "text": x["text"][:3000]} for x in items])
     if merged:
-        _emit(tid, "swarm_merge", seconds=msec, text=merged[:1500])
+        _emit(tid, "swarm_merge", seconds=msec, text=merged[:2000])
     return swarm.render(items, wall, merged, msec)
 
 
@@ -6850,6 +6999,13 @@ class Api:
     def bot_state(self):
         try:
             return _bot_channel().state()
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def machine_bind_info(self):
+        """本机主板序列号绑定的二维码与绑定状态（每个主板一个固定码）。"""
+        try:
+            return _bot_channel().machine_state()
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
