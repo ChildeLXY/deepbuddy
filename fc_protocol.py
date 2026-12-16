@@ -54,10 +54,11 @@ TOOL_DESC = {
             "带 context=2 会多给命中行前后各两行，通常看完就能直接改，不用再 read_file。"
             "大文件、日志、陌生代码库里找东西，第一步就用它定位，不要整文件翻页读。",
     "glob": "按文件名通配符查找文件（支持 ** 递归）。",
-    "swarm": "蜂群：把复杂任务拆给 2–6 个并发子 Agent，每个子 Agent 有独立上下文和工具，"
-             "可以真正读写文件、跑 Python/命令验证并把改动落地；前端蜂群面板会展示每个"
-             "子 Agent 的详细步骤与改动文件，最后汇总裁决。用 mode=\"work\"（默认）执行子任务，"
-             "mode=\"advice\" 只做只读分析。适合 2+ 个互不依赖的子任务；有先后依赖时自己做。",
+    "swarm": "蜂群 v4：把复杂任务拆给 2–6 个子 Agent，未给 roles 时会先自动规划带依赖的子任务。"
+             "子 Agent 有独立上下文和工具，可读写文件、跑验证并落地改动；按 depends_on 分成"
+             "拓扑波次并发执行（下游会收到上游结果）。结束后质量审计 Agent 只读核对证据，"
+             "再 Markdown 汇总裁决。mode=\"work\" 执行，mode=\"advice\" 只读分析；verify 默认 true。"
+             "适合可拆成 2+ 个子任务的复杂工作，即使有先后依赖也能用 depends_on 表达。",
     "write_docx": "生成 Word 文档（.docx）。长文档先写骨架，再用 append_docx 分次补。",
     "append_docx": "往已存在的 .docx 尾部追加章节，不重写整个文档。",
     "run_python": "用本机 Python 执行代码，返回 stdout/stderr 与退出码。",
@@ -250,17 +251,21 @@ def schema_of(tool):
             },
         }
     if tool == "swarm":
-        # 子 Agent 要能分别指定名字、职责和只读/执行模式
+        # 子 Agent 要能分别指定名字、职责、只读/执行模式与依赖（DAG 波次）
         props["roles"] = {
             "type": "array",
-            "description": "2–6 个并发子 Agent，每个给 name（名字）和 focus（独立可执行的子任务）",
+            "description": "2–6 个子 Agent；给 name（名字）、focus（子任务）、depends_on（上游子 Agent 名字，可空）",
             "items": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "子 Agent 名字，如 前端/后端/验证"},
+                    "name": {"type": "string", "description": "子 Agent 名字，如 执行/验证/审查"},
                     "focus": {"type": "string", "description": "这位子 Agent 具体负责什么"},
                     "mode": {"type": "string", "enum": ["work", "advice"],
                              "description": "work=可读写执行；advice=只读参谋（可选，默认 work）"},
+                    "icon": {"type": "string",
+                             "description": "code/search/review/risk/write/data/plan/general"},
+                    "depends_on": {"type": "array", "items": {"type": "string"},
+                                   "description": "依赖的上游子 Agent 名字；为空则第一波并发执行"},
                 },
                 "required": ["name", "focus"],
             },
@@ -268,6 +273,10 @@ def schema_of(tool):
         props["mode"] = {
             "type": "string", "enum": ["work", "advice"],
             "description": "整体模式：work=子 Agent 真正干活（默认）；advice=只读分析",
+        }
+        props["verify"] = {
+            "type": "boolean",
+            "description": "是否在子 Agent 结束后运行只读质量审计 Agent（默认 true）",
         }
     req = [name for name, p in params.items() if p["required"]]
     fn = {"name": tool,

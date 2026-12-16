@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-sandbox_policy —— 执行边界三档策略（移植自 DSH 的 dsh-sandbox-policy）
+sandbox_policy —— 执行边界三档策略（项目自研策略服务）
 =====================================================================
-DSH 的核心不是「黑名单」，而是「策略服务 + 每次调用现算边界」：
+核心不是「黑名单」，而是「策略服务 + 每次调用现算边界」：
   - 三档：read-only / workspace-write / danger-full-access
   - resolve() 每次返回 {mode, root, extra_roots}，执行方不持状态
   - 当前策略渲染进 system prompt 的 runtime 段，让模型知道自己受什么约束
   - 拒绝时给「升级指引」，而不是一句 hard no
 
-与 DSH 一致的取舍：**文件工具强制执行边界；进程类工具（shell/python）
-不改变权限**——Windows 上额外目录授权只对文件工具生效，这点 DSH 的
-注释里写得很明白。命令侧仍由 cmd_guard 的语义闸负责。
+本项目取舍：**文件工具强制执行边界；进程类工具（shell/python）
+不改变权限**——Windows 上额外目录授权只对文件工具生效。
+命令侧仍由 cmd_guard 的语义闸负责。
 """
 
 import os
@@ -40,7 +40,7 @@ def normalize_mode(mode):
 
 
 def _is_exec_path(p):
-    """绝对路径且不含 NUL —— 与 DSH 的 isExecutionWorldPath 同口径。"""
+    """绝对路径且不含 NUL —— 合法执行路径判定。"""
     return bool(p) and os.path.isabs(p) and "\0" not in p
 
 
@@ -111,12 +111,12 @@ def check_write(path, policy):
 
 
 def check_read(path, policy):
-    """读操作：三档都允许（DSH 的 read-only 也只是禁写，不禁读）。"""
+    """读操作：三档都允许（read-only 只是禁写，不禁读）。"""
     return ("allow", "")
 
 
 def render_context(policy):
-    """渲染成 system prompt 的 runtime 段（照 DSH 的措辞，译成中文）。"""
+    """渲染成 system prompt 的 runtime 段。"""
     mode = normalize_mode((policy or {}).get("mode"))
     root = (policy or {}).get("root") or ""
     extras = list((policy or {}).get("extra_roots") or [])

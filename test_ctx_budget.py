@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-上下文预算层单元测试（对应 DSH 的 tool-pairing / pruner / token-meter）
+上下文预算层单元测试（tool-pairing / pruner / token-meter / ContextManager）
 ====================================================================
 直接运行：python test_ctx_budget.py
 不依赖模型、不依赖 GUI，纯函数。

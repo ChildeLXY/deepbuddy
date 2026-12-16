@@ -136,10 +136,10 @@ SPECS = {
     },
     # 蜂群：并发子 Agent（可执行子任务；mode=advice 时可退回只读参谋）
     "swarm": {
-        "usage": '{"goal":"把官网首页改成 v1.3.1 并验证","mode":"work",'
-                 '"roles":[{"name":"页面","focus":"修改首页文案与版本号"},'
-                 '{"name":"验证","focus":"检查下载链接与页面一致性"}],'
-                 '"context":"已知信息…","max_workers":4}',
+        "usage": '{"goal":"把官网首页改成 v1.3.2 并验证","mode":"work",'
+                 '"roles":[{"name":"执行","focus":"修改页面并验证","icon":"code"},'
+                 '{"name":"审查","focus":"核对改动与遗漏","depends_on":["执行"]}],'
+                 '"context":"已知信息…","verify":true,"max_workers":4}',
         "params": {
             "goal": _p(["goal", "task", "question", "objective"], TYPE_STR, True),
             "mode": _p(["mode", "execution", "work_mode"], TYPE_STR, False, "work"),
@@ -147,6 +147,7 @@ SPECS = {
             "context": _p(["context", "background", "material", "info"], TYPE_STR, False, ""),
             "max_workers": _p(["max_workers", "workers", "parallel", "n"], TYPE_INT, False, 0),
             "merge": _p(["merge", "synthesize", "judge"], TYPE_BOOL, False, True),
+            "verify": _p(["verify", "audit", "review"], TYPE_BOOL, False, True),
         },
     },
     # 跨文件字面替换：批量改名/换接口一次改完，省掉「逐文件 read_file + edit_file」

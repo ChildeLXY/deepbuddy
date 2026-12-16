@@ -1,29 +1,25 @@
 # -*- coding: utf-8 -*-
-"""swarm.py —— 蜂群 v3：并发子 Agent + 可追踪执行 + 汇总裁决
+"""swarm.py —— 蜂群 v4：规划 / DAG 波次 / 质量审计 / 综合裁决
 ================================================================
-v2 的蜂群只有「只读参谋」，只能查资料、给建议。
-v3 把它升级成真正的并发子 Agent：
+在 v3 并发子 Agent 基础上补齐完整自研编排闭环：
 
     主 Agent
       └─ swarm（一次工具调用）
-           ├─ 子 Agent A（独立上下文，可读/写/跑代码）
-           ├─ 子 Agent B（同一时间并行执行）
-           ├─ 子 Agent C
-           └─ 汇总裁决（综合结果，输出共识/冲突/建议/未验证项）
-
-每个子 Agent 可以做：
-- 所有只读查资料工具（list_dir / read_file / grep / glob）
-- 落地写文件（write_file / append_file / edit_file / apply_patch）
-- 运行验证（run_python / run_shell，默认静默、禁止弹窗）
-也可以按需切成只读参谋（mode="advice"）。
+           ├─ 规划器（roles 未提供时自动拆解，带依赖关系 depends_on）
+           ├─ 波次 1：无依赖的子 Agent 并行执行
+           ├─ 波次 2：依赖上游结果的子 Agent，拿到上游摘要后继续
+           ├─ 质量审计 Agent（只读核对文件/证据，找出冲突与未验证项）
+           └─ 汇总裁决（综合结果 + 审计意见，Markdown 输出）
 
 边界：
-- 每个子 Agent 独立消息历史，互相看不见，避免互相带偏。
+- 每个子 Agent 独立消息历史，避免互相带偏；只把上游依赖结果交接给下游。
 - 工具结果单条截断 3000 字符，防止一个子 Agent 把上下文吃满。
 - 写入同一路径时通过外部 path lock 串行，避免并发覆盖。
-- 全程通过 event_fn 推送细粒度事件，前端蜂群面板可逐个展开查看。
+- 全程通过 event_fn 推送细粒度事件，前端蜂群面板与执行图谱可逐层展开。
 """
 import concurrent.futures
+import json
+import re
 import time
 
 import fc_protocol as fc
@@ -31,6 +27,7 @@ import fc_protocol as fc
 MAX_WORKERS = 6
 MAX_TOOL_CALLS = 10          # work 子 Agent 的工具调用上限
 MAX_ADVISOR_CALLS = 6        # advice 子 Agent 的只读调用上限
+MAX_AUDITOR_CALLS = 4        # 质量审计 Agent 的只读核对上限
 MAX_CONTEXT = 6000
 TOOL_RESULT_CAP = 3000
 
@@ -71,29 +68,62 @@ SYS_WORKER = ("你是 DeepBuddy 蜂群中的一名并发子 Agent「%s」。\n"
               "- 写文件：write_file / append_file / edit_file / apply_patch\n"
               "- 运行验证：run_python / run_shell（静默执行，不能弹窗）\n"
               "最多 %d 次工具调用。\n\n"
-              "并发工作规则：\n"
-              "1. 你和其他子 Agent 同时工作；只改你负责的文件/目录，不要覆盖别人正在写的文件。\n"
-              "2. 不要启动可见窗口、浏览器、桌面程序；不要用 explorer / start；"
+              "自主执行纪律：\n"
+              "1. 先快速侦察（读关键文件/目录），再动手，最后自检；能并行读取时一次多取几处。\n"
+              "2. 如果上游子任务结果已给出，直接衔接，不要重复它已经做过的工作。\n"
+              "3. 你和其他子 Agent 同时工作；只改你负责的文件/目录，不要覆盖别人正在写的文件。\n"
+              "4. 不要启动可见窗口、浏览器、桌面程序；不要用 explorer / start；"
               "不要调用 swarm 递归派生子 Agent。\n"
-              "3. 能落盘就直接落盘，能验证就运行验证，不要只停留在建议。\n"
-              "4. 遇到无法完成的前置条件，明确写出来，不要假装已经完成。\n\n"
+              "5. 工具失败先诊断原因再换方案，不要原样重试；能落盘就落盘，能验证就运行验证。\n"
+              "6. 遇到无法完成的前置条件，明确写出来，不要假装已经完成。\n\n"
               "已知上下文（可能不完整，可自行补充）：\n%s\n\n"
               "输出要求（400–700 字，分点）：\n"
               "1. 完成内容\n"
               "2. 改动文件（逐个列路径）\n"
-              "3. 验证结果\n"
-              "4. 遗留问题/风险")
+              "3. 验证结果（真实运行了什么、结果如何）\n"
+              "4. 遗留问题/风险\n"
+              "最后单独一行「置信度：高/中/低」。")
+
+SYS_AUDITOR = ("你是 DeepBuddy 蜂群的质量审计 Agent「%s」。\n"
+               "总目标：%s\n"
+               "审计重点：%s\n"
+               "工作区根目录：%s\n\n"
+               "你是只读审计员，可以用 list_dir / read_file / grep / glob 核对真实文件，"
+               "最多调用 %d 次。不要修改文件、不要执行命令、不要编造。\n"
+               "只检查关键证据：子 Agent 声称改动的文件是否真的存在/包含对应内容，"
+               "验证结果是否可信，是否有互相矛盾的结论。\n\n"
+               "已知信息（含子 Agent 结果）：\n%s\n\n"
+               "输出要求（300–500 字，分点）：\n"
+               "1. 核对结论：哪些有证据、哪些只是声称\n"
+               "2. 冲突与遗漏：子任务之间的矛盾或风险\n"
+               "3. 采信建议与下一步\n"
+               "最后单独一行「置信度：高/中/低」。")
+
+PLAN_PROMPT = ("你是 DeepBuddy 蜂群的规划器（Planner）。把用户目标拆成 2–%d 个互补的子 Agent，"
+               "先规划再并发执行：\n"
+               "- 每个子任务职责单一、边界清楚、可独立验证；\n"
+               "- 能并行的任务 depends_on 留空；必须等上游结果的任务用 depends_on 填上游子 Agent 名字；\n"
+               "- 至少包含一个执行/落地角色；涉及改动时尽量包含验证角色；\n"
+               "- icon 只能从 code/search/review/risk/write/data/plan/general 里选。\n\n"
+               "只输出一个 JSON 数组，不要解释、不要代码块。格式：\n"
+               '[{"name":"执行","focus":"具体要做什么、产出什么","icon":"code",'
+               '"mode":"work","depends_on":[]},'
+               '{"name":"验证","focus":"独立检查什么并运行验证","icon":"review",'
+               '"mode":"work","depends_on":["执行"]}]\n\n'
+               "总目标：%s\n"
+               "模式：%s\n"
+               "已知上下文（可能不完整）：\n%s")
 
 
 def _guess_icon(name, focus):
     text = (str(name or "") + " " + str(focus or "")).lower()
+    if any(k in text for k in ("反方", "评审", "挑毛病", "审查", "核对", "验证", "review", "审计")):
+        return "review"
     if any(k in text for k in ("代码", "开发", "实现", "脚本", "程序", "python", "前端",
                                "后端", "测试", "修复", "重构", "code", "dev")):
         return "code"
     if any(k in text for k in ("调研", "搜索", "查找", "资料", "检索", "研究", "search")):
         return "search"
-    if any(k in text for k in ("反方", "评审", "挑毛病", "审查", "核对", "验证", "review")):
-        return "review"
     if any(k in text for k in ("风险", "安全", "成本", "合规", "risk")):
         return "risk"
     if any(k in text for k in ("写作", "文档", "文案", "报告", "文章", "write")):
@@ -110,10 +140,16 @@ def _norm_roles(roles):
     for i, r in enumerate(roles or []):
         if isinstance(r, str):
             name, focus, mode = r.strip(), r.strip(), ""
+            raw_deps = []
         elif isinstance(r, dict):
             name = str(r.get("name") or r.get("role") or ("子Agent%d" % (i + 1))).strip()
             focus = str(r.get("focus") or r.get("task") or r.get("goal") or name).strip()
             mode = str(r.get("mode") or "").strip().lower()
+            raw_deps = r.get("depends_on") or r.get("deps") or r.get("after") or []
+            if isinstance(raw_deps, str):
+                raw_deps = [raw_deps]
+            elif not isinstance(raw_deps, (list, tuple)):
+                raw_deps = []
         else:
             continue
         if not name:
@@ -127,10 +163,82 @@ def _norm_roles(roles):
             "icon": str(r.get("icon") if isinstance(r, dict) and r.get("icon") else
                         _guess_icon(name, focus)),
             "mode": "advice" if mode in ("advice", "advise", "readonly", "read", "ro") else "work",
+            "_deps_raw": [str(x).strip() for x in raw_deps if str(x).strip()],
         })
         if len(out) >= MAX_WORKERS:
             break
+    # 第二轮把 depends_on 的名字/ID 解析成稳定的 a1..aN；未知依赖忽略
+    by_name = {r["name"]: r["id"] for r in out}
+    by_id = {r["id"]: r["id"] for r in out}
+    for r in out:
+        deps = []
+        for d in r.pop("_deps_raw", []):
+            did = by_id.get(d) or by_name.get(d)
+            if did and did != r["id"] and did not in deps:
+                deps.append(did)
+        r["depends_on"] = deps
     return out
+
+
+def plan_levels(roles):
+    """把带 depends_on 的角色排成拓扑波次；有环时按最少未满足依赖破环。"""
+    roles = list(roles or [])
+    by_id = {r["id"]: r for r in roles}
+    deps = {r["id"]: [d for d in (r.get("depends_on") or [])
+                      if d in by_id and d != r["id"]] for r in roles}
+    done, left, waves = set(), list(roles), []
+    while left:
+        ready = [r for r in left if all(d in done for d in deps[r["id"]])]
+        if not ready:
+            # 依赖成环：选未满足依赖最少的一个先启动，并忽略其阻塞依赖
+            first = min(left, key=lambda r: (sum(1 for d in deps[r["id"]] if d not in done),
+                                             r.get("index", 99)))
+            deps[first["id"]] = []
+            ready = [first]
+        waves.append(ready)
+        for r in ready:
+            done.add(r["id"])
+        left = [r for r in left if r["id"] not in done]
+    return waves
+
+
+def _parse_plan(text):
+    """从规划器输出里容错提取 JSON 数组并归一为 roles。"""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    cand = raw
+    m = re.search(r"```(?:json)?\s*(.*?)```", raw, re.S)
+    if m:
+        cand = m.group(1).strip()
+    start, end = cand.find("["), cand.rfind("]")
+    if start >= 0 and end > start:
+        cand = cand[start:end + 1]
+    try:
+        data = json.loads(cand)
+    except Exception:
+        return None
+    if isinstance(data, dict):
+        data = data.get("roles") or data.get("agents") or []
+    if not isinstance(data, list):
+        return None
+    roles = _norm_roles([x for x in data if isinstance(x, (dict, str))])
+    return roles if len(roles) >= 2 else None
+
+
+def plan_roles(goal, context, chat_fn, model, cancel=None, timeout=60,
+               mode="work", max_workers=MAX_WORKERS, root=""):
+    """可选的 LLM 规划阶段：根据目标自动拆解带依赖的子 Agent。失败返回 None。"""
+    prompt = PLAN_PROMPT % (max(2, min(int(max_workers or MAX_WORKERS), MAX_WORKERS)),
+                            str(goal or "")[:600], str(mode or "work"),
+                            str(context or "（无）")[:2500])
+    try:
+        resp = chat_fn([{"role": "system", "content": prompt},
+                        {"role": "user", "content": "请输出规划 JSON 数组。"}],
+                       model, cancel, timeout, tools=None)
+        return _parse_plan(str((resp or {}).get("content") or ""))
+    except Exception:
+        return None
 
 
 def _brief_args(args, cap=120):
@@ -179,7 +287,6 @@ def _changed_path(name, args, result):
         return []
     args = args if isinstance(args, dict) else {}
     if name == "apply_patch":
-        import re
         patch = str(args.get("patch") or "")
         paths = re.findall(r"\*\*\* (?:Add|Update|Delete|Move to) File:\s*([^\r\n]+)", patch)
         return [p.strip() for p in paths if p.strip()][:12]
@@ -192,6 +299,11 @@ def _norm_path(p):
     while "//" in s:
         s = s.replace("//", "/")
     return s
+
+
+def _confidence_of(text):
+    m = re.search(r"置信度\s*[:：]\s*(高|中|低)", str(text or ""))
+    return {"高": "high", "中": "medium", "低": "low"}.get(m.group(1), "") if m else ""
 
 
 def _schema_for_allowed(schema, allowed):
@@ -220,10 +332,15 @@ def _one(role, goal, context, chat_fn, model, cancel, timeout,
          emit=None, t0=None, role_id="a1"):
     t0_global = t0 if t0 is not None else time.time()
     started = time.time()
-    read_only = (mode == "advice") or (role.get("mode") == "advice")
+    is_auditor = bool(role.get("auditor"))
+    read_only = is_auditor or (mode == "advice") or (role.get("mode") == "advice")
     allowed = ADVISOR_TOOLS if read_only else WORKER_TOOLS
-    max_calls = MAX_ADVISOR_CALLS if read_only else MAX_TOOL_CALLS
-    sys_tpl = SYS_ADVISOR if read_only else SYS_WORKER
+    if is_auditor:
+        max_calls = MAX_AUDITOR_CALLS
+        sys_tpl = SYS_AUDITOR
+    else:
+        max_calls = MAX_ADVISOR_CALLS if read_only else MAX_TOOL_CALLS
+        sys_tpl = SYS_WORKER if not read_only else SYS_ADVISOR
     prompt = sys_tpl % (role["name"], goal[:600], role["focus"],
                         root or "（未指定）", max_calls, context[:MAX_CONTEXT])
     msgs = [
@@ -382,6 +499,10 @@ def _finish_item(role, t0_global, started, ok, text, trace, steps,
         "changed_files": changed_files,
         "chars": total_chars,
         "error": error_text,
+        "confidence": _confidence_of(text),
+        "depends_on": list(role.get("depends_on") or []),
+        "wave": int(role.get("wave") or 1),
+        "wave_total": int(role.get("wave_total") or 1),
     }
 
 
@@ -395,6 +516,8 @@ def _run_one(role, goal, context, chat_fn, model, cancel, timeout,
     _emit(emit, "swarm_agent_start", id=role.get("id", "a1"), name=role["name"],
           focus=role.get("focus", ""), icon=role.get("icon", "general"),
           mode="advice" if read_only else "work",
+          depends_on=list(role.get("depends_on") or []),
+          wave=int(role.get("wave") or 1), wave_total=int(role.get("wave_total") or 1),
           offset=round(started - t0_global, 2))
     r = _one(role, goal, context, chat_fn, model, cancel, timeout,
              tool_fn, schema, root, False, mode, emit, t0_global,
@@ -426,26 +549,76 @@ def _run_one(role, goal, context, chat_fn, model, cancel, timeout,
           model_rounds=r.get("model_rounds", 0), changed_files=r.get("changed_files") or [],
           start_offset=r.get("start_offset"), end_offset=r.get("end_offset"),
           text=r.get("text", ""), error=r.get("error", ""),
+          confidence=r.get("confidence", ""),
+          depends_on=r.get("depends_on") or [], wave=r.get("wave", 1),
           steps=r.get("steps") or [])
     return r
 
 
-def _merge(goal, items, chat_fn, model, cancel, timeout):
+def _verify(goal, items, context, chat_fn, model, cancel, timeout,
+            tool_fn=None, schema=None, root="", event_fn=None, t0=None):
+    """质量审计 Agent：只读核对子 Agent 产出与证据，不修改文件。"""
+    t0_global = t0 if t0 is not None else time.time()
+    _emit(event_fn, "swarm_verify_start", offset=round(time.time() - t0_global, 2))
+    started = time.time()
+    blocks = []
+    for x in items:
+        files = ("；改动：" + "、".join(x.get("changed_files") or [])) \
+            if x.get("changed_files") else ""
+        blocks.append("### %s（%s，工具 %d 次%s）\n%s" % (
+            x.get("name", "子Agent"), "成功" if x.get("ok") else "失败",
+            x.get("tool_calls", 0), files, str(x.get("text") or "")[:1200]))
+    focus = ("逐个核对子 Agent 的结论与改动：1) 声称的改动/验证是否与结果一致；"
+             "2) 子任务之间是否冲突或重复；3) 哪些结论没有证据；4) 下一步还要补什么。")
+    actx = ("总目标：%s\n\n【子 Agent 结果】\n%s\n\n【原始上下文】\n%s" % (
+        str(goal or "")[:500], "\n\n".join(blocks), str(context or "")[:1200]))
+    role = {"id": "audit", "index": 99, "name": "质量审计", "focus": focus,
+            "icon": "review", "mode": "advice", "auditor": True,
+            "depends_on": [], "wave": 0, "wave_total": 0}
+    captured = []
+
+    def _cap(ev):
+        if isinstance(ev, dict) and ev.get("kind") == "swarm_agent_step":
+            captured.append(ev)
+            _emit(event_fn, "swarm_verify_step", **{k: ev.get(k) for k in
+                  ("step_id", "phase", "tool", "args", "args_detail", "ok", "secs",
+                   "preview", "offset", "seq", "note") if ev.get(k) is not None})
+
+    r = _one(role, goal, actx, chat_fn, model, cancel, timeout,
+             tool_fn, schema, root, False, "advice", _cap, t0_global, "audit")
+    r["secs"] = round(time.time() - started, 1)
+    r["start_offset"] = round(started - t0_global, 2)
+    r["end_offset"] = round(time.time() - t0_global, 2)
+    _emit(event_fn, "swarm_verify_done", ok=r.get("ok"), secs=r.get("secs"),
+          tool_calls=r.get("tool_calls", 0), model_rounds=r.get("model_rounds", 0),
+          steps=r.get("steps") or [], text=r.get("text", ""),
+          error=r.get("error", ""), confidence=r.get("confidence", ""),
+          start_offset=r.get("start_offset"), end_offset=r.get("end_offset"))
+    return r
+
+
+def _merge(goal, items, chat_fn, model, cancel, timeout, audit=""):
     if not items:
         return "", 0.0
     blocks = []
     for x in items:
         files = ("；改动：" + "、".join(x.get("changed_files") or [])) \
             if x.get("changed_files") else ""
-        blocks.append("## %s（工具 %d 次%s）\n%s" % (
-            x["name"], x.get("tool_calls", 0), files, x["text"][:2500]))
-    prompt = ("你是蜂群汇总裁决。总目标：%s\n\n"
-              "下面是并发子 Agent 的独立结果：\n\n%s\n\n"
-              "请输出四段，合计不超过 500 字：\n"
-              "1. 完成情况：哪些子任务已真正完成、产生了什么改动。\n"
-              "2. 冲突与裁决：哪里重复/矛盾/改了同一处，你采信哪一边、为什么。\n"
-              "3. 最终建议：下一步可执行的一步，不要模棱两可。\n"
-              "4. 仍未验证：还缺什么证据/前置条件。") % (goal[:600], "\n\n".join(blocks))
+        blocks.append("## %s（%s，工具 %d 次%s）\n%s" % (
+            x["name"], "成功" if x.get("ok") else "失败",
+            x.get("tool_calls", 0), files, x["text"][:2500]))
+    audit_block = ""
+    if audit:
+        audit_block = "\n\n【质量审计 Agent 的核对结果】\n%s\n" % str(audit)[:1800]
+    prompt = ("你是蜂群汇总裁决和最终综合器。总目标：%s\n\n"
+              "下面是并发子 Agent 的独立结果：\n\n%s%s\n"
+              "请先采纳质量审计的核对意见，再综合冲突、证据与可执行结论。"
+              "用 Markdown 输出（不超过 600 字）：\n"
+              "### 结论\n直接给最终结论和关键依据。\n"
+              "### 冲突与裁决\n哪里矛盾/重复，采信哪一边、为什么。\n"
+              "### 验证情况\n哪些已经真实验证、哪些仍未验证。\n"
+              "### 下一步\n一个最值得执行的下一步，不要模棱两可。") % (
+                  goal[:600], "\n\n".join(blocks), audit_block)
     t0 = time.time()
     try:
         resp = chat_fn([{"role": "system", "content": prompt}], model, cancel, timeout,
@@ -455,19 +628,32 @@ def _merge(goal, items, chat_fn, model, cancel, timeout):
         return "汇总裁决失败：%s" % e, round(time.time() - t0, 1)
 
 
+def _timeout_item(role, timeout, t0, err="timeout"):
+    return {"id": role.get("id", "a1"), "name": role["name"],
+            "focus": role.get("focus", ""), "icon": role.get("icon", "general"),
+            "mode": role.get("mode", "work"), "ok": False,
+            "secs": round(time.time() - t0, 1),
+            "start_offset": 0, "end_offset": round(time.time() - t0, 2),
+            "text": "子 Agent 超时（%d 秒）" % timeout,
+            "tool_calls": 0, "tools": [], "steps": [],
+            "changed_files": [], "model_rounds": 0, "error": err,
+            "confidence": "", "depends_on": list(role.get("depends_on") or []),
+            "wave": int(role.get("wave") or 1),
+            "wave_total": int(role.get("wave_total") or 1)}
+
+
 def run(goal, roles, context, chat_fn, model, cancel=None, max_workers=MAX_WORKERS,
         timeout=180, tool_fn=None, schema=None, root="", merge=True,
-        mode="work", event_fn=None):
-    """并发跑子 Agent，可选汇总裁决。
+        mode="work", event_fn=None, verify=False):
+    """按依赖波次并发跑子 Agent，可选质量审计与汇总裁决。
 
     返回 (items, wall, merged, merge_secs)；每个 item 带详细 steps / changed_files。
     """
     roles = _norm_roles(roles)
     if not roles:
-        roles = [{"name": "执行", "focus": "完成核心落地步骤"},
-                 {"name": "验证", "focus": "并行检查实现并运行验证"},
-                 {"name": "风险", "focus": "检查遗漏、风险与前置条件"}]
-        roles = _norm_roles(roles)
+        roles = _norm_roles([{"name": "执行", "focus": "完成核心落地步骤"},
+                             {"name": "验证", "focus": "并行检查实现并运行验证"},
+                             {"name": "风险", "focus": "检查遗漏、风险与前置条件"}])
     global_mode = "advice" if str(mode).lower() in ("advice", "advise", "readonly",
                                                      "read", "ro") else "work"
     for r in roles:
@@ -475,53 +661,79 @@ def run(goal, roles, context, chat_fn, model, cancel=None, max_workers=MAX_WORKE
             r["mode"] = "advice"
         elif r.get("mode") != "advice":
             r["mode"] = "work"
+    waves = plan_levels(roles)
+    for wi, wave in enumerate(waves, 1):
+        for r in wave:
+            r["wave"] = wi
+            r["wave_total"] = len(waves)
     t0 = time.time()
-    items = []
+    items, by_id = [], {}
     worker_cap = max(1, min(int(max_workers or MAX_WORKERS), MAX_WORKERS, len(roles)))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=worker_cap) as ex:
-        futs = [ex.submit(_run_one, r, goal, context, chat_fn, model, cancel,
-                          timeout, tool_fn, schema, root, global_mode,
-                          event_fn, t0) for r in roles]
-        try:
-            wait_timeout = max(30, timeout) * 2 + 60
-            for f in concurrent.futures.as_completed(futs, timeout=wait_timeout):
-                try:
-                    items.append(f.result())
-                except Exception as e:
-                    items.append({"id": "err", "name": "子Agent", "ok": False,
-                                  "secs": 0, "text": str(e), "tool_calls": 0,
-                                  "tools": [], "steps": [], "changed_files": [],
-                                  "start_offset": 0, "end_offset": round(time.time() - t0, 2),
-                                  "model_rounds": 0, "error": str(e)})
-        except concurrent.futures.TimeoutError:
-            done = {(x.get("id"), x.get("name")) for x in items}
-            for r in roles:
-                if (r.get("id"), r["name"]) not in done:
-                    item = {"id": r.get("id", "a1"), "name": r["name"],
-                            "focus": r.get("focus", ""), "icon": r.get("icon", "general"),
-                            "mode": r.get("mode", "work"), "ok": False,
-                            "secs": round(time.time() - t0, 1),
-                            "start_offset": round(t0 - t0, 2),
-                            "end_offset": round(time.time() - t0, 2),
-                            "text": "子 Agent 超时（%d 秒）" % timeout,
-                            "tool_calls": 0, "tools": [], "steps": [],
-                            "changed_files": [], "model_rounds": 0,
-                            "error": "timeout"}
+    for wi, wave in enumerate(waves, 1):
+        _emit(event_fn, "swarm_wave", wave=wi, total=len(waves),
+              ids=[r["id"] for r in wave], names=[r["name"] for r in wave],
+              offset=round(time.time() - t0, 2))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(worker_cap, len(wave))) as ex:
+            fut_map = {}
+            for r in wave:
+                # 依赖结果交接：只把上游子任务摘要前置给下游，避免上下文被总上下文挤掉
+                dep_blocks = []
+                for d in (r.get("depends_on") or []):
+                    it = by_id.get(d)
+                    if it:
+                        dep_blocks.append("【上游子任务「%s」的结果（%s）】\n%s" % (
+                            it.get("name", d), "成功" if it.get("ok") else "失败",
+                            str(it.get("text") or "")[:1100]))
+                if dep_blocks:
+                    rctx = ("【上游子任务结果；请直接衔接，不要重复已完成的工作】\n"
+                            + "\n\n".join(dep_blocks)
+                            + "\n\n【总上下文】\n" + str(context or ""))[:MAX_CONTEXT]
+                else:
+                    rctx = context
+                fut_map[ex.submit(_run_one, r, goal, rctx, chat_fn, model, cancel,
+                                  timeout, tool_fn, schema, root, global_mode,
+                                  event_fn, t0)] = r
+            try:
+                wait_timeout = max(30, timeout) * 2 + 60
+                for f in concurrent.futures.as_completed(list(fut_map.keys()), timeout=wait_timeout):
+                    role = fut_map[f]
+                    try:
+                        item = f.result()
+                    except Exception as e:
+                        item = _timeout_item(role, timeout, t0, err=str(e))
+                        item["text"] = str(e)
                     items.append(item)
+                    by_id[item.get("id")] = item
+            except concurrent.futures.TimeoutError:
+                done_ids = {(x.get("id"), x.get("name")) for x in items}
+                for f, r in fut_map.items():
+                    if (r.get("id"), r["name"]) in done_ids:
+                        continue
+                    item = _timeout_item(r, timeout, t0)
+                    items.append(item)
+                    by_id[item.get("id")] = item
                     _emit(event_fn, "swarm_agent_done", **{k: item.get(k) for k in
                           ("id", "name", "ok", "secs", "tool_calls", "model_rounds",
                            "changed_files", "start_offset", "end_offset", "text",
-                           "error", "steps")})
+                           "error", "confidence", "depends_on", "wave", "steps")})
     order = {r["id"]: i for i, r in enumerate(roles)}
     items.sort(key=lambda x: order.get(x.get("id"), 99))
     wall = round(time.time() - t0, 1)
+    audit_item = None
+    audit_text = ""
+    if verify and items and (cancel is None or not cancel.is_set()):
+        audit_item = _verify(goal, items, context, chat_fn, model, cancel, timeout,
+                             tool_fn, schema, root, event_fn, t0)
+        audit_text = str(audit_item.get("text") or "")
     merged, msec = ("", 0.0)
     if merge and items:
-        merged, msec = _merge(goal, items, chat_fn, model, cancel, timeout)
+        merged, msec = _merge(goal, items, chat_fn, model, cancel, timeout,
+                              audit=audit_text)
+    # 兼容旧返回四元组；审计结果通过事件流出，render 可选传入 audit=audit_item
     return items, wall, merged, msec
 
 
-def render(items, wall, merged="", merge_secs=0.0):
+def render(items, wall, merged="", merge_secs=0.0, audit=None):
     ok = sum(1 for x in items if x.get("ok"))
     lines = ["【蜂群结果：%d/%d 个子 Agent 成功，并发耗时 %.1fs】" % (ok, len(items), wall)]
     for x in items:
@@ -531,9 +743,15 @@ def render(items, wall, merged="", merge_secs=0.0):
         if files:
             extra += "，改动 %d 个文件（%s）" % (
                 len(files), "、".join(files[:5]) + ("…" if len(files) > 5 else ""))
+        wave = x.get("wave") or 1
+        total = x.get("wave_total") or 1
+        if total > 1:
+            extra += "，波次 %d/%d" % (wave, total)
         lines.append("\n## %s（%.1fs%s）\n%s" % (x["name"], x.get("secs", 0), extra, x["text"]))
+    if audit and audit.get("text"):
+        lines.append("\n## 质量审计（%.1fs）\n%s" % (audit.get("secs", 0), audit["text"]))
     if merged:
         lines.append("\n## 汇总裁决（%.1fs）\n%s" % (merge_secs, merged))
-    lines.append("\n【下一步】以上是并发子 Agent 的执行结果与汇总裁决；"
+    lines.append("\n【下一步】以上是并发子 Agent 的执行结果、质量审计与汇总裁决；"
                  "请你自己核对关键改动、验证结果与冲突，再决定如何收尾。")
     return "\n".join(lines)

@@ -60,7 +60,7 @@ with sync_playwright() as p:
     pg.wait_for_timeout(200)
 
     title = pg.inner_text(".swarm-h b")
-    check("蜂群标题显示并发子 Agent", "并发子 Agent" in title, title)
+    check("蜂群标题显示自主编排", "自主编排" in title, title)
     cnt = pg.inner_text(".sh-cnt")
     check("头部显示子 Agent 数量与完成数", "2 个子 Agent" in cnt and "完成 2/2" in cnt, cnt)
     check("渲染两个子 Agent", pg.evaluate("document.querySelectorAll('.swarm-role').length") == 2,

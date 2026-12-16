@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-有界输出 + 重复调用提醒测试（对应 DSH 的 dsh-output-retention / dsh-repeat-tool-reminder）
+有界输出 + 重复调用提醒测试
 =====================================================================================
 直接运行：python test_bounded_hints.py
 """

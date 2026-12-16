@@ -72,6 +72,7 @@ class AgentLoop(object):
         self.confirm = confirm or (lambda summary, steps: True)
         self.transport = transport
         self.plan = None
+        self.ctxmgr = ctx_budget.ContextManager(self.cfg.model)
 
     def _emit(self, kind, **kw):
         self.on_event(kind, **kw)
@@ -84,20 +85,23 @@ class AgentLoop(object):
         return self.cfg.system_prompt + self.cfg.expert_prompt + tail
 
     def _chat(self, messages, schema, cancel):
-        messages = ctx_budget.trim_messages(messages, model=self.cfg.model)
+        tools_t = 0
+        if schema is not None:
+            tools_t = ctx_budget.count_tokens(
+                [{"role": "system", "content": json.dumps(schema, ensure_ascii=False)}])
+        prepared = self.ctxmgr.prepare(messages, tools_tokens=tools_t)
         try:
-            sys_msgs = [m for m in messages if m.get("role") == "system"]
-            convo = [m for m in messages if m.get("role") != "system"]
-            tools_t = 0
-            if schema is not None:
-                tools_t = ctx_budget.count_tokens([{"role": "system", "content": json.dumps(schema, ensure_ascii=False)}])
-            LAST_USAGE.update(system=ctx_budget.count_tokens(sys_msgs),
-                              messages=ctx_budget.count_tokens(convo),
-                              tools=tools_t)
+            bd = ctx_budget.usage_breakdown(prepared)
+            LAST_USAGE.update(system=bd.get("system", 0),
+                              messages=(bd.get("user", 0) + bd.get("assistant", 0)
+                                        + bd.get("tool", 0)),
+                              tools=tools_t,
+                              breakdown=bd,
+                              ctx_stats=self.ctxmgr.snapshot())
         except Exception:
             pass
         kw = dict(transport=self.transport,
-                  messages=messages,
+                  messages=prepared,
                   model=self.cfg.model, temperature=self.cfg.temperature)
         if schema is not None:
             kw["tools"] = schema
@@ -105,6 +109,7 @@ class AgentLoop(object):
 
     def run(self, user_text, cancel=None):
         cancel = cancel or (lambda: False)
+        self.ctxmgr = ctx_budget.ContextManager(self.cfg.model)
         native = (self.cfg.protocol == "native")
         mode_key = {"act": "agent", "plan": "plan", "ask": "ask"}.get(self.cfg.mode, "agent")
         schema = fc.schema_for(mode_key) if native else None

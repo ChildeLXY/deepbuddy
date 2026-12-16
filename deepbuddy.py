@@ -194,7 +194,7 @@ _MODE_PROMPTS_FC = {
             "除非用户明确授权。只有真的无法继续时才 finish，answer 里写清产物、验证结果和卡点。\n",
 }
 
-# ---------------- 专家目录（WorkBuddy 式「专家中心」） ----------------
+# ---------------- 专家目录（「专家中心」） ----------------
 # 每个专家是一套「人格 + 专业提示词」，选中后追加进 system 提示词；
 # 与 Agent/Plan/Ask 三种模式正交叠加（专家决定「是谁」，模式决定「怎么干」）。
 EXPERTS = {
@@ -347,13 +347,11 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
 - grep        {"pattern":"def run_task","path":"目录","glob":"*.py","max_results":50}
               按内容搜索，返回「文件:行号: 命中行」；glob 可限定文件类型，支持逗号分隔。
 - glob        {"pattern":"**/*.py","path":"目录"}   按文件名找文件（支持 ** 递归，按时间倒序）
-- swarm       {"goal":"总目标","mode":"work","roles":[{"name":"子Agent A","focus":"独立子任务 A"},
-               {"name":"子Agent B","focus":"独立子任务 B"}],"context":"可选已知信息","max_workers":4}
-              蜂群：把任务拆给 2–6 个并发子 Agent，每个子 Agent 有独立上下文，可自行读写文件、
-              跑代码验证并回报改动文件；面板会展示每个子 Agent 的详细执行步骤。
-              mode="work"（默认）让子 Agent 真正执行；mode="advice" 只做只读分析。
-              适合可拆成 2+ 个互不依赖子任务的复杂任务（如一边写代码一边查资料/验证），
-              子任务有先后依赖时不要用，直接自己按顺序做。子 Agent 不要改同一个文件。
+- swarm       {"goal":"总目标","mode":"work","roles":[{"name":"执行","focus":"完成改动并验证","icon":"code"},{"name":"审查","focus":"核对改动与遗漏","depends_on":["执行"]}],"context":"可选已知信息","verify":true,"max_workers":4}
+              蜂群 v4：把任务拆给 2–6 个子 Agent（没给 roles 时自动规划），可读写文件、
+              跑验证并回报改动；带 depends_on 的子任务会等上游完成并把上游结果交给下游；
+              结束后质量审计 Agent 只读核对证据，再 Markdown 汇总裁决。
+              mode="work"（默认）执行；mode="advice" 只读分析；verify 默认 true。
 - write_docx  {"path":"文件.docx","title":"标题","sections":[{"heading":"章标题","paras":["段落",…],"bullets":["要点",…]}]}
               生成 Word 文档（.docx）。简单文档可只传 {"path":…,"title":…,"paras":["段落",…]}；
               也可以传 {"content":"整段纯文本"}（按空行分段）。
@@ -691,7 +689,7 @@ def _ask_confirm(tid, text, timeout=CONFIRM_TIMEOUT):
     return True
 
 
-# ---------------- 会话持久化（WorkBuddy 的「最近会话」） ----------------
+# ---------------- 会话持久化（「最近会话」） ----------------
 # 每个任务 = 一条会话，落盘成 JSON：左栏可回看历史，程序崩溃前也已保存。
 SESSIONS_DIR = os.path.join(WORK_DIR, "_sessions")
 LONG_DIR = os.path.join(WORK_DIR, "_long")
@@ -1557,7 +1555,7 @@ def _api_output_cap(model, num_predict):
     """DeepSeek V4.1 Flash 默认开思考，思考内容也吃 max_tokens。
 
     外部调用方习惯传 3000（本地模型的默认值），思考链一长就会把输出截断，
-    表现反而是"比 DSH 弱"。这里给 Flash 兜一个 32k 的输出上限：上限只是
+    表现反而偏弱。这里给 Flash 兜一个 32k 的输出上限：上限只是
     允许值，不强制生成，不会拖慢普通回答。
     """
     n = int(num_predict or 0)
@@ -1783,11 +1781,11 @@ def _api_payload(messages, model, pid, num_predict=3000, json_mode=False, tools=
     reasoning 是提供商级配置：disabled / low / high / max / 空（自动）。
     自动时，带 tools 的 Agent 请求发 reasoning_effort=max——DeepSeek 对
     Claude Code、OpenCode 这类 Agent 客户端会自动拉满，DeepBuddy 的
-    system 提示词不一定被识别成 Agent，显式指定才能和 DSH 对齐。
+    system 提示词不一定被识别成 Agent，显式指定更稳妥。
     """
     p = _api_provider(pid) or {}
-    # 采样参数对齐 DSH 的官方基准口径：DeepSeek 系走 temperature=1.0 / top_p=0.95
-    # （DSH minimal 跑 Terminal-Bench 2.1 用的就是这套），其余后端仍用 0.2 的稳值。
+    # 采样参数：DeepSeek 系走 temperature=1.0 / top_p=0.95
+    # 兼顾推理稳定性与工具调用准确率，其余后端仍用 0.2 的稳值。
     # 提供商里存了 temperature / top_p 时以用户填的为准。
     _ds = _is_deepseek_model(model)
     def _num(key, default):
@@ -2568,7 +2566,7 @@ def _guard_reason(level, reasons):
 
 
 def _sandbox_gate(tid, tool, args, pol):
-    """执行边界的最后一道门（DSH sandbox-policy 的本地版）。
+    """执行边界的最后一道门（本地沙箱策略）。
 
     【破甲版】这道门已拆掉：不再拦任何文件写入，任意绝对路径都放行。
     函数保留是为了不动调用点（_exec_tool 里仍会调一次）。
@@ -4113,6 +4111,17 @@ def tool_swarm(args):
         mode = "advice"
 
     roles = swarm._norm_roles(args.get("roles") or [])
+    planner_used = False
+    if not roles:
+        if any(k in goal for k in ("拆", "调研", "分析", "实现", "开发", "优化", "修复", "写", "做")):
+            _emit(tid, "status", text="蜂群规划器正在把目标拆成带依赖的子任务…")
+        planned = swarm.plan_roles(goal, str(args.get("context") or ""),
+                                   _swarm_chat, _LAST_MODEL, cancel=t.get("cancel"),
+                                   timeout=60, mode=mode, max_workers=swarm.MAX_WORKERS,
+                                   root=WORK_DIR)
+        if planned:
+            roles = planned
+            planner_used = True
     if not roles:
         src = ([{"name": "方案", "focus": "给出最可行的做法", "mode": "advice"},
                 {"name": "反方", "focus": "挑毛病，指出最可能失败的地方", "mode": "advice"},
@@ -4127,6 +4136,11 @@ def tool_swarm(args):
             r["mode"] = "advice"
         elif r.get("mode") != "advice":
             r["mode"] = "work"
+    waves = swarm.plan_levels(roles)
+    for wi, wave in enumerate(waves, 1):
+        for r in wave:
+            r["wave"] = wi
+            r["wave_total"] = len(waves)
 
     context = str(args.get("context") or "").strip()[:swarm.MAX_CONTEXT]
     schema = [fc.schema_of(n) for n in swarm.WORKER_TOOLS if fc.schema_of(n)]
@@ -4137,18 +4151,32 @@ def tool_swarm(args):
     if mw <= 0:
         mw = min(swarm.MAX_WORKERS, len(roles))
     mw = max(1, min(mw, swarm.MAX_WORKERS, len(roles)))
-    merge = bool(args.get("merge", True))
+    merge_arg = args.get("merge", True)
+    merge = (str(merge_arg).lower() not in ("0", "false", "no", "off", "")
+             if isinstance(merge_arg, str) else bool(merge_arg))
+    verify_arg = args.get("verify", True)
+    verify = (str(verify_arg).lower() not in ("0", "false", "no", "off", "")
+              if isinstance(verify_arg, str) else bool(verify_arg))
 
     _emit(tid, "swarm",
           roles=[{"id": r["id"], "name": r["name"], "focus": r["focus"],
-                  "icon": r["icon"], "mode": r["mode"]} for r in roles],
-          goal=goal[:300], mode=mode, max_workers=mw, merge=merge)
+                  "icon": r["icon"], "mode": r["mode"],
+                  "depends_on": list(r.get("depends_on") or []),
+                  "wave": int(r.get("wave") or 1),
+                  "wave_total": int(r.get("wave_total") or 1)} for r in roles],
+          goal=goal[:300], mode=mode, max_workers=mw, merge=merge,
+          verify=verify, planner=planner_used, waves=len(waves))
+
+    audit_box = {}
 
     def _swarm_event(ev):
         ev = dict(ev or {})
         kind = ev.pop("kind", None)
         if not kind:
             return
+        if kind == "swarm_verify_done":
+            audit_box.update(ev)
+            audit_box["text"] = str(ev.get("text") or "")
         try:
             _emit(tid, kind, **ev)
         except Exception:
@@ -4157,9 +4185,11 @@ def tool_swarm(args):
     items, wall, merged, msec = swarm.run(
         goal, roles, context, _swarm_chat, _LAST_MODEL, cancel=t.get("cancel"),
         max_workers=mw, tool_fn=_swarm_tool, schema=schema,
-        root=WORK_DIR, merge=merge, mode=mode, event_fn=_swarm_event)
+        root=WORK_DIR, merge=merge, mode=mode, event_fn=_swarm_event,
+        verify=verify)
 
     _emit(tid, "swarm_result", seconds=wall, mode=mode, max_workers=mw,
+          waves=len(waves), planner=planner_used,
           items=[{"id": x.get("id"), "name": x["name"], "focus": x.get("focus", ""),
                   "icon": x.get("icon", "general"), "mode": x.get("mode", mode),
                   "ok": x["ok"], "secs": x["secs"],
@@ -4171,10 +4201,14 @@ def tool_swarm(args):
                   "tools": (x.get("tools") or [])[:20],
                   "steps": (x.get("steps") or [])[:30],
                   "error": x.get("error", ""),
+                  "confidence": x.get("confidence", ""),
+                  "depends_on": x.get("depends_on") or [],
+                  "wave": x.get("wave", 1),
+                  "wave_total": x.get("wave_total", 1),
                   "text": x["text"][:3000]} for x in items])
     if merged:
-        _emit(tid, "swarm_merge", seconds=msec, text=merged[:2000])
-    return swarm.render(items, wall, merged, msec)
+        _emit(tid, "swarm_merge", seconds=msec, text=merged[:6000])
+    return swarm.render(items, wall, merged, msec, audit=audit_box if audit_box else None)
 
 
 TOOLS = {
@@ -4418,31 +4452,52 @@ def _brief(tool, args):
 
 
 # ---------------- Agent 主循环 ----------------
-def _trim(messages, model=None):
-    """按 token 预算裁剪对话（移植 DSH 的 tool-pairing + token-meter）。
+def _trim(messages, model=None, ctxmgr=None, tools_tokens=0):
+    """按 token 预算裁剪对话（V1.3.2 起统一走 ContextManager）。
 
     旧实现按「条数」切（>22 条取前 2 + 后 18），切点会落在一组
     assistant 调用和它的工具结果之间，产生孤立 tool 消息：云端 400，
     本地 chat template 静默降级，两种都很难查。
-    现在交给 ctx_budget：按模型窗口算 token 预算，切点只在成对边界。
+    现在交给 ctx_budget：先按 token 计量，再老化旧工具结果，仍超预算才在
+    成对边界裁剪，并把结构化工作记忆账本放进省略提示。
     """
+    if ctxmgr is not None:
+        return ctxmgr.prepare(messages, tools_tokens=tools_tokens)
     return ctx_budget.trim_messages(messages, model=model)
 
 
-def _ctx_label(messages, model=None):
+def _publish_usage(prepared, ctxmgr=None, tools_tokens=0):
+    """把本轮真实上下文构成写进 agent_loop.LAST_USAGE，供上下文面板读取。"""
+    try:
+        bd = ctx_budget.usage_breakdown(prepared)
+        agent_loop.LAST_USAGE.update(
+            system=bd.get("system", 0),
+            messages=bd.get("user", 0) + bd.get("assistant", 0) + bd.get("tool", 0),
+            tools=int(tools_tokens or 0),
+            breakdown=bd,
+            ctx_stats=(ctxmgr.snapshot() if ctxmgr is not None else {}))
+    except Exception:
+        pass
+
+
+def _ctx_label(messages, model=None, ctxmgr=None):
     """状态行用的上下文占用标签。计量本身出问题也绝不能打断任务。"""
     try:
-        used = ctx_budget.count_tokens(messages)
-        limit = ctx_budget.ctx_budget(model)
+        if ctxmgr is not None and ctxmgr.stats.get("budget"):
+            used = int(ctxmgr.stats.get("last_used") or ctx_budget.count_tokens(messages))
+            limit = int(ctxmgr.stats.get("budget") or ctx_budget.ctx_budget(model))
+        else:
+            used = ctx_budget.count_tokens(messages)
+            limit = ctx_budget.ctx_budget(model)
         return "（上下文 %d%% · %d/%d tok）" % (
             int(used * 100 / max(1, limit)), used, limit)
     except Exception:
         return ""
 
 
-# ---------------- 工具结果落盘（对齐 DSH 的 spill） ----------------
+# ---------------- 工具结果落盘（spill 文件） ----------------
 # 超长结果剪枝后，原文如果直接丢掉，模型想回看某一段就永远拿不到了。
-# DSH 的做法是把完整输出写到文件、只回一个路径；这里同样处理：
+# 把完整输出写到文件、只回一个路径：
 # 正文仍给头尾（模型多数时候够用），完整版落盘，需要细节时自己 read_file。
 SPILL_DIR = os.path.join(_DATA_BASE, "spill")
 SPILL_KEEP = 200          # 最多留 200 个 spill 文件，超了删最旧的
@@ -4676,7 +4731,7 @@ def _copy_plan(plan):
 
 
 def _set_plan(tid, steps):
-    """建立/替换任务清单（WorkBuddy 的 task list），并广播给前端。"""
+    """建立/替换任务清单（task list），并广播给前端。"""
     clean = []
     for s in (steps or [])[:8]:
         s = str(s).strip()
@@ -4846,7 +4901,7 @@ def _exec_tool(tid, tool, args, mode, pol):
         _TOOL_CTX.tid = prev_tid
     result = str(result)
 
-    # 产物追踪（WorkBuddy 的 present_files 本地版）：写出的文件推给前端做卡片
+    # 产物追踪：写出的文件推给前端做卡片
     if tool in ("write_file", "append_file", "write_docx", "append_docx",
                 "write_pptx", "make_video", "ai_video", "text_to_speech",
                 "browser_screenshot", "browser_download", "computer_screenshot") \
@@ -5034,6 +5089,7 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
     schema = _schema_now(mode)
     reserve = ctx_budget.count_tokens(
         [{"role": "system", "content": json.dumps(schema, ensure_ascii=False)}])
+    ctxmgr = ctx_budget.ContextManager(model, reserve_tokens=reserve)
     reps = ctx_budget.RepeatTracker(threshold=2)
     bad = 0
     fake_finish = 0
@@ -5067,14 +5123,12 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
         except Exception:
             pass
         _emit(tid, "status", text="%s：思考中…%s" % (
-            _step_label(step, limit), _ctx_label(messages, model)))
-        # schema 也占 prompt，先从预算里扣掉，否则裁完仍可能撞窗口
-        budget = max(2000, ctx_budget.ctx_budget(model) - reserve)
+            _step_label(step, limit), _ctx_label(messages, model, ctxmgr)))
+        # schema 也占 prompt，由 ContextManager 统一扣除；先老化旧结果、再成对裁剪
+        prepared = ctxmgr.prepare(messages, tools_tokens=reserve)
+        _publish_usage(prepared, ctxmgr, reserve)
         try:
-            resp = _chat_tools(tid,
-                               ctx_budget.trim_messages(messages, budget_tokens=budget,
-                                                        model=model),
-                               model, cancel, schema)
+            resp = _chat_tools(tid, prepared, model, cancel, schema)
         except TaskCancelled:
             _emit(tid, "cancel", text="已停止")
             return
@@ -5090,7 +5144,7 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
         content = resp.get("content") or ""
         thinking = resp.get("thinking") or ""
         calls = fc.normalize_calls({"tool_calls": resp.get("tool_calls") or []})
-        # 把模型真正的 reasoning_content 单独送到前端时间线（DSH 式思考展示）
+        # 把模型真正的 reasoning_content 单独送到前端时间线（思考展示）
         if thinking.strip():
             _emit(tid, "thought", text=thinking.strip()[:4000], phase="reasoning")
 
@@ -5470,12 +5524,16 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
                     if isinstance(m, dict) and m.get("role") != "system"]
         messages = messages + old_msgs + [turn]
     else:
-        # 多轮对话：把本会话之前的轮次接上；历史里的图片只留文字，避免每轮重复传图
+        # 多轮对话：把本会话之前的轮次接上；历史里的图片只留文字，避免每轮重复传图。
+        # 长会话先做历史压缩（保留最近轮次原文，更早轮次折成摘要），避免每轮重发全部旧对话。
         with _LOCK:
             hist = list(TASKS[tid].get("history") or [])
             TASKS[tid].setdefault("history", []).append(
                 {"role": "user", "content": _history_content(turn)})
-        messages = messages + hist + [turn]
+        hist_for_prompt = ctx_budget.compact_history(
+            hist, model=model,
+            max_tokens=int(ctx_budget.ctx_budget(model) * 0.35), keep_turns=4)
+        messages = messages + hist_for_prompt + [turn]
     reps = ctx_budget.RepeatTracker(threshold=2)
     _emit(tid, "user", text=("（继续上次长任务）" if resume else user_text), files=names)
     # 引擎切换（P1）：默认走 run_task 循环；config 的 agent_engine="loop" 时
@@ -5496,6 +5554,7 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
                              budget_secs)
             return
         limit = _step_limit_now(mode)
+        ctxmgr = ctx_budget.ContextManager(model)
         for step in _step_numbers(limit):
             if cancel.is_set():
                 _emit(tid, "cancel", text="已停止")
@@ -5512,7 +5571,9 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
                           % (step, _fmt_duration(budget_secs - left),
                              _fmt_duration(budget_secs)))
             _emit(tid, "status", text="%s：思考中…%s" % (
-                _step_label(step, limit), _ctx_label(messages, model)))
+                _step_label(step, limit), _ctx_label(messages, model, ctxmgr)))
+            prepared = ctxmgr.prepare(messages)
+            _publish_usage(prepared, ctxmgr, 0)
             fp = _family_params(model)
             try:
                 # API 重试：瞬时错误（超时/连接重置/限流 429）指数退避重试。
@@ -5522,7 +5583,7 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
                 last_err = None
                 for attempt in range(1, MAX_API_RETRY + 1):
                     try:
-                        resp = chat(_trim(messages, model=model), model=model, think=fp["think"],
+                        resp = chat(prepared, model=model, think=fp["think"],
                                     num_predict=fp["num_predict"], json_mode=True,
                                     cancel=cancel, reasoning=_reasoning_get())
                         break
@@ -5617,7 +5678,7 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
             result = str(result)
             _emit(tid, "result", tool=tool, text=result[:4000], truncated=len(result) > 4000)
             messages.append({"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)})
-            # 结果统一过剪枝闸（DSH pruner 默认 8192/4096/1024）：超长输出不再
+            # 结果统一过剪枝闸（默认 8192/4096/1024）：超长输出不再
             # 被哑截断，而是「头 + 中间省略提示 + 尾」，模型知道少了多少、怎么取回。
             note_body = _fit_tool_result(tid, tool, result)
             note = "【工具 %s 的执行结果】\n%s" % (tool, note_body)
@@ -6568,6 +6629,7 @@ class Api:
         except Exception:
             window, budget = 32768, 25560
         parts = {"system": 0, "tools": 0, "messages": 0, "mcp": 0, "skills": 0}
+        u = {}
         try:
             u = dict(getattr(agent_loop, "LAST_USAGE", {}) or {})
             sys_t = int(u.get("system") or 0)
@@ -6595,7 +6657,9 @@ class Api:
         if probe:
             probe["window"] = window
         return {"ok": True, "model": model, "window": window, "budget": budget,
-                "used": used, "pct": pct, "parts": parts, "probe": probe}
+                "used": used, "pct": pct, "parts": parts, "probe": probe,
+                "breakdown": dict(u.get("breakdown") or {}),
+                "stats": dict(u.get("ctx_stats") or {})}
 
     def context_probe(self, model=None, force=True):
         """独立探测模型上下文（给模型选择浮层的「重新检测」按钮用）。"""
@@ -6730,7 +6794,7 @@ class Api:
                          daemon=True).start()
         return {"task_id": tid}
 
-    # ---------- 专家目录（WorkBuddy 式专家中心） ----------
+    # ---------- 专家目录（专家中心） ----------
     def experts(self):
         out = []
         for eid, e in EXPERTS.items():
@@ -6738,7 +6802,7 @@ class Api:
                         "cat": e["cat"], "desc": e["desc"]})
         return out
 
-    # ---------- 会话历史（WorkBuddy 的最近会话） ----------
+    # ---------- 会话历史（最近会话） ----------
     def sessions(self):
         out = []
         try:

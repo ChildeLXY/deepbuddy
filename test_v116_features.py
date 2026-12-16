@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""v1.16 借鉴改造（P0 五项）测试：project_doc / apply_patch / execpolicy / rollout+resume / worktree"""
+"""v1.16 工程能力（P0 五项）测试：project_doc / apply_patch / execpolicy / rollout+resume / worktree"""
 import json
 import os
 import shutil
@@ -344,7 +344,7 @@ finally:
 
 # ======================================================== 汇总
 print("\n=================================")
-print("v1.16 借鉴改造测试：通过 %d，失败 %d" % (len(OK), len(FAIL)))
+print("v1.16 工程能力测试：通过 %d，失败 %d" % (len(OK), len(FAIL)))
 if FAIL:
     print("失败项：" + "、".join(FAIL))
     sys.exit(1)
