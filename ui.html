@@ -632,18 +632,23 @@
   /* 工作模式（WorkBuddy 的 Agent / Plan / Ask） */
   .mode-row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;padding:0 4px}
   .mode-row button{
+    display:inline-flex;align-items:center;gap:6px;line-height:1;
     font-size:11.5px;color:var(--muted);background:var(--card);border:1px solid var(--border);
     border-radius:8px;padding:5px 11px;transition:.13s;font-weight:500;
   }
+  .mode-row button svg{width:14px;height:14px;flex:0 0 14px;opacity:.82}
   .mode-row button:hover{color:var(--text);border-color:var(--border-h)}
+  .mode-row button:hover svg{opacity:1}
   .mode-row button.on{color:var(--on-accent);border-color:var(--accent);background:var(--accent);font-weight:600}
+  .mode-row button.on svg{opacity:1}
 
   /* 专家中心入口（WorkBuddy 式专家模式） */
   .expert-btn{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:9px 11px;
     border-radius:11px;border:1px solid var(--border);background:var(--card);color:var(--text2);
     font-size:12.5px;font-weight:600;margin-bottom:10px;transition:.13s}
   .expert-btn:hover{border-color:var(--accent);color:var(--accent)}
-  .expert-btn .eb-ic{font-size:15px}
+  .expert-btn .eb-ic{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex:0 0 16px}
+  .expert-btn .eb-ic svg{width:16px;height:16px}
   .expert-btn .eb-cur{margin-left:auto;font-size:11px;color:var(--muted);font-weight:500;
     max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
@@ -652,6 +657,8 @@
     border-radius:20px;background:var(--accent-soft);border:1px solid var(--accent);
     color:var(--accent);font-size:11.5px;font-weight:600;cursor:pointer;transition:.13s}
   .exp-chip:hover{filter:brightness(.97)}
+  #expChipIcon{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:0 0 14px}
+  #expChipIcon svg{width:14px;height:14px}
   .exp-chip .x{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;
     font-size:14px;line-height:1;border-radius:50%;opacity:.65}
   .exp-chip .x:hover{opacity:1;background:rgba(0,0,0,.08)}
@@ -680,7 +687,9 @@
   .exp-card:hover{border-color:var(--accent);background:var(--accent-soft)}
   .exp-card.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
   .exp-card .ec-top{display:flex;align-items:center;gap:7px}
-  .exp-card .ec-ic{font-size:18px}
+  .exp-card .ec-ic{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;flex:0 0 18px;color:var(--muted)}
+  .exp-card .ec-ic svg{width:17px;height:17px}
+  .exp-card.on .ec-ic{color:var(--accent)}
   .exp-card .ec-name{font-size:12.5px;font-weight:600;color:var(--text2)}
   .exp-card .ec-desc{font-size:10.5px;color:var(--muted);line-height:1.45}
   .exp-card .ec-check{margin-left:auto;color:var(--accent);font-size:15px;display:none;font-weight:700}
@@ -1464,7 +1473,7 @@
     </div>
 
     <button class="expert-btn" onclick="openExpertDrawer()">
-      <span class="eb-ic">🧭</span>
+      <span class="eb-ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 4.6 6.4 8l-3.2 3.4M8.2 11.4h4.6"/></svg></span>
       <span>专家中心</span>
       <span class="eb-cur" id="ebCur">通用助手</span>
     </button>
@@ -1516,7 +1525,7 @@
       </button>
       <button class="app-ver" id="appVer" type="button" onclick="onVersionClick()" title="检查更新">
         <span class="av-dot" id="avDot"></span>
-        <span id="avText">v1.17</span>
+        <span id="avText">v1.2.0</span>
         <span class="av-refresh">↻</span>
       </button>
     </div>
@@ -1539,16 +1548,16 @@
     <div id="composer">
       <img class="peek" src="avatar_head.png" alt="">
       <div class="exp-chip" id="expChip" hidden onclick="openExpertDrawer()">
-        <span id="expChipIcon">🤖</span>
+        <span id="expChipIcon"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 4.6 6.4 8l-3.2 3.4M8.2 11.4h4.6"/></svg></span>
         <span id="expChipName">通用助手</span>
         <span class="x" title="换回通用助手" onclick="setExpert('general');event.stopPropagation();">&times;</span>
       </div>
       <div class="composer-card">
         <div class="mode-row" id="modeRow">
-          <button data-mode="agent" class="on" onclick="setMode('agent')" title="直接干活：模型边想边做，危险命令会先问你">⚡ 直接干活</button>
-          <button data-mode="plan" onclick="setMode('plan')" title="先审后做：模型先交计划，你批准了才动手">📋 先审后做</button>
-          <button data-mode="ask" onclick="setMode('ask')" title="只问不碰：只读文件、查资料，不写不改不执行">🔍 只问不碰</button>
-          <button data-mode="long" onclick="setMode('long')" title="长任务 / 无人值守：默认 8 小时预算，放宽步数并持续落盘检查点；适合构建、批量处理、整夜跑">🌙 长任务</button>
+          <button data-mode="agent" class="on" onclick="setMode('agent')" title="直接干活：模型边想边做，危险命令会先问你"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 4.6 6.4 8l-3.2 3.4M8.2 11.4h4.6"/></svg><span>直接干活</span></button>
+          <button data-mode="plan" onclick="setMode('plan')" title="先审后做：模型先交计划，你批准了才动手"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 4.4h10.4M2.8 8h6.2M2.8 11.6h4.6"/><path d="M10.2 9.2l1.6 1.6 2.4-2.9"/></svg><span>先审后做</span></button>
+          <button data-mode="ask" onclick="setMode('ask')" title="只问不碰：只读文件、查资料，不写不改不执行"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.2" width="10" height="7.8" rx="2"/><path d="M5.6 11v2.2l2.8-2.2M6 6.2h4M6 8.2h2.4"/></svg><span>只问不碰</span></button>
+          <button data-mode="long" onclick="setMode('long')" title="长任务 / 无人值守：默认 8 小时预算，放宽步数并持续落盘检查点；适合构建、批量处理、整夜跑"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.2"/><path d="M8 5v3.2l2.2 1.3"/></svg><span>长任务</span></button>
         </div>
         <div id="atts"></div>
         <div class="composer-input">
@@ -1762,7 +1771,7 @@
       <div class="upd-vers">
         <span class="upd-old" id="updOld">v1.16</span>
         <span class="upd-arrow" id="updArrow">→</span>
-        <span class="upd-new" id="updNew">v1.17</span>
+        <span class="upd-new" id="updNew">v1.2.0</span>
       </div>
       <div class="upd-name" id="updName"></div>
     </div>
@@ -1851,7 +1860,31 @@ function setMode(m){
 /* ---------------- 专家中心（WorkBuddy 式） ---------------- */
 function expertRec(id){ return EXPERTS_LOAD.find(x=>x.id===id); }
 function expertName(id){ const e=expertRec(id); return e?e.name:'通用助手'; }
-function expertIcon(id){ const e=expertRec(id); return e?e.icon:'🤖'; }
+const EXPERT_ICONS={
+  general:'<path d="M3.2 4.6 6.4 8l-3.2 3.4M8.2 11.4h4.6"/>',
+  software_engineer:'<path d="M5.6 4.4 2.6 8l3 3.6M10.4 4.4 13.4 8l-3 3.6M9.2 3.2 6.8 12.8"/>',
+  fullstack:'<path d="M8 2.6 13.4 5.4 8 8.2 2.6 5.4z"/><path d="M2.6 8 8 10.8 13.4 8M2.6 10.6 8 13.4l5.4-2.8"/>',
+  frontend:'<rect x="2.5" y="3" width="11" height="10" rx="1.6"/><path d="M2.5 5.8h11M4.8 4.4h.01M6.6 4.4h.01"/>',
+  backend:'<ellipse cx="8" cy="4.2" rx="4.6" ry="1.8"/><path d="M3.4 4.2v3.6c0 1 2 1.8 4.6 1.8s4.6-.8 4.6-1.8V4.2M3.4 7.8v3.6c0 1 2 1.8 4.6 1.8s4.6-.8 4.6-1.8V7.8"/>',
+  devops:'<path d="M3 4.5h10M3 8h10M3 11.5h10"/><circle cx="5.4" cy="4.5" r="1.3"/><circle cx="10.2" cy="8" r="1.3"/><circle cx="6.4" cy="11.5" r="1.3"/>',
+  security:'<path d="M8 2.4 12.6 4.2v3.5c0 3-1.9 4.8-4.6 5.9-2.7-1.1-4.6-2.9-4.6-5.9V4.2z"/><path d="M6 7.8l1.4 1.4 2.6-2.8"/>',
+  data_analyst:'<path d="M3 12.8h10M4.8 11V7.6M8 11V4.8M11.2 11V6.2"/>',
+  data_scientist:'<path d="M6.2 2.8h3.6M6.7 2.8v3.1L3.5 11a1.6 1.6 0 0 0 1.3 2.4h6.4a1.6 1.6 0 0 0 1.3-2.4L9.3 5.9V2.8"/><path d="M5.6 9.6h4.8"/>',
+  ml_engineer:'<rect x="4.5" y="4.5" width="7" height="7" rx="1.4"/><path d="M6.5 2.5v2M9.5 2.5v2M6.5 11.5v2M9.5 11.5v2M2.5 6.5h2M2.5 9.5h2M11.5 6.5h2M11.5 9.5h2"/>',
+  product_manager:'<rect x="3" y="3.4" width="10" height="10" rx="1.6"/><path d="M5.3 6.4h5.4M5.3 9h4M5.3 11.6h2.6"/>',
+  ux_designer:'<path d="M3.2 12.8l.7-3L10.6 3.1a1.2 1.2 0 0 1 1.7 0l.6.6a1.2 1.2 0 0 1 0 1.7L6.2 12.1z"/><path d="M9.3 4.4l2.3 2.3"/>',
+  tech_writer:'<path d="M4 2.8h5.2L12 5.6v7.6H4z"/><path d="M6 7h4M6 9.2h4M6 11.4h2.6"/>',
+  translator:'<circle cx="8" cy="8" r="5.2"/><path d="M2.8 8h10.4M8 2.8c1.5 1.4 2.3 3.2 2.3 5.2S9.5 11.8 8 13.2c-1.5-1.4-2.3-3.2-2.3-5.2S6.5 4.2 8 2.8z"/>',
+  copywriter:'<path d="M3 6.2v3.6l8 3V3.2z"/><path d="M11 5.2h1.4a1.4 1.4 0 0 1 0 2.8H11M4.6 10l.8 3h1.8"/>',
+  academic:'<path d="M3 3.6h4a1.4 1.4 0 0 1 1 1.4v8a1.4 1.4 0 0 0-1-1.4H3zM13 3.6H9a1.4 1.4 0 0 0-1 1.4v8a1.4 1.4 0 0 1 1-1.4h4z"/>',
+  legal:'<path d="M8 3v10M5 13h6M3.2 5.4h9.6M5.2 5.4 3.4 9.2h3.6zM10.8 5.4 9 9.2h3.6z"/>',
+  finance:'<path d="M5 4.5 8 8l3-3.5M8 8v4M5.8 9h4.4M5.8 11h4.4"/>',
+  assistant:'<path d="M2.6 5.2h6.2l1.4 1.5h3.2v6.1H2.6z"/><path d="M2.6 5.2V4.2h4l1 1"/>'
+};
+function expertIcon(id){
+  const body=EXPERT_ICONS[id]||EXPERT_ICONS.general;
+  return '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+body+'</svg>';
+}
 
 function loadExperts(){
   try{
@@ -1876,7 +1909,7 @@ function updateExpertChip(){
   const chip=$('expChip'); if(!chip) return;
   if(expert==='general'){ chip.hidden=true; return; }
   chip.hidden=false;
-  $('expChipIcon').textContent=expertIcon(expert);
+  $('expChipIcon').innerHTML=expertIcon(expert);
   $('expChipName').textContent=expertName(expert);
 }
 
@@ -1906,7 +1939,7 @@ function renderExperts(){
     cats[c].forEach(e=>{
       const on=e.id===expert?' on':'';
       html+='<div class="exp-card'+on+'" data-id="'+esc(e.id)+'" onclick="setExpert(\''+esc(e.id)+'\')">'
-        +'<div class="ec-top"><span class="ec-ic">'+esc(e.icon)+'</span>'
+        +'<div class="ec-top"><span class="ec-ic">'+expertIcon(e.id)+'</span>'
         +'<span class="ec-name">'+esc(e.name)+'</span>'
         +'<span class="ec-check">✓</span></div>'
         +'<div class="ec-desc">'+esc(e.desc)+'</div></div>';
@@ -3752,7 +3785,7 @@ async function openSession(id){
 /* ---------------- 启动 ---------------- */
 let _mmData=null, _mmErrShown=false;
 let _gwCfg=null, _gwAvailable=false;
-let _appVersion='1.17', _latestRelease=null, _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='', _pendingShowCard=false;
+let _appVersion='1.2.0', _latestRelease=null, _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='', _pendingShowCard=false;
 const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 
 async function refreshModels(){

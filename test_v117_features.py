@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""v1.17 增量回归：云端/本地上下文实时探测 + 思考强度档位。"""
+"""v1.17/v1.2.0 增量回归：云端/本地上下文实时探测 + 思考强度档位。"""
 import http.server
 import json
 import os

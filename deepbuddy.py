@@ -93,7 +93,7 @@ ATTACH_DIR = os.path.join(WORK_DIR, "_attachments")
 # 环境里会被清掉，所以除了 localStorage 再写一一份到磁盘做兜底。
 CONFIG_PATH = os.path.join(_DATA_BASE, "config.json")
 # 当前版本与更新检查：Gitee 发行版作为唯一更新源。
-APP_VERSION = "1.17"
+APP_VERSION = "1.2.0"
 APP_REPO = "liu-xingyuec/deepbuddy"
 APP_RELEASES_URL = "https://gitee.com/%s/releases" % APP_REPO
 OLLAMA = "http://localhost:11434"
