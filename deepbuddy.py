@@ -52,6 +52,7 @@ import execpolicy         # 命令前缀规则（破甲模式下只记录不拦�
 import rollout            # 运行事件流 jsonl
 import worktree_util      # git worktree 工作副本
 import remote_control     # 手机扫码远程控制（局域网控制页 + 二维码）
+import bot_channel        # 手机机器人通道（微信 / QQ 扫码绑定，聊天窗口远程控制）
 
 import webview
 
@@ -94,7 +95,7 @@ ATTACH_DIR = os.path.join(WORK_DIR, "_attachments")
 # 环境里会被清掉，所以除了 localStorage 再写一一份到磁盘做兜底。
 CONFIG_PATH = os.path.join(_DATA_BASE, "config.json")
 # 当前版本与更新检查：Gitee 发行版作为唯一更新源。
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 APP_REPO = "liu-xingyuec/deepbuddy"
 APP_RELEASES_URL = "https://gitee.com/%s/releases" % APP_REPO
 OLLAMA = "http://localhost:11434"
@@ -5638,6 +5639,9 @@ def check_latest_release(force=False):
 _REMOTE_PENDING = None
 _REMOTE_HUB = None
 _REMOTE_LOCK = threading.RLock()
+_BOT_SESSIONS = {}
+_BOT_CHANNEL = None
+_BOT_LOCK = threading.RLock()
 
 
 def _remote_running_task():
@@ -5694,7 +5698,7 @@ def _remote_host_get_state(tid="", since=0):
                 "events": events, "total": total}
 
 
-def _remote_host_send(text):
+def _remote_host_send(text, conv_key=""):
     k, t = _remote_running_task()
     if t is not None:
         return {"ok": False, "error": "电脑上已有任务正在运行，请等它完成或先停止"}
@@ -5702,7 +5706,13 @@ def _remote_host_send(text):
     if not text:
         return {"ok": False, "error": "内容为空"}
     model = _remote_pick_model()
-    r = Api().send("", text, model, None, "agent", "general")
+    prev_tid = ""
+    if conv_key:
+        with _BOT_LOCK:
+            prev_tid = str(_BOT_SESSIONS.get(conv_key) or "")
+    with _LOCK:
+        use_tid = prev_tid if (prev_tid and prev_tid in TASKS) else ""
+    r = Api().send(use_tid, text, model, None, "agent", "general")
     if not isinstance(r, dict) or r.get("error"):
         return {"ok": False, "error": (r or {}).get("error", "发送失败")}
     tid = str(r.get("task_id") or "")
@@ -5711,6 +5721,9 @@ def _remote_host_send(text):
         if tid in TASKS:
             TASKS[tid]["source"] = "remote"
             TASKS[tid]["title"] = title
+    if conv_key and tid:
+        with _BOT_LOCK:
+            _BOT_SESSIONS[conv_key] = tid
     global _REMOTE_PENDING
     _REMOTE_PENDING = {"tid": tid, "text": text, "title": title}
     return {"ok": True, "task_id": tid, "model": model}
@@ -5738,6 +5751,30 @@ def _remote_hub():
                 stop_task = staticmethod(_remote_host_stop)
             _REMOTE_HUB = remote_control.RemoteHub(_RemoteHost())
         return _REMOTE_HUB
+
+
+def _bot_host_get_final(tid):
+    """读取任务最终结果全文（聊天机器人回传用，不走截断的 get_state）。"""
+    with _LOCK:
+        t = TASKS.get(tid) or {}
+        for ev in reversed(list(t.get("events") or [])):
+            kind = str(ev.get("kind") or "")
+            if kind in ("final", "error", "cancel"):
+                return {"kind": kind, "text": str(ev.get("text") or "")}
+    return {}
+
+
+def _bot_channel():
+    global _BOT_CHANNEL
+    with _BOT_LOCK:
+        if _BOT_CHANNEL is None:
+            class _BotHost:
+                get_state = staticmethod(_remote_host_get_state)
+                send_text = staticmethod(_remote_host_send)
+                stop_task = staticmethod(_remote_host_stop)
+                get_final = staticmethod(_bot_host_get_final)
+            _BOT_CHANNEL = bot_channel.BotChannel(_BotHost(), _DATA_BASE)
+        return _BOT_CHANNEL
 
 
 class Api:
@@ -6581,6 +6618,25 @@ class Api:
             _REMOTE_PENDING = None
         return p or {}
 
+    # ---------- 手机机器人通道（微信 / QQ 扫码绑定） ----------
+    def bot_state(self):
+        try:
+            return _bot_channel().state()
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def bot_wechat_qr(self):
+        return _bot_channel().wechat_start_qr()
+
+    def bot_wechat_unbind(self):
+        return _bot_channel().wechat_unbind()
+
+    def bot_qq_qr(self):
+        return _bot_channel().qq_start_qr()
+
+    def bot_qq_unbind(self):
+        return _bot_channel().qq_unbind()
+
 
 def main():
     global _WINDOW
@@ -6591,6 +6647,15 @@ def main():
     profile = os.path.join(_DATA_BASE, "wv2_profile")
     os.makedirs(profile, exist_ok=True)
     api = Api()
+    # 启动已绑定的微信 / QQ 机器人（后台线程，不阻塞窗口；未绑定时什么也不做）
+    try:
+        bc = _bot_channel()
+        with _BOT_LOCK:
+            for k, v in ((bc._data.get("sessions") or {}) if isinstance(bc._data, dict) else {}).items():
+                if isinstance(v, str) and v:
+                    _BOT_SESSIONS[str(k)] = v
+    except Exception:
+        pass
     # 冻结模式下 ui.html 从 PyInstaller 解包目录读取
     if getattr(sys, "frozen", False):
         ui_path = os.path.join(sys._MEIPASS, "ui.html")
@@ -6642,5 +6707,11 @@ if __name__ == "__main__":
         try:
             if _REMOTE_HUB is not None:
                 _REMOTE_HUB.stop()
+        except Exception:
+            pass
+        # 微信 / QQ 机器人通道
+        try:
+            if _BOT_CHANNEL is not None:
+                _BOT_CHANNEL.shutdown()
         except Exception:
             pass

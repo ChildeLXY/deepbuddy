@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 import os
 import importlib.util
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 HERE = os.path.abspath(SPECPATH)
 ASSETS = os.path.join(HERE, "_build_assets")
@@ -49,7 +49,11 @@ a = Analysis(
                    'pptx', 'pptx.util', 'pptx.enum.text', 'pptx.enum.shapes',
                    'pptx.dml.color', 'edge_tts', 'imageio_ffmpeg',
                    'pyautogui', 'pygetwindow', 'pyperclip', 'mss',
-                   'playwright', 'playwright.sync_api', 'remote_control', 'qrcode', 'qrcode.image.pil', 'qrcode.image.base', 'qrcode.main', 'qrcode.util', 'qrcode.constants'],
+                   'playwright', 'playwright.sync_api', 'remote_control', 'bot_channel',
+                   'qrcode', 'qrcode.image.pil', 'qrcode.image.base', 'qrcode.main', 'qrcode.util', 'qrcode.constants',
+                   'httpx', 'httpcore', 'h11', 'anyio', 'sniffio', 'pydantic', 'pydantic_core',
+                   'cryptography', 'aiohttp', 'multidict', 'yarl', 'frozenlist', 'aiosignal', 'propcache', 'attrs']
+                   + collect_submodules('wechat_openclaw') + collect_submodules('qqbot_agent_sdk'),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
