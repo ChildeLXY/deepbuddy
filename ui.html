@@ -417,6 +417,58 @@
     .think-pop.max *{animation:none!important}
     .think-pop.max .think-stars{display:none}
   }
+  /* ===== 空闲页背景（WorkBuddy 风格） ===== */
+  .chat-bg{position:absolute;inset:0;z-index:0;pointer-events:none;background-size:cover;background-position:center;
+    background-repeat:no-repeat;opacity:0;transform:scale(1.035);transition:opacity .38s ease,filter .22s ease;
+    will-change:opacity,filter}
+  .chat-bg::after{content:"";position:absolute;inset:0;
+    background:linear-gradient(180deg,rgba(249,249,247,.24),rgba(249,249,247,.38))}
+  html[data-theme="dark"] .chat-bg::after{background:linear-gradient(180deg,rgba(10,10,12,.42),rgba(10,10,12,.58))}
+  .chat.empty.bg-on .chat-bg{opacity:var(--chat-bg-op,.88);filter:blur(var(--chat-bg-blur,0px))}
+  .chat.empty.bg-on::before{opacity:0}
+  .chat.empty.bg-on .chat-head{background:color-mix(in srgb,var(--bg) 58%,transparent)}
+  .chat.empty.bg-on .composer-card{background:color-mix(in srgb,var(--card) 84%,transparent);
+    backdrop-filter:blur(18px) saturate(1.25);-webkit-backdrop-filter:blur(18px) saturate(1.25)}
+  .chat.empty.bg-on #empty .sugs button{background:color-mix(in srgb,var(--card) 86%,transparent);
+    backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+  .chat.empty.bg-on #empty h2{text-shadow:0 2px 18px rgba(255,255,255,.35)}
+  html[data-theme="dark"] .chat.empty.bg-on #empty h2{text-shadow:0 2px 18px rgba(0,0,0,.55)}
+  .bg-toggle{display:none;align-items:center;gap:5px}
+  .bg-toggle svg{width:13px;height:13px;flex:0 0 13px}
+  .chat.empty .bg-toggle{display:inline-flex}
+  .bg-pop{width:352px;padding:14px 15px 13px;border-radius:16px}
+  .bg-pop .bg-sub{font-size:10.5px;color:#85858d;margin-left:7px}
+  .bg-pop .bg-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+  .bg-tile{position:relative;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:#252528;overflow:hidden;
+    cursor:pointer;padding:0;text-align:left;transition:border-color .14s,transform .14s}
+  .bg-tile:hover{border-color:rgba(255,255,255,.24);transform:translateY(-1px)}
+  .bg-tile.on{border-color:#7db8ff;box-shadow:0 0 0 2px rgba(125,184,255,.22)}
+  .bg-tile .bt-img{display:block;width:100%;height:52px;background-size:cover;background-position:center}
+  .bg-tile.bt-default .bt-img{background:linear-gradient(135deg,#2a2a2e,#1b1b1e 55%,#24242a);position:relative}
+  .bg-tile.bt-default .bt-img::after{content:"";position:absolute;inset:0;
+    background:radial-gradient(60% 80% at 70% 20%,rgba(124,140,255,.32),transparent 65%)}
+  .bg-tile .bt-nm{display:flex;align-items:center;justify-content:space-between;padding:5px 7px;font-size:10.5px;
+    color:#c9c9cf;white-space:nowrap}
+  .bg-tile.on .bt-nm{color:#fff}
+  .bg-tile .bt-ck{display:none;color:#8fc4ff;font-size:10px}
+  .bg-tile.on .bt-ck{display:inline}
+  .bg-tile.bt-custom .bt-img{display:flex;align-items:center;justify-content:center;background:#202024;color:#8f8f98}
+  .bg-tile.bt-custom .bt-img svg{width:18px;height:18px}
+  .bg-tile.bt-custom.has-img .bt-img{background-size:cover;background-position:center}
+  .bg-tile.bt-custom.has-img .bt-plus{display:none}
+  .bg-upload{display:inline-flex;align-items:center;justify-content:center;gap:6px;width:100%;margin-top:10px;padding:8px 10px;
+    border-radius:9px;background:#26262a;border:1px dashed rgba(255,255,255,.16);color:#c7c7ce;font-size:11.5px;
+    cursor:pointer;transition:.14s}
+  .bg-upload:hover{border-color:rgba(125,184,255,.5);color:#fff;background:#2b2d33}
+  .bg-upload svg{width:14px;height:14px}
+  .bg-tune{display:flex;flex-direction:column;gap:9px;margin-top:12px;padding-top:11px;border-top:1px solid rgba(255,255,255,.07)}
+  .bg-tune label{display:flex;align-items:center;gap:9px;font-size:11px;color:#9a9aa2}
+  .bg-tune label span{flex:0 0 36px}
+  .bg-tune input[type=range]{flex:1;min-width:0;height:4px;accent-color:#7aa7ff;cursor:pointer}
+  .bg-tune em{flex:0 0 36px;text-align:right;font-style:normal;font-size:10.5px;color:#c5c5cc;font-variant-numeric:tabular-nums}
+  .bg-foot{display:flex;align-items:center;justify-content:space-between;margin-top:11px;font-size:10px;color:#7d7d85}
+  .bg-reset{font-size:10.5px;color:#9ec9ff;background:transparent;border:0;padding:0;cursor:pointer}
+  .bg-reset:hover{color:#d5e9ff;text-decoration:underline}
   /* ===== WorkBuddy 同款模型选择浮层 ===== */
   #model{display:none}
   .model-pill{display:inline-flex;align-items:center;gap:5px;width:auto;max-width:230px;border:0;background:#2a2a2d;border-radius:9px;
@@ -1533,11 +1585,16 @@
 
   <!-- ============ 中栏 ============ -->
   <section class="chat" id="chat">
+    <div class="chat-bg" id="chatBg" aria-hidden="true"></div>
     <div class="chat-head">
       <div class="chat-title" id="chatTitle">对话</div>
       <div class="chat-sub" id="chatSub">说一句话，它自己动手</div>
       <div class="grow"></div>
       <div class="state"><i class="dot" id="dot"></i><span id="stateText">检测后端…</span></div>
+      <button class="chip-btn bg-toggle" id="btnChatBg" type="button" onclick="toggleBgPop(event)" title="更换空闲页背景（未开始任务时显示）">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.4" y="3" width="11.2" height="10" rx="2"/><circle cx="6" cy="6.4" r="1.1"/><path d="M3.2 11.4l3.1-3 2.2 2.1 1.8-1.7 2.5 2.6"/></svg>
+        <span>更换背景</span>
+      </button>
       <button class="chip-btn burst-btn" id="btnBurst" onclick="toggleBurst()" title="破甲模式：跳过确认，所有权限直接放行">破甲模式</button>
       <button class="chip-btn" id="btnPanel" onclick="togglePanel()" title="显示/隐藏蜂群面板">执行明细</button>
       <button class="chip-btn" id="btnStop" onclick="stopTask()" disabled>停止</button>
@@ -1838,6 +1895,20 @@
       <button class="think-inf" id="thinkInf" type="button" onclick="thinkInfinity(event)" title="思考强度">∞</button>
     </div>
   </div>
+  <div class="ctx-pop bg-pop" id="bgPop" hidden>
+    <div class="cp-h"><b>空闲页背景</b><span class="bg-sub">未开始任务时显示</span><span class="x" onclick="closeBgPop(event)">&times;</span></div>
+    <div class="bg-grid" id="bgGrid"></div>
+    <button class="bg-upload" type="button" onclick="pickBgFile()">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10.5V3.2M5.2 5.8 8 3l2.8 2.8M3 10.2v2.2h10v-2.2"/></svg>
+      上传自定义图片
+    </button>
+    <input type="file" id="bgFile" accept="image/*" hidden onchange="onBgFile(event)">
+    <div class="bg-tune">
+      <label><span>模糊</span><input type="range" id="bgBlur" min="0" max="16" step="1" value="0" oninput="setBgTuning('blur',this.value)"><em id="bgBlurVal">0px</em></label>
+      <label><span>透明度</span><input type="range" id="bgOpacity" min="25" max="100" step="1" value="88" oninput="setBgTuning('opacity',this.value)"><em id="bgOpacityVal">88%</em></label>
+    </div>
+    <div class="bg-foot"><span>纯本地保存 · 仅空闲页显示</span><button class="bg-reset" type="button" onclick="resetBg()">恢复默认</button></div>
+  </div>
   <div id="toast"></div>
 
 <script>
@@ -2000,6 +2071,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     b.classList.toggle('on', b.dataset.mode===themeMode);
   });
   // 欢迎页/空时间线先渲染出来，不等后端就绪
+  loadChatBgCache();
   if(!$('msgs').children.length) renderEmpty();
   $('steps').innerHTML='<div class="empty-steps">蜂群待命中。<br>发一条任务，主 Agent 会带着参谋一起动手。</div>';
   bumpStats();
@@ -2630,6 +2702,167 @@ document.addEventListener('click',function(e){
   if(m&&!m.hidden&&!m.contains(e.target)&&e.target.id!=='navMore') hideMoreMenu();
 });
 
+/* ---------------- 空闲页背景（WorkBuddy 风格） ---------------- */
+const BG_PRESETS=[
+  {id:'', name:'默认'},
+  {id:'bg_aurora.jpg', name:'极光冰湖'},
+  {id:'bg_dawn.jpg', name:'晨雾远山'},
+  {id:'bg_sakura.jpg', name:'樱色云海'},
+  {id:'bg_star.jpg', name:'星夜海面'}
+];
+const CHAT_BG_DEFAULT={mode:'none',preset:'',custom:'',blur:0,opacity:88};
+let _chatBg=Object.assign({},CHAT_BG_DEFAULT), _bgSaveTimer=null, _bgDirty=false;
+
+function normalizeChatBg(o){
+  const x=Object.assign({},CHAT_BG_DEFAULT);
+  if(o&&typeof o==='object'){
+    x.mode=(o.mode==='preset'||o.mode==='custom')?o.mode:'none';
+    x.preset=typeof o.preset==='string'?o.preset:'';
+    x.custom=typeof o.custom==='string'?o.custom:'';
+    x.blur=Math.max(0,Math.min(16,Number(o.blur)||0));
+    x.opacity=Math.max(25,Math.min(100,Number(o.opacity)||88));
+  }
+  if(x.mode==='preset' && !BG_PRESETS.some(p=>p.id&&p.id===x.preset)) x.mode='none';
+  if(x.mode==='custom' && !x.custom) x.mode='none';
+  return x;
+}
+function chatBgImage(){
+  if(_chatBg.mode==='custom' && _chatBg.custom) return 'url("'+_chatBg.custom.replace(/"/g,'%22')+'")';
+  if(_chatBg.mode==='preset' && _chatBg.preset) return 'url("'+_chatBg.preset+'")';
+  return '';
+}
+function applyChatBg(){
+  const chat=$('chat'), layer=$('chatBg');
+  const img=chatBgImage();
+  if(layer){
+    layer.style.backgroundImage=img||'none';
+    layer.style.setProperty('--chat-bg-op',(_chatBg.opacity/100).toFixed(2));
+    layer.style.setProperty('--chat-bg-blur',_chatBg.blur+'px');
+  }
+  if(chat) chat.classList.toggle('bg-on',!!img);
+  const bl=$('bgBlur'), op=$('bgOpacity');
+  if(bl) bl.value=String(_chatBg.blur);
+  if(op) op.value=String(_chatBg.opacity);
+  const blv=$('bgBlurVal'), opv=$('bgOpacityVal');
+  if(blv) blv.textContent=_chatBg.blur+'px';
+  if(opv) opv.textContent=_chatBg.opacity+'%';
+  renderBgGrid();
+}
+function saveBgCache(){ try{ localStorage.setItem('db.chatBg', JSON.stringify(_chatBg)); }catch(e){} }
+function saveChatBg(){
+  _bgDirty=true; saveBgCache();
+  try{ if(window.pywebview&&window.pywebview.api) window.pywebview.api.set_pref('chat_bg', JSON.parse(JSON.stringify(_chatBg))); }catch(e){}
+}
+function scheduleSaveChatBg(){ clearTimeout(_bgSaveTimer); _bgSaveTimer=setTimeout(saveChatBg,180); }
+function renderBgGrid(){
+  const g=$('bgGrid'); if(!g) return;
+  let h='';
+  BG_PRESETS.forEach(function(p){
+    const on=_chatBg.mode==='none'?p.id==='':(_chatBg.mode==='preset'&&p.id===_chatBg.preset);
+    const img=p.id?('background-image:url(\''+p.id+'\')'):'';
+    h+='<button type="button" class="bg-tile'+(p.id?'':' bt-default')+(on?' on':'')+'" onclick="bgPickPreset(\''+p.id+'\',event)">'+
+       '<span class="bt-img" style="'+img+'"></span>'+
+       '<span class="bt-nm"><span>'+p.name+'</span><span class="bt-ck">✓</span></span></button>';
+  });
+  const hasCustom=!!_chatBg.custom, customOn=_chatBg.mode==='custom';
+  const cimg=hasCustom?(' style="background-image:url(\''+_chatBg.custom+'\')"'):'';
+  h+='<button type="button" class="bg-tile bt-custom'+(hasCustom?' has-img':'')+(customOn?' on':'')+'" onclick="bgPickPreset(\'__custom__\',event)">'+
+     '<span class="bt-img"'+cimg+'>'+
+     '<svg class="bt-plus" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg></span>'+
+     '<span class="bt-nm"><span>自定义</span><span class="bt-ck">✓</span></span></button>';
+  g.innerHTML=h;
+}
+function loadChatBgCache(){
+  try{
+    const raw=localStorage.getItem('db.chatBg');
+    if(raw){ const o=JSON.parse(raw); if(o&&typeof o==='object') _chatBg=normalizeChatBg(o); }
+  }catch(e){}
+  applyChatBg();
+}
+function loadChatBgPref(){
+  try{
+    if(!window.pywebview||!window.pywebview.api) return;
+    window.pywebview.api.get_pref('chat_bg').then(function(v){
+      if(_bgDirty) return;
+      if(v&&typeof v==='object'){ _chatBg=normalizeChatBg(v); applyChatBg(); saveBgCache(); }
+    }).catch(function(){});
+  }catch(e){}
+}
+function bgPickPreset(id,ev){
+  if(ev&&ev.stopPropagation) ev.stopPropagation();
+  if(id==='__custom__'){
+    if(_chatBg.custom){ _chatBg.mode='custom'; applyChatBg(); saveChatBg(); toast('已切换自定义背景',1600); }
+    else pickBgFile();
+    return;
+  }
+  if(!id){ _chatBg.mode='none'; _chatBg.preset=''; }
+  else { _chatBg.mode='preset'; _chatBg.preset=id; }
+  applyChatBg(); saveChatBg();
+}
+function setBgTuning(key,val){
+  const n=Number(val)||0;
+  if(key==='blur') _chatBg.blur=Math.max(0,Math.min(16,Math.round(n)));
+  else if(key==='opacity') _chatBg.opacity=Math.max(25,Math.min(100,Math.round(n)));
+  applyChatBg(); scheduleSaveChatBg();
+}
+function pickBgFile(){
+  const f=$('bgFile'); if(!f) return;
+  try{ f.value=''; }catch(e){}
+  f.click();
+}
+function onBgFile(ev){
+  const file=ev.target&&ev.target.files&&ev.target.files[0];
+  if(!file) return;
+  if(!/^image\//.test(file.type||'')){ toast('请选择图片文件',2600); return; }
+  const fr=new FileReader();
+  fr.onload=function(){
+    const img=new Image();
+    img.onload=function(){
+      const w0=img.naturalWidth||img.width, h0=img.naturalHeight||img.height;
+      if(!w0||!h0){ toast('读取图片失败',2600); return; }
+      const sc=Math.min(1,1600/w0,1000/h0);
+      const cw=Math.max(1,Math.round(w0*sc)), ch=Math.max(1,Math.round(h0*sc));
+      const cv=document.createElement('canvas'); cv.width=cw; cv.height=ch;
+      const ctx=cv.getContext('2d'); if(!ctx){ toast('处理图片失败',2600); return; }
+      ctx.fillStyle='#141416'; ctx.fillRect(0,0,cw,ch); ctx.drawImage(img,0,0,cw,ch);
+      let url=''; try{ url=cv.toDataURL('image/jpeg',0.86); }catch(e){}
+      if(!url){ toast('处理图片失败',2600); return; }
+      _chatBg.custom=url; _chatBg.mode='custom';
+      applyChatBg(); saveChatBg(); toast('已应用自定义背景',1800);
+    };
+    img.onerror=function(){ toast('无法解析这张图片',2600); };
+    img.src=fr.result;
+  };
+  fr.onerror=function(){ toast('读取图片失败',2600); };
+  fr.readAsDataURL(file);
+}
+function resetBg(){
+  _chatBg.mode='none'; _chatBg.preset=''; _chatBg.blur=0; _chatBg.opacity=88;
+  applyChatBg(); saveChatBg(); toast('已恢复默认背景',1800);
+}
+function openBgPop(){
+  const pop=$('bgPop'), btn=$('btnChatBg'); if(!pop||!btn) return;
+  ['ctxPop','thinkPop','wbPick'].forEach(function(id){ const p=$(id); if(p) p.hidden=true; });
+  applyChatBg(); pop.hidden=false;
+  const r=btn.getBoundingClientRect(), w=pop.offsetWidth, h=pop.offsetHeight;
+  let left=Math.min(innerWidth-w-12, Math.max(12, r.right-w));
+  let top=r.bottom+8; if(top+h>innerHeight-12) top=Math.max(12, r.top-h-8);
+  pop.style.left=left+'px'; pop.style.top=top+'px';
+}
+function toggleBgPop(ev){
+  if(ev&&ev.stopPropagation) ev.stopPropagation();
+  const p=$('bgPop'); if(!p) return;
+  if(!p.hidden){ closeBgPop(); return; }
+  openBgPop();
+}
+function closeBgPop(ev){ if(ev&&ev.stopPropagation) ev.stopPropagation(); const p=$('bgPop'); if(p) p.hidden=true; }
+document.addEventListener('click',function(e){
+  const p=$('bgPop'), b=$('btnChatBg');
+  if(!p||p.hidden) return;
+  if(p.contains(e.target)||(b&&b.contains(e.target))) return;
+  closeBgPop();
+});
+
 /* ---------------- 消息 ---------------- */
 const EMPTY_HTML=
   '<div id="empty">'+
@@ -2647,10 +2880,12 @@ const EMPTY_HTML=
 function renderEmpty(){
   $('msgs').innerHTML=EMPTY_HTML;
   const c=$('chat'); if(c) c.classList.add('empty');
+  applyChatBg();
 }
 function clearEmpty(){
   const e=$('empty'); if(e) e.remove();
   const c=$('chat'); if(c) c.classList.remove('empty');
+  const bp=$('bgPop'); if(bp) bp.hidden=true;
 }
 
 function addMsg(role,text,files){
@@ -4648,6 +4883,7 @@ async function boot(){
   ta.focus();
   initVersion();
   loadThinkPref();
+  loadChatBgPref();
 
   await refreshModels();
 }

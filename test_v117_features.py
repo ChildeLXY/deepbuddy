@@ -182,7 +182,8 @@ def main():
     html = open(os.path.join(BASE, "ui.html"), encoding="utf-8").read()
     for needle in ("upd-fx", "uf-orb", "uf-sheen", "thinkStarFlow", "thinkGradFlow", "thinkInf",
                    "think-pill", "think-pop", "thinkRange", "reasoning_pref",
-                   "wbCtxProbe", "wbCtxDetect", "cpOpts", "redetectCtx"):
+                   "wbCtxProbe", "wbCtxDetect", "cpOpts", "redetectCtx",
+                   "chatBg", "bgPop", "BG_PRESETS", "chat_bg", "bg_aurora.jpg"):
         check(needle in html, "界面包含 " + needle)
     check("context_info(sel.value, !!force)" in html, "模型选择浮层实时探测调用")
 

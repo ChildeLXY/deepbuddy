@@ -14,7 +14,8 @@ def pkg_dir(name):
 
 # ---- 数据文件 ----
 datas = [('ui.html', '.'), ('avatar_body.png', '.'), ('avatar_head.png', '.'),
-         ('avatar_face.png', '.'), ('avatar_wm.png', '.')]
+         ('avatar_face.png', '.'), ('avatar_wm.png', '.'),
+         ('bg_aurora.jpg', '.'), ('bg_dawn.jpg', '.'), ('bg_sakura.jpg', '.'), ('bg_star.jpg', '.')]
 # python-pptx 自带默认模板
 datas += collect_data_files('pptx')
 
