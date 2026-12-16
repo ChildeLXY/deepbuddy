@@ -3988,10 +3988,23 @@ def _brief(tool, args):
     a = args or {}
     if tool in ("read_file", "write_file", "append_file", "list_dir", "write_docx",
                 "append_docx", "edit_file"):
+        if tool == "read_file" and isinstance(a.get("paths"), list):
+            ps = [str(x) for x in a["paths"] if str(x).strip()]
+            return "、".join(ps[:4]) + (" 等 %d 个" % len(ps) if len(ps) > 4 else "")
         extra = ""
         if tool == "read_file" and (a.get("offset") or a.get("limit")):
             extra = " @%s+%s 行" % (a.get("offset") or 1, a.get("limit") or 400)
         return str(a.get("path", "")) + extra
+    if tool == "apply_patch":
+        patch = str(a.get("patch") or "")
+        files = []
+        for ln in patch.splitlines():
+            m = re.match(r"^\*\*\*\s+(?:Add|Update|Delete)\s+File:\s*(.+)$", ln.strip())
+            if m:
+                name = m.group(1).strip()
+                if name not in files:
+                    files.append(name)
+        return "、".join(files[:4]) + (" 等 %d 个" % len(files) if len(files) > 4 else "") or "补丁"
     if tool in ("grep", "glob"):
         return "%s  ·  %s" % (a.get("pattern", ""), a.get("path", ".") or ".")
     if tool in ("run_shell", "start_process"):

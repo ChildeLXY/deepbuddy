@@ -929,7 +929,8 @@
   /* 会话列表独立滚动，底部工具条固定在栏底 */
   .rail{overflow-y:auto;overflow-x:hidden}
   #sessList{flex:0 0 auto;max-height:34vh;overflow-y:auto;margin-bottom:4px}
-  .rail-foot{flex:0 0 auto}
+  .rail-foot{flex:0 0 auto;position:sticky;bottom:0;z-index:4;background:var(--rail);padding-bottom:2px;
+    box-shadow:0 -10px 14px -12px rgba(0,0,0,.18)}
 
   /* 对话区 */
   .chat-head{height:54px;border-bottom:1px solid var(--border);background:var(--bg);backdrop-filter:none}
@@ -1142,6 +1143,52 @@
   html[data-buddy="burst"] .trow .tbody{border-left-color:rgba(56,240,255,.30);color:#9fd8e0}
   html[data-buddy="burst"] .trow[data-ok="1"] .tstat{color:#38f0ff;text-shadow:0 0 8px rgba(56,240,255,.5)}
   html[data-buddy="burst"] .trow[data-ok="0"] .tstat{color:#ff4d6d}
+
+  /* ===== 对话内思考链（DSH 风格：共用时 + 思考 + 工具步骤） ===== */
+  .trace{margin:2px auto 10px;max-width:768px;width:100%;box-sizing:border-box;
+    font-size:13px;color:var(--muted);animation:thinkIn .22s ease}
+  .trace-head{display:inline-flex;align-items:center;gap:6px;padding:3px 7px;margin-left:-7px;
+    border-radius:8px;cursor:pointer;user-select:none;color:var(--muted);font-size:13px;line-height:22px}
+  .trace-head:hover{background:var(--card2);color:var(--text2)}
+  .trace-dot{width:5px;height:5px;border-radius:50%;background:var(--muted);opacity:.65;
+    animation:thinkPulse 1.3s ease-in-out infinite;flex:none}
+  .trace-title{white-space:nowrap}
+  .trace-head .trace-chev{display:inline-flex;opacity:.55;transition:transform .18s ease}
+  .trace.collapsed .trace-head .trace-chev{transform:rotate(-90deg)}
+  .trace-body{margin-top:2px;display:flex;flex-direction:column}
+  .trace.collapsed .trace-body{display:none}
+  .trace-row{margin:0 -8px;border-radius:8px;transition:background .15s ease}
+  .trace-row:hover{background:var(--card2)}
+  .trace-line{display:flex;align-items:center;gap:8px;min-height:29px;padding:2px 8px;cursor:pointer;
+    min-width:0}
+  .trace-ico{flex:none;width:15px;height:15px;display:inline-flex;align-items:center;justify-content:center;
+    color:var(--muted);opacity:.78}
+  .trace-ico svg{width:14px;height:14px;display:block}
+  .trace-label{flex:none;color:var(--text2);font-size:13px;white-space:nowrap}
+  .trace-think .trace-label{max-width:70vw;overflow:hidden;text-overflow:ellipsis}
+  .trace-sub{flex:none;font-size:11.5px;color:var(--faint);margin-left:2px}
+  .trace-arg{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    color:var(--muted);font-size:12.5px}
+  .trace-stat{flex:none;font-size:11px;color:var(--faint);margin-left:auto}
+  .trace-row[data-ok="0"] .trace-stat{color:#d93025}
+  .trace-chev{flex:none;display:inline-flex;color:var(--muted);opacity:0;
+    transition:opacity .15s ease,transform .18s ease}
+  .trace-row:hover .trace-chev,.trace-row.open .trace-chev{opacity:.45}
+  .trace-think .trace-chev{opacity:.5}
+  .trace-row.open > .trace-line .trace-chev{transform:rotate(90deg)}
+  .trace-detail{display:none;margin:0 8px 7px 31px;padding-left:10px;border-left:2px solid var(--border);
+    font-size:12px;line-height:1.68;white-space:pre-wrap;word-break:break-word;color:var(--text2)}
+  .trace-row.open .trace-detail{display:block}
+  .trace-think-txt{max-height:240px;overflow-y:auto;padding-right:4px;color:var(--muted)}
+  .trace-think-txt::-webkit-scrollbar,.trace-detail::-webkit-scrollbar{width:5px}
+  .trace-think-txt::-webkit-scrollbar-thumb,.trace-detail::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+  .trace-args{color:var(--muted);margin-bottom:3px;font-family:"Cascadia Mono",Consolas,monospace}
+  .trace-res{font-family:"Cascadia Mono",Consolas,monospace;font-size:11.5px;max-height:230px;overflow:auto;white-space:pre-wrap}
+  .trace-diff{display:inline-flex;gap:4px;font-size:11.5px;font-family:"Cascadia Mono",Consolas,monospace;flex:none}
+  .trace-diff .add{color:#1a7f37}.trace-diff .del{color:#d93025}
+  html[data-buddy="burst"] .trace-label{color:#dff6ff}
+  html[data-buddy="burst"] .trace-row:hover{background:rgba(56,240,255,.06)}
+  html[data-buddy="burst"] .trace-detail{border-left-color:rgba(56,240,255,.30);color:#9fd8e0}
 
   /* ---------- 更新速览卡片（小海报式弹窗） ---------- */
   .upd-mask{position:fixed;inset:0;background:rgba(8,10,16,.46);backdrop-filter:blur(5px);
@@ -2706,6 +2753,7 @@ async function send(){
   gvReset();
   planEl=null; planCard=null;
   const arts=$('arts'); if(arts) arts.remove();
+  traceReset();
   try{
     const r=await window.pywebview.api.send(lastTaskId||'',text,$('model').value,atts,mode,expert);
     if(r&&r.error){ addMsg('err',r.error); reset(); return; }
@@ -2714,37 +2762,160 @@ async function send(){
   }catch(e){ addMsg('err','启动失败：'+e); reset(); }
 }
 
-/* ---------------- 深度思考卡片（DeepSeek 风） ---------------- */
-let CUR_THINK=null, THINK_T0=0;
-function thinkStart(){
+/* ---------------- 对话内思考链（DSH 风格：共用时 + 思考 + 工具步骤） ---------------- */
+let CUR_TRACE=null, CUR_THINK=null, CUR_TOOL=null, TRACE_PENDING=[];
+const TRACE_CHEV_R='<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="m3 2 3 3-3 3"/></svg>';
+const TRACE_CHEV_D='<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="m2 3.5 3 3 3-3"/></svg>';
+
+function traceFmtDur(ms){
+  const s=Math.max(0,Math.round(ms/1000));
+  if(s<60) return s+' 秒';
+  return Math.floor(s/60)+' 分 '+(s%60)+' 秒';
+}
+function traceEnsure(){
+  if(CUR_TRACE) return CUR_TRACE;
   clearEmpty();
-  if(CUR_THINK) return;
-  const d=document.createElement('div'); d.className='thinkcard open';
-  d.innerHTML='<div class="th"><span class="dot"></span><b>深度思考中</b>'+
-    '<span class="tt"></span><span class="ar">▼</span></div><div class="tb"></div>';
-  d.querySelector('.th').onclick=function(){ d.classList.toggle('open'); };
+  const d=document.createElement('div'); d.className='trace';
+  d.innerHTML='<div class="trace-head"><span class="trace-dot"></span><span class="trace-title">共用时 0 秒</span>'+
+    '<span class="trace-chev">'+TRACE_CHEV_D+'</span></div><div class="trace-body"></div>';
+  d.querySelector('.trace-head').onclick=function(){ d.classList.toggle('collapsed'); };
   $('msgs').appendChild(d);
-  CUR_THINK=d; THINK_T0=Date.now();
+  CUR_TRACE={el:d,body:d.querySelector('.trace-body'),title:d.querySelector('.trace-title'),
+             t0:Date.now(),timer:null,done:false};
+  CUR_TRACE.timer=setInterval(function(){
+    if(!CUR_TRACE||CUR_TRACE.done) return;
+    CUR_TRACE.title.textContent='共用时 '+traceFmtDur(Date.now()-CUR_TRACE.t0);
+  },500);
   scrollBottom();
+  return CUR_TRACE;
+}
+function traceEnd(secs){
+  if(!CUR_TRACE||CUR_TRACE.done) return;
+  const t=CUR_TRACE; t.done=true;
+  if(t.timer){ clearInterval(t.timer); t.timer=null; }
+  const ms=(typeof secs==='number'&&secs>0)?secs*1000:(Date.now()-t.t0);
+  t.title.textContent='共用时 '+traceFmtDur(ms);
+  t.el.classList.add('done');
+  const dot=t.el.querySelector('.trace-dot'); if(dot) dot.remove();
+}
+function traceReset(){
+  if(CUR_TRACE&&CUR_TRACE.timer) clearInterval(CUR_TRACE.timer);
+  CUR_TRACE=null; CUR_THINK=null; CUR_TOOL=null; TRACE_PENDING=[];
+}
+function traceIcon(kind){
+  const P={
+    book:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.2h4.1c.8 0 1.4.5 1.4 1.3v8.2c0-.7-.6-1.2-1.4-1.2H2.5z"/><path d="M13.5 3.2H9.4c-.8 0-1.4.5-1.4 1.3v8.2c0-.7.6-1.2 1.4-1.2h4.1z"/></svg>',
+    term:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.2 6.4 8 3 11.8"/><path d="M8 11.8h5"/></svg>',
+    edit:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="m10.7 2.8 2.5 2.5-7 7-3 .5.5-3z"/><path d="m9.4 4.1 2.5 2.5"/></svg>',
+    search:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="7.1" cy="7.1" r="4.1"/><path d="m10.2 10.2 3 3"/></svg>',
+    globe:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="5.6"/><path d="M2.6 8h10.8M8 2.4c1.7 1.6 2.6 3.5 2.6 5.6S9.7 12 8 13.6C6.3 12 5.4 10.1 5.4 8S6.3 4 8 2.4z"/></svg>',
+    folder:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"><path d="M2.2 4.2h4l1.3 1.5h6.3v6.5H2.2z"/></svg>',
+    img:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.2" y="3" width="11.6" height="10" rx="1.5"/><circle cx="5.6" cy="6.2" r="1"/><path d="m3 11.5 3-2.6 2.2 2 1.8-1.4 3 2"/></svg>',
+    gear:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="2.1"/><path d="M8 2.2v1.5M8 12.3v1.5M2.2 8h1.5M12.3 8h1.5M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1"/></svg>'
+  };
+  return P[kind]||P.gear;
+}
+function traceToolMeta(tool,args){
+  const t=String(tool||''), a=String(args||'');
+  const M={
+    read_file:['book','读取文件内容'], write_file:['edit','写入文件'], append_file:['edit','追加文件'],
+    edit_file:['edit','修改文件'], apply_patch:['edit','应用补丁'], bulk_replace:['edit','批量替换'],
+    list_dir:['folder','查看目录'], grep:['search','搜索文件内容'], glob:['search','查找文件'],
+    run_shell:['term','执行命令'], run_python:['term','运行 Python'], start_process:['term','启动进程'],
+    poll_process:['term','查看进程'], stop_process:['term','结束进程'], web_search:['globe','联网搜索'],
+    fetch_url:['globe','读取网页'], write_docx:['edit','生成 Word'], append_docx:['edit','追加 Word'],
+    write_pptx:['edit','生成 PPT'], make_video:['img','生成视频'], ai_video:['img','生成 AI 视频'],
+    text_to_speech:['gear','生成配音'], swarm:['gear','蜂群分析'], finish:['gear','收尾'], worktree:['folder','工作副本']
+  };
+  let icon='gear', label=t||'工具';
+  if(M[t]){ icon=M[t][0]; label=M[t][1]; }
+  else if(t.indexOf('browser_')===0){
+    icon='globe';
+    const sub=t.slice(8);
+    const B={open:'打开页面',click:'点击页面',type:'输入文本',extract:'提取页面内容',screenshot:'页面截图',
+      scroll:'滚动页面',press:'按键',back:'后退',forward:'前进',tabs:'查看标签页',switch_tab:'切换标签页',
+      wait:'等待页面',close:'关闭页面'};
+    label='浏览器 · '+(B[sub]||sub);
+  }else if(t.indexOf('computer_')===0){
+    icon='img';
+    const sub=t.slice(9);
+    const C={screen:'查看屏幕',screenshot:'屏幕截图',windows:'查看窗口',activate:'切换窗口',click:'点击屏幕',
+      move:'移动鼠标',type:'输入文本',hotkey:'快捷键',press:'按键',scroll:'滚动屏幕',open:'打开应用',
+      wait:'等待',clipboard:'剪贴板'};
+    label='电脑 · '+(C[sub]||sub);
+  }else if(t.indexOf('mcp_')===0){ label='MCP 工具'; }
+  return {icon:icon,label:label,arg:a};
+}
+function traceThinkTitle(text){
+  const lines=String(text||'').replace(/\r/g,'').split('\n');
+  for(let i=0;i<lines.length;i++){
+    let s=lines[i].trim();
+    if(!s||s.indexOf('```')===0) continue;
+    s=s.replace(/^#{1,6}\s*/,'').replace(/^[>*\-\u2022]\s*/,'').replace(/^\d+[.)、]\s*/,'');
+    s=s.replace(/[`*_]/g,'').replace(/^(用户|User|思考|Reasoning)\s*[:：]\s*/i,'').trim();
+    if(s.length<3) continue;
+    const cut=s.search(/[。！？!?；;]/);
+    if(cut>=4) s=s.slice(0,cut);
+    if(s.length>30) s=s.slice(0,30);
+    return s.trim();
+  }
+  return '';
+}
+function traceThinkStart(){
+  const tr=traceEnsure();
+  const row=document.createElement('div'); row.className='trace-row trace-think open';
+  row.innerHTML='<div class="trace-line"><span class="trace-ico">'+traceIcon('book')+'</span>'+
+    '<span class="trace-label">正在思考…</span><span class="trace-sub"></span>'+
+    '<span class="trace-chev">'+TRACE_CHEV_D+'</span></div>'+
+    '<div class="trace-detail"><div class="trace-think-txt"></div></div>';
+  row.querySelector('.trace-line').onclick=function(){ row.classList.toggle('open'); };
+  tr.body.appendChild(row);
+  CUR_THINK={row:row,txt:row.querySelector('.trace-think-txt'),label:row.querySelector('.trace-label'),
+             sub:row.querySelector('.trace-sub'),t0:Date.now()};
+  scrollBottom();
+  return CUR_THINK;
+}
+function traceError(ev){
+  const tr=traceEnsure();
+  if(CUR_THINK) thinkEnd();
+  const row=document.createElement('div'); row.className='trace-row trace-tool'; row.dataset.ok='0';
+  row.innerHTML='<div class="trace-line"><span class="trace-ico">'+traceIcon('gear')+'</span>'+
+    '<span class="trace-label">出错</span><span class="trace-arg"></span>'+
+    '<span class="trace-stat">失败</span><span class="trace-chev">'+TRACE_CHEV_R+'</span></div>'+
+    '<div class="trace-detail"><div class="trace-res"></div></div>';
+  row.querySelector('.trace-arg').textContent=String(ev.text||'').split('\n')[0].slice(0,120);
+  row.querySelector('.trace-res').textContent=ev.text||'';
+  row.querySelector('.trace-line').onclick=function(){ row.classList.toggle('open'); };
+  tr.body.appendChild(row);
+  scrollBottom();
+}
+
+/* ---------------- 深度思考卡片（DeepSeek 风） ---------------- */
+let THINK_T0=0;
+function thinkStart(){
+  if(CUR_THINK) return;
+  traceEnsure();
+  traceThinkStart();
 }
 function thinkDelta(t){
   if(!CUR_THINK) thinkStart();
   if(!CUR_THINK) return;
-  const b=CUR_THINK.querySelector('.tb');
-  b.textContent+=t;
+  CUR_THINK.txt.textContent+=t;
+  const title=traceThinkTitle(CUR_THINK.txt.textContent);
+  if(title) CUR_THINK.label.textContent=title;
   const m=$('msgs');
   if(m.scrollHeight-m.scrollTop-m.clientHeight<140) scrollBottom();
-  b.scrollTop=b.scrollHeight;
 }
 function thinkEnd(secs){
   if(!CUR_THINK) return;
-  const d=CUR_THINK; CUR_THINK=null;
-  const s=(typeof secs==='number'&&secs>0)?Math.round(secs)
-        :Math.max(1,Math.round((Date.now()-THINK_T0)/1000));
-  d.classList.remove('open');
-  const h=d.querySelector('.th');
-  h.innerHTML='<span style="opacity:.5">✦</span><b>已深度思考</b>'+
-    '<span class="tt">用时 '+s+' 秒</span><span class="ar">▼</span>';
+  const o=CUR_THINK; CUR_THINK=null;
+  const s=(typeof secs==='number'&&secs>0)?Math.max(1,Math.round(secs))
+        :Math.max(1,Math.round((Date.now()-o.t0)/1000));
+  const title=traceThinkTitle(o.txt.textContent);
+  if(title) o.label.textContent=title;
+  else if(!o.label.textContent||o.label.textContent==='正在思考…') o.label.textContent='思考过程';
+  o.sub.textContent=s+' 秒';
+  o.row.classList.remove('open');
 }
 
 /* 破甲回执：把后端现算的真实边界贴出来 */
@@ -2770,35 +2941,52 @@ async function showGuardCard(){
 }
 
 /* ---------------- 工具调用行（DSH 式一行一条，点开看参数与返回值） ---------------- */
-let CUR_TOOL=null;
 function toolRow(ev){
-  clearEmpty();
   if(CUR_THINK) thinkEnd();          /* 思考结束才动手，视觉上先想后做 */
-  const d=document.createElement('div');
-  d.className='trow';
-  d.dataset.ok=ev.ok===false?'0':'1';
-  d.innerHTML='<div class="th1"><span class="ti">⚙</span>'+
-    '<b class="tn"></b><span class="tdot"></span><span class="ts"></span>'+
-    '<span class="tstat">执行中</span><span class="tchev">›</span></div>'+
-    '<div class="tbody"><div class="targs"></div><div class="tres"></div></div>';
-  d.querySelector('.tn').textContent=ev.tool||'tool';
-  d.querySelector('.ts').textContent=ev.args||'';
-  d.querySelector('.targs').textContent=ev.args?('参数  '+ev.args):'';
-  d.querySelector('.th1').onclick=function(){ d.classList.toggle('open'); };
-  $('msgs').appendChild(d);
-  CUR_TOOL=d;
+  const tr=traceEnsure();
+  const meta=traceToolMeta(ev.tool,ev.args);
+  const row=document.createElement('div');
+  row.className='trace-row trace-tool';
+  row.dataset.ok=ev.ok===false?'0':'1';
+  row.innerHTML='<div class="trace-line"><span class="trace-ico">'+traceIcon(meta.icon)+'</span>'+
+    '<span class="trace-label">'+esc(meta.label)+'</span><span class="trace-arg"></span>'+
+    '<span class="trace-stat"></span><span class="trace-chev">'+TRACE_CHEV_R+'</span></div>'+
+    '<div class="trace-detail"><div class="trace-args"></div><div class="trace-res"></div></div>';
+  row.querySelector('.trace-arg').textContent=meta.arg||'';
+  const argsEl=row.querySelector('.trace-args');
+  if(meta.arg) argsEl.textContent='参数  '+meta.arg;
+  row.querySelector('.trace-line').onclick=function(){ row.classList.toggle('open'); };
+  tr.body.appendChild(row);
+  const o={row:row,tool:String(ev.tool||''),stat:row.querySelector('.trace-stat'),
+           res:row.querySelector('.trace-res'),done:false};
+  o.stat.textContent=ev.ok===false?'失败':'执行中';
+  CUR_TOOL=o; TRACE_PENDING.push(o);
   const m=$('msgs');
   if(m.scrollHeight-m.scrollTop-m.clientHeight<160) scrollBottom();
+  return o;
 }
 function toolResult(ev){
-  if(!CUR_TOOL){ toolRow({tool:ev.tool,args:'',ok:true}); }
-  const d=CUR_TOOL; if(!d) return;
-  const bad=/^(错误|失败|error|exception|traceback)/i.test(String(ev.text||''));
-  d.dataset.ok=bad?'0':'1';
-  d.querySelector('.tstat').textContent=bad?'出错':'完成';
-  const box=d.querySelector('.tres');
-  box.textContent=(ev.text||'').slice(0,1200);
-  if(ev.truncated) box.textContent+='\n…（已截断）';
+  let o=null;
+  for(let i=TRACE_PENDING.length-1;i>=0;i--){
+    if(TRACE_PENDING[i].tool===String(ev.tool||'')){ o=TRACE_PENDING.splice(i,1)[0]; break; }
+  }
+  if(!o) o=CUR_TOOL;
+  if(!o) o=toolRow({tool:ev.tool,args:'',ok:true});
+  if(CUR_TOOL===o) CUR_TOOL=null;
+  o.done=true;
+  const txt=String(ev.text||'');
+  const bad=/^(错误|失败|error|exception|traceback|已被安全策略拦截)/i.test(txt) || o.row.dataset.ok==='0';
+  o.row.dataset.ok=bad?'0':'1';
+  o.stat.textContent=bad?'失败':'';
+  o.res.textContent=txt.slice(0,1600)+(ev.truncated?'\n…（已截断）':'');
+  o.res.style.display=o.res.textContent?'block':'none';
+  const dm=txt.match(/\+(\d+)\s*-(\d+)/);
+  if(dm && dm[1] && dm[2]){
+    const line=o.row.querySelector('.trace-line'), stat=o.row.querySelector('.trace-stat');
+    const d=document.createElement('span'); d.className='trace-diff';
+    d.innerHTML='<span class="add">+'+esc(dm[1])+'</span><span class="del">-'+esc(dm[2])+'</span>';
+    line.insertBefore(d,stat);
+  }
   const m=$('msgs');
   if(m.scrollHeight-m.scrollTop-m.clientHeight<160) scrollBottom();
 }
@@ -2819,7 +3007,7 @@ async function tick(){
     else if(ev.kind==='plan_propose'){ renderPlanProposal(ev); }
     else if(ev.kind==='plan'){ renderPlanCard(ev.plan); }
     else if(ev.kind==='artifact'){ addArtifact(ev); }
-    else if(ev.kind==='thought'||ev.kind==='error'){ pushStep(ev); }
+    else if(ev.kind==='thought'||ev.kind==='error'){ pushStep(ev); if(ev.kind==='error') traceError(ev); }
     else if(ev.kind==='think_start'){ thinkStart(); }
     else if(ev.kind==='think_delta'){ thinkDelta(ev.text||''); }
     else if(ev.kind==='think_end'){ thinkEnd(ev.secs); }
@@ -2827,6 +3015,7 @@ async function tick(){
     else if(ev.kind==='result'){ toolResult(ev); pushStep(ev); }
     else if(ev.kind==='final'){
       if(CUR_THINK) thinkEnd();
+      traceEnd();
       addMsg('ai',ev.text||'（完成）');
       hideConfirm();
       setStatus('完成',false); setState('ok','就绪');
@@ -2851,6 +3040,8 @@ function stopNow(text){
 }
 
 function reset(keepStatus){
+  if(typeof CUR_THINK!=='undefined'&&CUR_THINK) thinkEnd();
+  traceEnd();
   taskId=null; curStep=null;
   hideConfirm();
   $('btnSend').disabled=false; $('btnStop').disabled=true;
@@ -2900,6 +3091,7 @@ function newTask(){
   planEl=null; planCard=null;
   const arts=$('arts'); if(arts) arts.remove();
   $('steps').innerHTML='<div class="empty-steps">还没有动作。<br>发一条任务，它会一步步动手。</div>';
+  traceReset();
   setStatus('空闲',false);
   updateCtxRing({used:0,pct:0});
   refreshCtxBase();
