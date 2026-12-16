@@ -1486,6 +1486,50 @@
   }
   .app-ver.update-off .av-dot{background:var(--faint);box-shadow:none}
   .app-ver.update-off{color:var(--faint);border-color:var(--border)}
+  /* ---------- 手机扫码控制弹窗 ---------- */
+  .remote-mask{position:fixed;inset:0;background:rgba(0,0,0,.42);z-index:88;display:none}
+  .remote-mask.on{display:block}
+  .remote-modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.97);
+    width:min(430px,92vw);max-height:92vh;z-index:89;display:none;flex-direction:column;
+    background:var(--bg);border:1px solid var(--border);border-radius:18px;
+    box-shadow:0 28px 90px rgba(0,0,0,.45);overflow:hidden}
+  .remote-modal.on{display:flex;transform:translate(-50%,-50%) scale(1)}
+  .rm-head{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--border)}
+  .rm-head b{font-size:15px}
+  .rm-head .x{margin-left:auto;font-size:21px;line-height:1;color:var(--muted);cursor:pointer}
+  .rm-head .x:hover{color:var(--text)}
+  .rm-body{padding:15px 18px 10px;overflow:auto;display:flex;flex-direction:column;gap:11px}
+  .rm-status{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text2);min-height:19px}
+  .rm-qr{display:flex;align-items:center;justify-content:center;padding:11px;border-radius:16px;
+    background:#fff;align-self:center;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+  .rm-qr img{display:block;width:214px;height:214px;object-fit:contain;border-radius:4px}
+  .rm-qr img:not([src]),.rm-qr img[src=""]{visibility:hidden}
+  .rm-url{display:flex;align-items:center;gap:6px}
+  .rm-url input{flex:1;min-width:0;font-size:11px;color:var(--muted);background:var(--card);
+    border:1px solid var(--border);border-radius:8px;padding:7px 9px;outline:none}
+  .rm-url button{flex:0 0 auto;padding:7px 10px;border:1px solid var(--border);border-radius:8px;
+    background:var(--card);color:var(--text2);font-size:11px;font-weight:600;cursor:pointer}
+  .rm-url button:hover{border-color:var(--border-h);color:var(--text)}
+  .rm-hint{font-size:12px;line-height:1.7;color:var(--text2);margin:0}
+  .rm-hint b{color:var(--text);font-weight:650}
+  .rm-steps{display:flex;flex-direction:column;gap:6px;font-size:11.5px;color:var(--text2);line-height:1.55}
+  .rm-step{display:flex;align-items:flex-start;gap:8px}
+  .rm-step i{flex:0 0 18px;width:18px;height:18px;border-radius:50%;background:var(--accent-soft);
+    color:var(--accent);font-style:normal;font-size:10.5px;font-weight:700;display:grid;place-items:center;margin-top:1px}
+  .rm-devices{font-size:11.5px;color:var(--muted);background:var(--card);border:1px solid var(--border2);
+    border-radius:10px;padding:8px 10px;line-height:1.55;word-break:break-word}
+  .rm-devices b{color:var(--text2)}
+  .rm-note{font-size:10.5px;color:var(--faint);line-height:1.55}
+  .rm-actions{display:flex;gap:7px;padding:11px 18px 15px;border-top:1px solid var(--border2)}
+  .rm-btn{flex:1;padding:9px 8px;border-radius:10px;border:1px solid var(--border);background:var(--card);
+    color:var(--text2);font-size:12px;font-weight:600;white-space:nowrap;cursor:pointer;transition:.13s}
+  .rm-btn:hover{border-color:var(--border-h);background:var(--card2);color:var(--text)}
+  .rm-btn.primary{background:var(--accent);color:var(--on-accent);border-color:transparent}
+  .rm-btn.primary:hover{filter:brightness(1.06)}
+  .rm-btn.danger{color:var(--err);border-color:var(--err-border);background:var(--err-bg)}
+  .rm-btn.danger:hover{background:var(--err-bg);filter:brightness(1.06)}
+  html[data-buddy="burst"] .remote-modal{border-color:rgba(56,240,255,.35);
+    box-shadow:0 0 0 1px rgba(56,240,255,.16),0 24px 80px rgba(0,0,0,.55)}
 </style>
 </head>
 <body>
@@ -1560,6 +1604,10 @@
     </div>
 
     <div class="rail-foot">
+      <button class="ghost" id="btnRemote" onclick="openRemoteModal()" title="用手机 QQ / 微信扫码远程控制 DeepBuddy">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4.4" y="1.8" width="7.2" height="12.4" rx="1.7"/><path d="M7.1 12.1h1.8"/><rect x="6" y="4" width="1.5" height="1.5" rx=".2"/><rect x="8.5" y="4" width="1.5" height="1.5" rx=".2"/><rect x="6" y="6.5" width="1.5" height="1.5" rx=".2"/><path d="M8.5 6.5h1.5v1.5H8.5z"/></svg>
+        手机扫码控制
+      </button>
       <button class="ghost" onclick="openModelPanel()" title="启动 llama.cpp 并设置每个模型的上下文窗口（Ctrl+M）">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4h10M3 8h10M3 12h6"/><circle cx="12" cy="12" r="2"/></svg>
         模型与上下文
@@ -1577,7 +1625,7 @@
       </button>
       <button class="app-ver" id="appVer" type="button" onclick="onVersionClick()" title="检查更新">
         <span class="av-dot" id="avDot"></span>
-        <span id="avText">v1.2.0</span>
+        <span id="avText">v1.3.0</span>
         <span class="av-refresh">↻</span>
       </button>
     </div>
@@ -1828,7 +1876,7 @@
       <div class="upd-vers">
         <span class="upd-old" id="updOld">v1.16</span>
         <span class="upd-arrow" id="updArrow">→</span>
-        <span class="upd-new" id="updNew">v1.2.0</span>
+        <span class="upd-new" id="updNew">v1.3.0</span>
       </div>
       <div class="upd-name" id="updName"></div>
     </div>
@@ -1909,6 +1957,36 @@
     </div>
     <div class="bg-foot"><span>纯本地保存 · 仅空闲页显示</span><button class="bg-reset" type="button" onclick="resetBg()">恢复默认</button></div>
   </div>
+  <!-- 手机扫码控制 -->
+  <div class="remote-mask" id="remoteMask" onclick="closeRemoteModal(event)"></div>
+  <div class="remote-modal" id="remoteModal" role="dialog" aria-modal="true">
+    <div class="rm-head">
+      <b>手机扫码控制</b>
+      <span class="x" title="关闭" onclick="closeRemoteModal()">&times;</span>
+    </div>
+    <div class="rm-body">
+      <div class="rm-status"><i class="dot" id="rmDot"></i><span id="rmStatusText">正在启动局域网服务…</span></div>
+      <div class="rm-qr"><img id="rmQr" alt="手机扫码控制二维码"></div>
+      <div class="rm-url">
+        <input id="rmUrl" readonly placeholder="控制链接生成中…">
+        <button type="button" onclick="copyRemoteUrl()">复制链接</button>
+      </div>
+      <div class="rm-hint">用手机 <b>QQ</b> 或 <b>微信</b>「扫一扫」扫描二维码，即可绑定这台电脑并打开手机控制页。</div>
+      <div class="rm-steps">
+        <div class="rm-step"><i>1</i><span>手机和电脑连接同一个 Wi-Fi。</span></div>
+        <div class="rm-step"><i>2</i><span>打开手机 QQ 或微信「扫一扫」扫描上方二维码。</span></div>
+        <div class="rm-step"><i>3</i><span>在手机页面里发任务、看执行进度、查看结果或停止任务。</span></div>
+      </div>
+      <div class="rm-devices" id="rmDevices">尚未绑定手机，等待扫码…</div>
+      <div class="rm-note">二维码等同于控制密钥，仅限本人使用；关闭弹窗后服务继续运行，可在下方随时关闭。若手机打不开，请确认在同一 Wi-Fi，并允许 Windows 防火墙访问 DeepBuddy。</div>
+    </div>
+    <div class="rm-actions">
+      <button class="rm-btn primary" type="button" onclick="refreshRemoteQr()">刷新二维码</button>
+      <button class="rm-btn" type="button" onclick="copyRemoteUrl()">复制链接</button>
+      <button class="rm-btn danger" type="button" onclick="stopRemoteServer()">关闭服务</button>
+    </div>
+  </div>
+
   <div id="toast"></div>
 
 <script>
@@ -2863,6 +2941,92 @@ document.addEventListener('click',function(e){
   closeBgPop();
 });
 
+/* ---------------- 手机扫码控制 ---------------- */
+let _remoteInfo=null, _remoteTimer=null;
+function remoteAgo(ts){
+  const n=Number(ts||0); if(!n) return '';
+  const s=Math.max(0,Math.round(Date.now()/1000-n));
+  if(s<15) return '刚刚';
+  if(s<60) return s+' 秒前';
+  if(s<3600) return Math.floor(s/60)+' 分钟前';
+  return Math.floor(s/3600)+' 小时前';
+}
+function renderRemoteInfo(r){
+  _remoteInfo=r||{};
+  if(!r||!r.ok||!r.running) return;
+  const img=$('rmQr'); if(img&&r.qr) img.src=r.qr;
+  const url=$('rmUrl'); if(url) url.value=r.url||'';
+  const dot=$('rmDot'), st=$('rmStatusText');
+  if(dot) dot.className='dot '+(r.lan===false?'err':'ok');
+  if(st) st.textContent=r.lan===false
+    ? ('服务已启动 · 未检测到局域网地址（'+r.ip+'）')
+    : ('局域网服务已开启 · '+r.ip+':'+r.port);
+  const box=$('rmDevices'); if(!box) return;
+  const ds=r.devices||[];
+  if(!ds.length){ box.textContent='尚未绑定手机，等待扫码…'; return; }
+  box.innerHTML='<b>已绑定 '+ds.length+' 台设备</b>：'+ds.map(function(d){
+    return esc(d.name||'手机')+(d.ip?(' · '+esc(d.ip)):'')+(d.last_seen?(' · '+esc(remoteAgo(d.last_seen))):'');
+  }).join('；');
+}
+async function pollRemoteInfo(){
+  const m=$('remoteModal'); if(!m||!m.classList.contains('on')) return;
+  try{
+    const r=await window.pywebview.api.remote_status();
+    if(r&&r.ok&&r.running) renderRemoteInfo(r);
+  }catch(e){}
+}
+async function openRemoteModal(){
+  const m=$('remoteMask'), d=$('remoteModal'); if(!m||!d) return;
+  m.classList.add('on'); d.classList.add('on');
+  $('rmQr').removeAttribute('src'); $('rmUrl').value='';
+  $('rmDot').className='dot'; $('rmStatusText').textContent='正在启动局域网服务…';
+  $('rmDevices').textContent='尚未绑定手机，等待扫码…';
+  let r=null;
+  try{ r=await window.pywebview.api.remote_start(); }
+  catch(e){ r={ok:false,error:String(e)}; }
+  if(!r||!r.ok){
+    $('rmDot').className='dot err';
+    $('rmStatusText').textContent='启动失败：'+((r&&r.error)||'未知错误');
+    toast('手机控制服务启动失败');
+    return;
+  }
+  renderRemoteInfo(r);
+  if(_remoteTimer) clearInterval(_remoteTimer);
+  _remoteTimer=setInterval(pollRemoteInfo,1800);
+}
+async function refreshRemoteQr(){
+  $('rmStatusText').textContent='正在刷新二维码…';
+  let r=null;
+  try{ r=await window.pywebview.api.remote_refresh(); }
+  catch(e){ r={ok:false,error:String(e)}; }
+  if(!r||!r.ok){ toast('刷新失败：'+((r&&r.error)||'未知错误')); return; }
+  renderRemoteInfo(r);
+  toast('二维码已刷新，旧二维码已失效');
+}
+async function copyRemoteUrl(){
+  const input=$('rmUrl'); const u=(input&&input.value||'').trim();
+  if(!u){ toast('还没有可复制的链接'); return; }
+  try{
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(u); toast('已复制控制链接'); return;
+    }
+  }catch(e){}
+  try{
+    input.focus(); input.select(); document.execCommand('copy'); toast('已复制控制链接');
+  }catch(e){ toast('复制失败，请手动选中复制'); }
+}
+async function stopRemoteServer(){
+  try{ await window.pywebview.api.remote_stop(); }catch(e){}
+  closeRemoteModal();
+  toast('已关闭手机控制服务');
+}
+function closeRemoteModal(ev){
+  if(ev && ev.target!==$('remoteMask')) return;
+  const m=$('remoteMask'), d=$('remoteModal');
+  if(m) m.classList.remove('on'); if(d) d.classList.remove('on');
+  if(_remoteTimer){ clearInterval(_remoteTimer); _remoteTimer=null; }
+}
+
 /* ---------------- 消息 ---------------- */
 const EMPTY_HTML=
   '<div id="empty">'+
@@ -3517,6 +3681,42 @@ async function send(){
   }catch(e){ addMsg('err','启动失败：'+e); reset(); }
 }
 
+/* 手机端发来的任务：桌面端接管展示同一份事件流 */
+function attachRemoteTask(p){
+  if(!p||!p.tid||taskId) return;
+  const text=String(p.text||'');
+  const title=String(p.title||text.replace(/\s+/g,' ').slice(0,24)||'手机任务');
+  clearEmpty();
+  try{ closeBgPop(); }catch(e){}
+  addMsg('user',text,[]);
+  $('chatTitle').textContent=title;
+  $('btnSend').disabled=true; $('btnStop').disabled=false;
+  setState('busy','手机发来的任务'); setStatus('手机端已发送，运行中…',true);
+  setPanel(true);
+  $('steps').innerHTML='<div class="tree-root"><span class="tr-dot"></span><div><div class="tr-k">手机任务</div><div class="tr-v">'+esc(title)+'</div></div></div>';
+  curStep=null; CUR_SWARM=null;
+  gvReset();
+  planEl=null; planCard=null;
+  const arts=$('arts'); if(arts) arts.remove();
+  traceReset();
+  taskId=p.tid; lastTaskId=p.tid;
+  if(polling){ clearInterval(polling); polling=null; }
+  tick();
+  polling=setInterval(tick,250);
+}
+let _remoteWatchBusy=false;
+async function remoteWatch(){
+  if(_remoteWatchBusy||!window.pywebview||!window.pywebview.api) return;
+  if(!window.pywebview.api.remote_take_pending) return;
+  _remoteWatchBusy=true;
+  try{
+    const p=await window.pywebview.api.remote_take_pending();
+    if(p&&p.tid&&!taskId) attachRemoteTask(p);
+  }catch(e){}
+  _remoteWatchBusy=false;
+}
+setInterval(remoteWatch,1200);
+
 /* ---------------- 对话内思考链（DSH 风格：共用时 + 思考 + 工具步骤） ---------------- */
 let CUR_TRACE=null, CUR_THINK=null, CUR_TOOL=null, TRACE_PENDING=[];
 const TRACE_CHEV_R='<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="m3 2 3 3-3 3"/></svg>';
@@ -4020,7 +4220,7 @@ async function openSession(id){
 /* ---------------- 启动 ---------------- */
 let _mmData=null, _mmErrShown=false;
 let _gwCfg=null, _gwAvailable=false;
-let _appVersion='1.2.0', _latestRelease=null, _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='', _pendingShowCard=false;
+let _appVersion='1.3.0', _latestRelease=null, _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='', _pendingShowCard=false;
 const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 
 async function refreshModels(){
@@ -4858,6 +5058,8 @@ async function boot(){
       if(panel&&panel.classList.contains('on')) closeModelPanel(); else openModelPanel();
     }else if(e.key==='Escape'&&panel&&panel.classList.contains('on')){
       closeModelPanel();
+    }else if(e.key==='Escape'&&$('remoteModal')&&$('remoteModal').classList.contains('on')){
+      closeRemoteModal();
     }
   });
   ta.addEventListener('input',()=>{ ta.style.height='auto'; ta.style.height=Math.min(ta.scrollHeight,170)+'px'; });

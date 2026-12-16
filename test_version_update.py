@@ -15,14 +15,14 @@ def check(name, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + name + (("  -> " + str(detail)) if (detail and not cond) else ""))
 
 
-check("当前版本为 1.2.0", db.APP_VERSION == "1.2.0", db.APP_VERSION)
-check("版本元组可比较", db._version_tuple("v1.2.0") == (1, 2, 0), db._version_tuple("v1.2.0"))
-check("1.2.0 高于 1.1.9", db._version_tuple("1.2.0") > db._version_tuple("1.1.9"))
+check("当前版本为 1.3.0", db.APP_VERSION == "1.3.0", db.APP_VERSION)
+check("版本元组可比较", db._version_tuple("v1.3.0") == (1, 3, 0), db._version_tuple("v1.3.0"))
+check("1.3.0 高于 1.2.0", db._version_tuple("1.3.0") > db._version_tuple("1.2.0"))
 check("空版本不报错", db._version_tuple("") == (0,))
 
 fake = {
-    "tag_name": "v1.2.1",
-    "name": "DeepBuddy V1.2.1",
+    "tag_name": "v1.3.1",
+    "name": "DeepBuddy V1.3.1",
     "body": "新版本说明",
     "created_at": "2026-12-16T10:00:00+08:00",
     "assets": [
@@ -32,14 +32,14 @@ fake = {
 }
 info = db._release_info(fake)
 check("新 tag 判定为有更新", info["ok"] and info["has_update"], info)
-check("返回最新版本号", info["latest"] == "1.2.1", info)
+check("返回最新版本号", info["latest"] == "1.3.1", info)
 check("优先返回 exe 附件", info["download_url"].endswith("DeepBuddy.exe"), info)
-check("发行版页面地址", info["release_url"].endswith("/releases/tag/v1.2.1"), info)
+check("发行版页面地址", info["release_url"].endswith("/releases/tag/v1.3.1"), info)
 
-same = dict(fake, tag_name="v1.2.0")
+same = dict(fake, tag_name="v1.3.0")
 check("同版本不提示更新", db._release_info(same)["has_update"] is False)
 
-older = dict(fake, tag_name="v1.1.9")
+older = dict(fake, tag_name="v1.2.9")
 check("线上旧版本不提示更新", db._release_info(older)["has_update"] is False)
 
 check("bad release 不崩", db._release_info({})["ok"] is False)

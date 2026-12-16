@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>DeepBuddy 手机控制</title>
+<style>
+  :root{
+    --bg:#0f1115; --bg2:#13161c; --card:#191d25; --card2:#222732;
+    --line:rgba(255,255,255,.09); --line2:rgba(255,255,255,.055);
+    --text:#eef1f6; --text2:#c3cad6; --muted:#8c95a6; --faint:#667080;
+    --accent:#7aa7ff; --accent2:#a78bfa; --ok:#3ddc97; --warn:#f0b45a; --err:#ff7b7b;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--text);
+    font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    overscroll-behavior:none}
+  body{display:flex;justify-content:center}
+  #app{width:100%;max-width:560px;height:100%;height:100dvh;display:flex;flex-direction:column;
+    background:radial-gradient(120% 52% at 78% -10%,rgba(122,167,255,.16),transparent 62%),var(--bg)}
+  /* 顶部 */
+  .top{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:calc(12px + env(safe-area-inset-top)) 16px 12px;
+    border-bottom:1px solid var(--line2);background:rgba(15,17,21,.86);backdrop-filter:blur(14px)}
+  .logo{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:0 0 34px;
+    background:linear-gradient(145deg,#2a3550,#151a24);border:1px solid var(--line);
+    box-shadow:0 4px 14px rgba(0,0,0,.35);font-weight:800;font-size:16px;color:#dce8ff}
+  .brand{min-width:0;display:flex;flex-direction:column;line-height:1.25}
+  .brand b{font-size:15px;font-weight:700;letter-spacing:.1px}
+  .brand span{font-size:11px;color:var(--muted);margin-top:2px}
+  .pill{margin-left:auto;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;
+    font-size:11px;color:var(--text2);background:var(--card);border:1px solid var(--line);white-space:nowrap}
+  .pill i{width:7px;height:7px;border-radius:50%;background:var(--faint);flex:0 0 7px}
+  .pill.ok i{background:var(--ok);box-shadow:0 0 0 3px rgba(61,220,151,.14)}
+  .pill.busy i{background:var(--warn);box-shadow:0 0 0 3px rgba(240,180,90,.14);animation:pulse 1.1s infinite}
+  .pill.err i{background:var(--err);box-shadow:0 0 0 3px rgba(255,123,123,.14)}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .banner{flex:0 0 auto;padding:7px 16px;font-size:11px;color:var(--muted);background:rgba(122,167,255,.06);
+    border-bottom:1px solid var(--line2);display:flex;align-items:center;gap:6px}
+  .banner b{color:var(--text2);font-weight:600}
+  /* 消息区 */
+  #scroller{flex:1 1 auto;overflow-y:auto;padding:16px 14px 12px;display:flex;flex-direction:column;gap:12px}
+  .empty{margin:auto;text-align:center;padding:30px 22px;color:var(--muted);font-size:13px;line-height:1.85;max-width:320px}
+  .empty .ico{width:54px;height:54px;margin:0 auto 14px;border-radius:16px;display:grid;place-items:center;
+    background:linear-gradient(145deg,rgba(122,167,255,.18),rgba(167,139,250,.12));border:1px solid var(--line);
+    font-size:24px;color:var(--accent)}
+  .empty b{display:block;color:var(--text);font-size:15px;margin-bottom:4px}
+  .msg{display:flex;flex-direction:column;max-width:92%;animation:rise .22s ease both}
+  @keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .msg.user{align-self:flex-end;align-items:flex-end}
+  .msg.ai{align-self:flex-start;align-items:flex-start}
+  .msg .who{font-size:10.5px;color:var(--faint);margin:0 6px 4px}
+  .bubble{padding:10px 13px;border-radius:16px;white-space:pre-wrap;word-break:break-word;font-size:14px;line-height:1.68}
+  .msg.user .bubble{background:linear-gradient(135deg,#5b8def,#7a6cf0);color:#fff;border-bottom-right-radius:5px}
+  .msg.ai .bubble{background:var(--card);border:1px solid var(--line);border-bottom-left-radius:5px;color:var(--text)}
+  .msg.err .bubble{background:rgba(255,123,123,.09);border:1px solid rgba(255,123,123,.26);color:#ffbaba}
+  .msg.sys{align-self:center;max-width:100%}
+  .msg.sys .bubble{background:transparent;border:0;color:var(--faint);font-size:11.5px;padding:2px 8px}
+  /* 执行过程 */
+  #trace{flex:0 0 auto;margin:0 14px 6px;border:1px solid var(--line2);border-radius:12px;background:rgba(25,29,37,.72);overflow:hidden}
+  #trace[hidden]{display:none}
+  #trace summary{list-style:none;cursor:pointer;padding:8px 12px;font-size:11.5px;color:var(--muted);
+    display:flex;align-items:center;gap:7px;user-select:none}
+  #trace summary::-webkit-details-marker{display:none}
+  #trace summary::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);flex:0 0 6px}
+  #trace .chev{margin-left:auto;font-size:10px;opacity:.6;transition:transform .15s}
+  #trace[open] .chev{transform:rotate(90deg)}
+  #traceList{max-height:148px;overflow-y:auto;padding:0 12px 9px;display:flex;flex-direction:column;gap:5px}
+  .tr{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--text2);min-width:0}
+  .tr .k{flex:0 0 auto;color:var(--accent);font-size:10px;padding:1px 5px;border-radius:5px;
+    background:rgba(122,167,255,.11);border:1px solid rgba(122,167,255,.18)}
+  .tr .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+  .tr .s{flex:0 0 auto;font-size:10.5px;color:var(--faint)}
+  .tr.bad .s{color:var(--err)}
+  /* 状态条 */
+  .statusline{flex:0 0 auto;display:flex;align-items:center;gap:7px;padding:7px 16px;font-size:11.5px;color:var(--muted);
+    border-top:1px solid var(--line2);background:rgba(19,22,28,.75);min-height:34px}
+  .statusline .sd{width:6px;height:6px;border-radius:50%;background:var(--faint);flex:0 0 6px}
+  .statusline.busy .sd{background:var(--warn);animation:pulse 1.1s infinite}
+  .statusline.ok .sd{background:var(--ok)}
+  .statusline .st{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .statusline .md{font-size:10.5px;color:var(--faint);max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* 输入区 */
+  .composer{flex:0 0 auto;padding:10px 12px calc(10px + env(safe-area-inset-bottom));
+    border-top:1px solid var(--line);background:rgba(19,22,28,.94);backdrop-filter:blur(14px)}
+  .box{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:9px 10px 8px;transition:border-color .15s}
+  .box:focus-within{border-color:rgba(122,167,255,.55);box-shadow:0 0 0 3px rgba(122,167,255,.10)}
+  textarea{display:block;width:100%;min-height:24px;max-height:120px;resize:none;border:0;outline:none;
+    background:transparent;color:var(--text);font:inherit;font-size:15px;line-height:1.55;padding:2px 4px}
+  textarea::placeholder{color:var(--faint)}
+  .crow{display:flex;align-items:center;gap:8px;margin-top:6px}
+  .model-tag{font-size:10.5px;color:var(--faint);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+  .btn{border:1px solid var(--line);background:var(--card2);color:var(--text2);border-radius:999px;
+    padding:7px 13px;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer;transition:.13s}
+  .btn:active{transform:scale(.97)}
+  .btn.send{background:linear-gradient(135deg,#6d9bff,#8f7df5);color:#fff;border-color:transparent;
+    padding:7px 16px;box-shadow:0 4px 14px rgba(109,155,255,.24)}
+  .btn.send:disabled{opacity:.4;box-shadow:none}
+  .btn.stop{color:#ffb0b0;border-color:rgba(255,123,123,.32);background:rgba(255,123,123,.09)}
+  .btn.stop[hidden]{display:none}
+  /* 失效/断线遮罩 */
+  #overlay{position:fixed;inset:0;z-index:50;background:rgba(10,12,16,.86);backdrop-filter:blur(8px);
+    display:none;align-items:center;justify-content:center;padding:24px;text-align:center}
+  #overlay.on{display:flex}
+  .ov-card{max-width:320px;padding:24px 20px;border-radius:18px;background:var(--card);border:1px solid var(--line)}
+  .ov-card h2{font-size:16px;margin:0 0 8px}
+  .ov-card p{font-size:13px;line-height:1.7;color:var(--muted);margin:0}
+  #toast{position:fixed;left:50%;bottom:calc(110px + env(safe-area-inset-bottom));transform:translate(-50%,8px);
+    z-index:60;padding:8px 14px;border-radius:999px;background:var(--text);color:var(--bg);
+    font-size:12px;font-weight:600;opacity:0;pointer-events:none;transition:.18s;max-width:88vw;text-align:center}
+  #toast.on{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="logo">D</div>
+    <div class="brand"><b>DeepBuddy</b><span>手机远程控制 · 已绑定电脑</span></div>
+    <div class="pill" id="connPill"><i></i><span id="connText">连接中</span></div>
+  </header>
+  <div class="banner" id="banner">正在连接电脑上的 DeepBuddy…</div>
+
+  <main id="scroller">
+    <div class="empty" id="empty">
+      <div class="ico">⌘</div>
+      <b>已连接 DeepBuddy</b>
+      在下方输入一句话，电脑会开始执行；<br>进度和结果会实时同步到这里。
+    </div>
+    <div id="msgs"></div>
+  </main>
+
+  <details id="trace" hidden>
+    <summary><span id="traceSum">执行过程</span><span class="chev">›</span></summary>
+    <div id="traceList"></div>
+  </details>
+
+  <div class="statusline" id="statusLine">
+    <span class="sd"></span>
+    <span class="st" id="statusText">正在读取电脑状态…</span>
+    <span class="md" id="modelTag"></span>
+  </div>
+
+  <footer class="composer">
+    <div class="box">
+      <textarea id="input" rows="1" placeholder="输入要交给电脑的任务，例如：帮我整理下载文件夹…"></textarea>
+      <div class="crow">
+        <span class="model-tag" id="taskHint"></span>
+        <button class="btn stop" id="btnStop" type="button" hidden>停止任务</button>
+        <button class="btn send" id="btnSend" type="button">发送</button>
+      </div>
+    </div>
+  </footer>
+</div>
+
+<div id="overlay"><div class="ov-card">
+  <h2 id="ovTitle">二维码已失效</h2>
+  <p id="ovText">请回到电脑上的 DeepBuddy，打开「手机扫码控制」重新扫描最新二维码。</p>
+</div></div>
+<div id="toast"></div>
+
+<script>
+(function(){
+  const $=id=>document.getElementById(id);
+  const token=decodeURIComponent((location.pathname||'').split('/r/')[1]||'').split('/')[0];
+  let tid='', since=0, busy=false, sending=false, skipUserOnce=false, pollBusy=false, pollTimer=null;
+  let lastTaskId='', lastStatusText='', lastFinalText='', toolCount=0;
+  let devId='', devName='';
+
+  function makeDevId(){
+    let v=''; try{ v=localStorage.getItem('db.remote.device')||''; }catch(e){}
+    if(!v){ v='dev_'+Math.random().toString(36).slice(2)+Date.now().toString(36); try{ localStorage.setItem('db.remote.device',v); }catch(e){} }
+    return v;
+  }
+  function makeDevName(){
+    const ua=navigator.userAgent||'';
+    let sys=/iPhone/i.test(ua)?'iPhone':(/iPad/i.test(ua)?'iPad':(/Android/i.test(ua)?'Android':(/Macintosh/i.test(ua)?'Mac':'手机')));
+    let app='';
+    if(/MicroMessenger/i.test(ua)) app=' · 微信';
+    else if(/QQ\//i.test(ua)||/MQQBrowser/i.test(ua)) app=' · QQ';
+    return sys+app;
+  }
+  function toast(t){
+    const el=$('toast'); el.textContent=t; el.classList.add('on');
+    clearTimeout(toast._t); toast._t=setTimeout(()=>el.classList.remove('on'),1900);
+  }
+  function esc(s){
+    return String(s==null?'':s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  }
+  async function api(path, body){
+    const headers={'X-Device-Id':devId};
+    if(body) headers['Content-Type']='application/json';
+    const r=await fetch(path+(path.indexOf('?')>=0?'&':'?')+'t='+encodeURIComponent(token),{
+      method: body?'POST':'GET', headers:headers,
+      body: body?JSON.stringify(body):undefined, cache:'no-store'
+    });
+    if(r.status===401){
+      showOverlay('二维码已失效','请回到电脑上的 DeepBuddy，打开「手机扫码控制」重新扫描最新二维码。');
+      throw new Error('expired');
+    }
+    if(r.status===403){
+      showOverlay('链接已失效','请回到电脑上的 DeepBuddy 重新扫码。');
+      throw new Error('expired');
+    }
+    return await r.json();
+  }
+  function showOverlay(title,text){
+    $('ovTitle').textContent=title; $('ovText').textContent=text; $('overlay').classList.add('on');
+    setConn('err','已断开');
+  }
+  function setConn(kind,text){
+    const p=$('connPill'); p.className='pill '+(kind||'');
+    $('connText').textContent=text||'已连接';
+  }
+  function hideEmpty(){ const e=$('empty'); if(e) e.remove(); }
+  function scrollBottom(){ const s=$('scroller'); s.scrollTop=s.scrollHeight; }
+  function addBubble(role,text){
+    hideEmpty();
+    const wrap=document.createElement('div');
+    wrap.className='msg '+(role==='user'?'user':(role==='err'?'ai err':(role==='sys'?'sys':'ai')));
+    let who='';
+    if(role==='user') who='<div class="who">我</div>';
+    else if(role==='ai'||role==='err') who='<div class="who">DeepBuddy</div>';
+    wrap.innerHTML=who+'<div class="bubble"></div>';
+    wrap.querySelector('.bubble').textContent=String(text==null?'':text);
+    $('msgs').appendChild(wrap);
+    scrollBottom();
+    return wrap;
+  }
+  function clearMsgs(){
+    $('msgs').innerHTML=''; toolCount=0; $('traceList').innerHTML='';
+    $('trace').hidden=true; $('traceSum').textContent='执行过程';
+  }
+  function pushTrace(ev){
+    const box=document.createElement('div'); box.className='tr';
+    box.innerHTML='<span class="k"></span><span class="n"></span><span class="s"></span>';
+    box.querySelector('.k').textContent=String(ev.tool||'动作');
+    box.querySelector('.n').textContent=String(ev.args||'').slice(0,90)||'执行中';
+    box.querySelector('.s').textContent=ev.ok===false?'失败':'执行';
+    if(ev.ok===false) box.classList.add('bad');
+    $('traceList').appendChild(box);
+    toolCount++;
+    $('trace').hidden=false;
+    $('traceSum').textContent='执行过程 · '+toolCount+' 步';
+    while($('traceList').children.length>40) $('traceList').firstChild.remove();
+    const tl=$('traceList'); tl.scrollTop=tl.scrollHeight;
+  }
+  function setBusy(v){
+    busy=!!v;
+    $('btnStop').hidden=!busy;
+    $('btnSend').disabled=busy||sending;
+    $('input').placeholder=busy?'任务运行中，可等待完成或点「停止任务」…':'输入要交给电脑的任务，例如：帮我整理下载文件夹…';
+    if(busy) setConn('busy','运行中'); else setConn('ok','已连接');
+  }
+  function setStatusLine(text,kind){
+    const line=$('statusLine');
+    line.className='statusline '+(kind||'');
+    $('statusText').textContent=text||'空闲';
+  }
+
+  async function pairDevice(){
+    try{ await api('/api/pair',{id:devId,name:devName}); }catch(e){}
+  }
+
+  async function poll(){
+    if(pollBusy) return;
+    pollBusy=true;
+    try{
+      let url='/api/state?since='+since+(tid?('&tid='+encodeURIComponent(tid)):'');
+      const r=await api(url);
+      if(!r||r.ok===false){ if(r&&r.error) setStatusLine(r.error,''); return; }
+      if(!tid && r.task_id){ tid=r.task_id; lastTaskId=r.task_id; }
+      $('modelTag').textContent=r.model?('模型 '+r.model.split('#')[0]):'';
+      const evs=Array.isArray(r.events)?r.events:[];
+      for(const ev of evs){
+        if(!ev) continue;
+        const k=ev.kind||'';
+        if(k==='user'){
+          if(skipUserOnce){ skipUserOnce=false; continue; }
+          addBubble('user',ev.text||'');
+        }else if(k==='status'){
+          if(ev.text){ lastStatusText=ev.text; setStatusLine(ev.text,busy?'busy':'ok'); }
+        }else if(k==='tool'){
+          pushTrace({tool:ev.tool,args:ev.args,ok:true});
+        }else if(k==='final'){
+          lastFinalText=ev.text||'（完成）';
+          addBubble('ai',lastFinalText);
+          setStatusLine('完成','ok');
+        }else if(k==='error'){
+          addBubble('err',ev.text||'执行出错');
+          setStatusLine('出错','');
+        }else if(k==='cancel'){
+          addBubble('sys','任务已停止');
+          setStatusLine('已停止','');
+        }
+      }
+      if(typeof r.total==='number' && r.total>=since) since=r.total;
+      if(r.task_id) lastTaskId=r.task_id;
+      setBusy(r.busy);
+      if(r.busy){
+        setConn('busy','运行中');
+        setStatusLine(lastStatusText||'电脑正在执行…','busy');
+      }else{
+        setConn('ok','已连接');
+        if(!lastStatusText || /运行中/.test(lastStatusText)) setStatusLine(r.task_id?'空闲':'等待任务','ok');
+      }
+      $('taskHint').textContent=r.title?('任务：'+r.title):'';
+    }catch(e){
+      if(String(e&&e.message)!=='expired'){
+        setConn('err','连接中断');
+        setStatusLine('连接中断，正在重试…','');
+      }
+    }finally{
+      pollBusy=false;
+    }
+  }
+
+  async function send(){
+    const ta=$('input'); const text=(ta.value||'').trim();
+    if(!text||sending||busy) return;
+    sending=true; $('btnSend').disabled=true;
+    try{
+      const r=await api('/api/send',{text:text,device_id:devId,device_name:devName});
+      if(!r||!r.ok||!r.task_id){
+        toast((r&&r.error)||'发送失败');
+        return;
+      }
+      ta.value=''; autoGrow();
+      tid=r.task_id; since=0; skipUserOnce=true; lastStatusText='任务已提交…'; lastFinalText='';
+      clearMsgs(); addBubble('user',text);
+      setBusy(true); setStatusLine('任务已发送，正在启动…','busy');
+      setTimeout(poll,180);
+    }catch(e){
+      if(String(e&&e.message)!=='expired') toast('发送失败，请检查连接');
+    }finally{
+      sending=false; $('btnSend').disabled=busy;
+    }
+  }
+
+  async function stopTask(){
+    if(!busy) return;
+    $('btnStop').disabled=true;
+    try{
+      const r=await api('/api/stop',{tid:tid});
+      if(r&&r.ok===false) toast(r.error||'停止失败');
+      else toast('已发送停止指令');
+    }catch(e){}
+    $('btnStop').disabled=false;
+    setTimeout(poll,200);
+  }
+
+  function autoGrow(){
+    const ta=$('input'); ta.style.height='auto'; ta.style.height=Math.min(ta.scrollHeight,120)+'px';
+  }
+
+  if(!token){
+    showOverlay('链接不完整','请回到电脑上的 DeepBuddy，打开「手机扫码控制」重新扫描二维码。');
+    return;
+  }
+  devId=makeDevId(); devName=makeDevName();
+  $('banner').innerHTML='已绑定 <b>'+esc(devName)+'</b> · 手机与电脑保持同一 Wi-Fi 即可远程控制';
+  $('btnSend').addEventListener('click',send);
+  $('btnStop').addEventListener('click',stopTask);
+  $('input').addEventListener('input',autoGrow);
+  $('input').addEventListener('keydown',function(e){
+    if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){ e.preventDefault(); send(); }
+  });
+  pairDevice().then(()=>{ poll(); });
+  pollTimer=setInterval(poll,1200);
+  window.addEventListener('focus',()=>{ setTimeout(poll,100); });
+  document.addEventListener('visibilitychange',()=>{ if(!document.hidden) setTimeout(poll,100); });
+})();
+</script>
+</body>
+</html>

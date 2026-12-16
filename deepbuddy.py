@@ -51,6 +51,7 @@ import project_doc        # 项目说明分层加载（DEEPBUDDY.md / AGENTS.md 
 import execpolicy         # 命令前缀规则（破甲模式下只记录不拦）
 import rollout            # 运行事件流 jsonl
 import worktree_util      # git worktree 工作副本
+import remote_control     # 手机扫码远程控制（局域网控制页 + 二维码）
 
 import webview
 
@@ -93,7 +94,7 @@ ATTACH_DIR = os.path.join(WORK_DIR, "_attachments")
 # 环境里会被清掉，所以除了 localStorage 再写一一份到磁盘做兜底。
 CONFIG_PATH = os.path.join(_DATA_BASE, "config.json")
 # 当前版本与更新检查：Gitee 发行版作为唯一更新源。
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 APP_REPO = "liu-xingyuec/deepbuddy"
 APP_RELEASES_URL = "https://gitee.com/%s/releases" % APP_REPO
 OLLAMA = "http://localhost:11434"
@@ -5633,6 +5634,112 @@ def check_latest_release(force=False):
         return {"ok": False, "error": str(e), "current": APP_VERSION}
 
 
+# ---------------- 手机扫码远程控制 ----------------
+_REMOTE_PENDING = None
+_REMOTE_HUB = None
+_REMOTE_LOCK = threading.RLock()
+
+
+def _remote_running_task():
+    with _LOCK:
+        running = [(k, t) for k, t in TASKS.items() if not t.get("done")]
+    return running[-1] if running else (None, None)
+
+
+def _remote_pick_model():
+    m = str(_LAST_MODEL or "").strip()
+    if m:
+        return m
+    try:
+        lst = Api().list_models()
+        m = str((lst or {}).get("default") or "").strip()
+    except Exception:
+        m = ""
+    return m or DEFAULT_MODEL
+
+
+def _remote_host_get_state(tid="", since=0):
+    """给手机控制页读状态：只读事件流，不消耗桌面 UI 的 poll 游标。"""
+    with _LOCK:
+        running = [(k, t) for k, t in TASKS.items() if not t.get("done")]
+        if tid and re.fullmatch(r"[0-9a-f]{12}", str(tid)) and tid in TASKS:
+            k, t = tid, TASKS[tid]
+        elif running:
+            k, t = running[-1]
+        else:
+            k = next(reversed(TASKS), "") if TASKS else ""
+            t = TASKS.get(k) or {}
+        raw = list(t.get("events") or [])
+        total = len(raw)
+        try:
+            since = max(0, min(int(since or 0), total))
+        except Exception:
+            since = 0
+        events = []
+        for ev in raw[since:]:
+            kind = str(ev.get("kind") or "")
+            if kind not in ("user", "status", "final", "error", "cancel", "tool"):
+                continue
+            item = {"kind": kind, "t": ev.get("t") or ""}
+            if kind == "tool":
+                item["tool"] = str(ev.get("tool") or "")
+                item["args"] = str(ev.get("args") or "")[:180]
+            else:
+                item["text"] = str(ev.get("text") or "")[:4000]
+            events.append(item)
+        busy = bool(t and not t.get("done"))
+        return {"ok": True, "app": "DeepBuddy", "version": APP_VERSION,
+                "busy": busy, "task_id": k, "title": t.get("title") or "",
+                "model": _LAST_MODEL, "started": t.get("started") or "",
+                "events": events, "total": total}
+
+
+def _remote_host_send(text):
+    k, t = _remote_running_task()
+    if t is not None:
+        return {"ok": False, "error": "电脑上已有任务正在运行，请等它完成或先停止"}
+    text = str(text or "").strip()
+    if not text:
+        return {"ok": False, "error": "内容为空"}
+    model = _remote_pick_model()
+    r = Api().send("", text, model, None, "agent", "general")
+    if not isinstance(r, dict) or r.get("error"):
+        return {"ok": False, "error": (r or {}).get("error", "发送失败")}
+    tid = str(r.get("task_id") or "")
+    title = text.replace("\n", " ")[:24]
+    with _LOCK:
+        if tid in TASKS:
+            TASKS[tid]["source"] = "remote"
+            TASKS[tid]["title"] = title
+    global _REMOTE_PENDING
+    _REMOTE_PENDING = {"tid": tid, "text": text, "title": title}
+    return {"ok": True, "task_id": tid, "model": model}
+
+
+def _remote_host_stop(tid=""):
+    k, t = _remote_running_task()
+    if not t:
+        return {"ok": True, "stopped": False}
+    use = tid if (tid and tid in TASKS and not TASKS[tid].get("done")) else k
+    try:
+        Api().cancel(use)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "stopped": True, "task_id": use}
+
+
+def _remote_hub():
+    global _REMOTE_HUB
+    with _REMOTE_LOCK:
+        if _REMOTE_HUB is None:
+            class _RemoteHost:
+                get_state = staticmethod(_remote_host_get_state)
+                send_text = staticmethod(_remote_host_send)
+                stop_task = staticmethod(_remote_host_stop)
+            _REMOTE_HUB = remote_control.RemoteHub(_RemoteHost())
+        return _REMOTE_HUB
+
+
 class Api:
     # ---------- 版本与更新 ----------
     def app_info(self):
@@ -6454,6 +6561,26 @@ class Api:
     def ollama_alive(self):
         return bool(ollama_models())
 
+    # ---------- 手机扫码远程控制 ----------
+    def remote_start(self):
+        return _remote_hub().start()
+
+    def remote_status(self):
+        return _remote_hub().info()
+
+    def remote_refresh(self):
+        return _remote_hub().rotate()
+
+    def remote_stop(self):
+        return _remote_hub().stop()
+
+    def remote_take_pending(self):
+        global _REMOTE_PENDING
+        with _REMOTE_LOCK:
+            p = _REMOTE_PENDING
+            _REMOTE_PENDING = None
+        return p or {}
+
 
 def main():
     global _WINDOW
@@ -6509,5 +6636,11 @@ if __name__ == "__main__":
         try:
             import browser_tools
             browser_tools.shutdown_browser()
+        except Exception:
+            pass
+        # 手机扫码控制的内置局域网服务
+        try:
+            if _REMOTE_HUB is not None:
+                _REMOTE_HUB.stop()
         except Exception:
             pass

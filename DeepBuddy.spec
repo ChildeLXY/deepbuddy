@@ -13,7 +13,7 @@ def pkg_dir(name):
 
 
 # ---- 数据文件 ----
-datas = [('ui.html', '.'), ('avatar_body.png', '.'), ('avatar_head.png', '.'),
+datas = [('ui.html', '.'), ('remote.html', '.'), ('avatar_body.png', '.'), ('avatar_head.png', '.'),
          ('avatar_face.png', '.'), ('avatar_wm.png', '.'),
          ('bg_aurora.jpg', '.'), ('bg_dawn.jpg', '.'), ('bg_sakura.jpg', '.'), ('bg_star.jpg', '.')]
 # python-pptx 自带默认模板
@@ -49,7 +49,7 @@ a = Analysis(
                    'pptx', 'pptx.util', 'pptx.enum.text', 'pptx.enum.shapes',
                    'pptx.dml.color', 'edge_tts', 'imageio_ffmpeg',
                    'pyautogui', 'pygetwindow', 'pyperclip', 'mss',
-                   'playwright', 'playwright.sync_api'],
+                   'playwright', 'playwright.sync_api', 'remote_control', 'qrcode', 'qrcode.image.pil', 'qrcode.image.base', 'qrcode.main', 'qrcode.util', 'qrcode.constants'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
