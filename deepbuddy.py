@@ -7101,6 +7101,53 @@ class Api:
     def set_titlebar(self, dark=False):
         return set_titlebar_dark(bool(dark))
 
+    def copy_text(self, text=""):
+        """把文本写入系统剪贴板（WebView 里 Ctrl+C / 剪贴板 API 失效时的兜底）。"""
+        s = "" if text is None else str(text)
+        try:
+            import pyperclip
+            pyperclip.copy(s)
+            return {"ok": True, "length": len(s)}
+        except Exception:
+            pass
+        try:
+            import ctypes
+            from ctypes import wintypes
+            CF_UNICODETEXT = 13
+            GMEM_MOVEABLE = 0x0002
+            k32 = ctypes.windll.kernel32
+            u32 = ctypes.windll.user32
+            k32.GlobalAlloc.restype = ctypes.c_void_p
+            k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+            k32.GlobalLock.restype = ctypes.c_void_p
+            k32.GlobalLock.argtypes = [ctypes.c_void_p]
+            k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+            u32.SetClipboardData.restype = ctypes.c_void_p
+            u32.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
+            data = (s + "\0").encode("utf-16-le")
+            for _ in range(12):
+                if u32.OpenClipboard(None):
+                    break
+                time.sleep(0.03)
+            else:
+                return {"ok": False, "error": "剪贴板被占用"}
+            try:
+                u32.EmptyClipboard()
+                h = k32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+                if not h:
+                    return {"ok": False, "error": "内存不足"}
+                p = k32.GlobalLock(h)
+                if not p:
+                    return {"ok": False, "error": "锁定剪贴板内存失败"}
+                ctypes.memmove(p, data, len(data))
+                k32.GlobalUnlock(h)
+                u32.SetClipboardData(CF_UNICODETEXT, h)
+            finally:
+                u32.CloseClipboard()
+            return {"ok": True, "length": len(s)}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
     def ollama_alive(self):
         return bool(ollama_models())
 
@@ -7182,6 +7229,7 @@ def main():
         url=ui_path,
         js_api=api, width=1180, height=760, min_size=(900, 600),
         background_color=resolve_bg_color(),
+        text_select=True,
     )
 
     def _sync_titlebar():

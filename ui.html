@@ -252,6 +252,37 @@
   .msg .who{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--faint);margin-bottom:6px}
   .msg .who img{width:20px;height:20px;border-radius:6px;object-fit:cover;background:var(--card2)}
   .msg .who b{font-weight:600;color:var(--muted)}
+  /* 消息内容允许自由选中；复制按钮始终可见且不参与选择 */
+  #msgs,#msgs .msg,#msgs .msg .who,#msgs .bubble,#msgs .bubble *,#msgs .trace,#msgs .trace *{
+    -webkit-user-select:text!important;user-select:text!important;
+  }
+  #msgs .msg-copy,#msgs .code-copy,#msgs .msg-copy *,#msgs .code-copy *{
+    -webkit-user-select:none!important;user-select:none!important;
+  }
+  #msgs .bubble{cursor:text}
+  #steps .st-body,#steps .st-out,#steps .st-think,#steps .st-text,
+  .swarm-card .sa-out,.swarm-card .swarm-audit-out,.swarm-card .swarm-merge-txt,
+  .gv-side,.gv-side *,#traceInspector,.trace-body{
+    -webkit-user-select:text!important;user-select:text!important;cursor:text;
+  }
+  .mini-copy{
+    flex:0 0 auto;height:20px;padding:0 7px;border-radius:7px;border:1px solid var(--border);
+    background:var(--card);color:var(--muted);font:11px/1 var(--sans);cursor:pointer;
+    -webkit-user-select:none!important;user-select:none!important;
+  }
+  .mini-copy:hover{color:var(--text);border-color:var(--border-h)}
+  .mini-copy.copied{color:var(--ok);border-color:var(--ok)}
+  #msgs .msg-copy{
+    margin-left:auto;flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;
+    height:22px;padding:0 8px;border-radius:999px;border:1px solid var(--border);
+    background:var(--card);color:var(--muted);font-size:11px;line-height:1;
+    cursor:pointer;transition:color .15s,border-color .15s,background .15s,transform .15s;
+  }
+  #msgs .msg.user .who .msg-copy{order:-1;margin-left:0;margin-right:2px}
+  #msgs .msg-copy:hover{color:var(--text);border-color:var(--border-h);background:var(--card2)}
+  #msgs .msg-copy:active{transform:scale(.96)}
+  #msgs .msg-copy.copied{color:var(--ok);border-color:var(--ok)}
+  #msgs .msg-copy svg{width:12px;height:12px;display:block}
   .bubble{padding:11px 14px;border-radius:14px;white-space:pre-wrap;word-break:break-word;font-size:13.5px;line-height:1.68}
   .msg.ai .bubble{background:var(--card);border:1px solid var(--border);border-top-left-radius:5px;box-shadow:var(--shadow-sm)}
   .msg.user{margin-left:auto}
@@ -1637,9 +1668,17 @@ html[data-theme="light"] .ctx-pop .cp-row,html[data-theme="light"] .ctx-pop .cp-
 .md li>p{margin:0}
 .md code{font:11.5px/1.5 var(--mono);background:color-mix(in srgb,var(--code) 82%,transparent);
   border:1px solid var(--code-border);border-radius:5px;padding:1px 5px;color:var(--text)}
-.md pre{font:11.5px/1.6 var(--mono);background:color-mix(in srgb,var(--code) 90%,transparent);
+.md pre{position:relative;font:11.5px/1.6 var(--mono);background:color-mix(in srgb,var(--code) 90%,transparent);
   border:1px solid var(--code-border);border-radius:9px;padding:9px 11px;margin:8px 0;overflow:auto;white-space:pre-wrap}
+.md pre.has-copy{padding-right:72px}
 .md pre code{background:none;border:0;padding:0}
+.md pre .code-copy{
+  position:absolute;top:6px;right:6px;height:22px;padding:0 8px;border-radius:7px;
+  border:1px solid var(--code-border);background:var(--card);color:var(--muted);
+  font:11px/1 var(--sans);cursor:pointer;transition:color .15s,border-color .15s;
+}
+.md pre .code-copy:hover{color:var(--text);border-color:var(--border-h)}
+.md pre .code-copy.copied{color:var(--ok);border-color:var(--ok)}
 .md blockquote{margin:8px 0;padding:4px 10px;border-left:3px solid var(--accent);color:var(--muted);
   background:color-mix(in srgb,var(--accent) 7%,transparent);border-radius:0 8px 8px 0}
 .md a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
@@ -4061,8 +4100,93 @@ function clearEmpty(){
   const bp=$('bgPop'); if(bp) bp.hidden=true;
 }
 
+/* ---------------- 复制文本（消息 / 代码块 / 选中内容） ---------------- */
+async function copyTextCompat(text){
+  const s=text==null?'':String(text);
+  try{
+    if(window.pywebview&&window.pywebview.api&&window.pywebview.api.copy_text){
+      const r=await window.pywebview.api.copy_text(s);
+      if(r&&r.ok) return true;
+    }
+  }catch(e){}
+  try{
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(s);
+      return true;
+    }
+  }catch(e){}
+  try{
+    const ta=document.createElement('textarea');
+    ta.value=s; ta.setAttribute('readonly','');
+    ta.style.cssText='position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;';
+    (document.body||document.documentElement).appendChild(ta);
+    ta.focus(); ta.select();
+    try{ ta.setSelectionRange(0,s.length); }catch(e){}
+    const ok=document.execCommand('copy');
+    ta.remove();
+    if(ok) return true;
+  }catch(e){}
+  return false;
+}
+function flashCopied(btn, ok, label){
+  if(!btn) return;
+  const span=btn.querySelector('span');
+  const old=span?span.textContent:btn.textContent;
+  if(btn._copyTimer) clearTimeout(btn._copyTimer);
+  if(span) span.textContent=ok?(label||'已复制'):'复制失败'; else btn.textContent=ok?(label||'已复制'):'复制失败';
+  btn.classList.toggle('copied',!!ok);
+  btn._copyTimer=setTimeout(()=>{
+    if(span) span.textContent=old; else btn.textContent=old;
+    btn.classList.remove('copied'); btn._copyTimer=null;
+  },1400);
+}
+function enhanceCopyBlocks(root){
+  if(!root||!root.querySelectorAll) return;
+  root.querySelectorAll('.md pre').forEach(pre=>{
+    if(pre.querySelector('.code-copy')) return;
+    const code=pre.querySelector('code')||pre;
+    pre.classList.add('has-copy');
+    const btn=document.createElement('button');
+    btn.type='button'; btn.className='code-copy'; btn.textContent='复制代码';
+    btn.title='复制这段代码';
+    btn.addEventListener('click',async e=>{
+      e.preventDefault(); e.stopPropagation();
+      const txt=String(code.textContent||'').replace(/\n$/,'');
+      const ok=await copyTextCompat(txt);
+      flashCopied(btn,ok,ok?'已复制':'失败');
+      toast(ok?'代码已复制':'复制失败，请手动选中按 Ctrl+C');
+    });
+    pre.appendChild(btn);
+  });
+}
+function attachMsgCopy(wrap, raw){
+  const who=wrap&&wrap.querySelector('.who'); if(!who) return;
+  const btn=document.createElement('button');
+  btn.type='button'; btn.className='msg-copy'; btn.title='复制这条消息全文';
+  btn.innerHTML='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5.2" y="5.2" width="8" height="8" rx="1.6"/><path d="M10.8 5.2V4a1.6 1.6 0 0 0-1.6-1.6H4A1.6 1.6 0 0 0 2.4 4v5.2A1.6 1.6 0 0 0 4 10.8h1.2"/></svg><span>复制</span>';
+  btn.addEventListener('click',async e=>{
+    e.preventDefault(); e.stopPropagation();
+    const ok=await copyTextCompat(raw);
+    flashCopied(btn,ok,ok?'已复制':'失败');
+    toast(ok?'已复制到剪贴板':'复制失败，请手动选中文字按 Ctrl+C');
+  });
+  who.appendChild(btn);
+}
+
+/* 选中文字后按 Ctrl+C：WebView2 里也走统一复制兜底，避免选区复制失效 */
+document.addEventListener('keydown',e=>{
+  if(!((e.ctrlKey||e.metaKey)&&!e.altKey&&String(e.key).toLowerCase()==='c')) return;
+  const t=e.target, tag=(t&&t.tagName||'').toUpperCase();
+  if(tag==='INPUT'||tag==='TEXTAREA'||(t&&t.isContentEditable)) return;
+  const sel=window.getSelection?String(window.getSelection().toString()):'';
+  if(!sel) return;
+  e.preventDefault();
+  copyTextCompat(sel).then(ok=>toast(ok?'已复制选中内容（'+sel.length+' 字）':'复制失败，请点消息右上角「复制」'));
+});
+
 function addMsg(role,text,files){
   clearEmpty();
+  const raw=(text==null?'':String(text));
   const wrap=document.createElement('div');
   wrap.className='msg '+(role==='user'?'user':(role==='err'?'ai err':'ai'));
   const label=(role==='user'?'我':(role==='err'?'出错了':'DeepBuddy'));
@@ -4070,7 +4194,7 @@ function addMsg(role,text,files){
   wrap.innerHTML='<div class="who">'+av+'<b>'+label+'</b></div><div class="bubble"></div>';
   const b=wrap.querySelector('.bubble');
   if(role==='ai'){ b.classList.add('md'); b.innerHTML=mdToHtml(text); }
-  else{ b.classList.add('plain'); b.textContent=(text==null?'':String(text)); }
+  else{ b.classList.add('plain'); b.textContent=raw; }
   if(files&&files.length){
     const s=document.createElement('div'); s.className='atts';
     files.forEach(a=>{
@@ -4082,6 +4206,8 @@ function addMsg(role,text,files){
     });
     b.appendChild(s);
   }
+  enhanceCopyBlocks(b);
+  attachMsgCopy(wrap,raw);
   $('msgs').appendChild(wrap);
   scrollBottom();
   return wrap;
@@ -5151,8 +5277,21 @@ function pushSwarmMerge(ev){
     (ev.seconds!=null?('<span>'+esc(swarmFmtDur(ev.seconds))+'</span>'):'')+
     '<span style="margin-left:auto">点击折叠</span></div>'+
     '<div class="swarm-merge-txt md"></div>';
-  m.querySelector('.swarm-merge-txt').innerHTML=mdToHtml(String(ev.text||''));
-  m.querySelector('.swarm-merge-h').onclick=function(){ m.classList.toggle('closed'); };
+  const rawMerge=String(ev.text||'');
+  m.querySelector('.swarm-merge-txt').innerHTML=mdToHtml(rawMerge);
+  enhanceCopyBlocks(m.querySelector('.swarm-merge-txt'));
+  const mh=m.querySelector('.swarm-merge-h');
+  const cbtn=document.createElement('button');
+  cbtn.type='button'; cbtn.className='mini-copy'; cbtn.textContent='复制';
+  cbtn.title='复制汇总裁决全文';
+  cbtn.addEventListener('click',async e=>{
+    e.preventDefault(); e.stopPropagation();
+    const ok=await copyTextCompat(rawMerge);
+    flashCopied(cbtn,ok,ok?'已复制':'失败');
+    toast(ok?'汇总裁决已复制':'复制失败，请手动选中按 Ctrl+C');
+  });
+  mh.insertBefore(cbtn,mh.querySelector('span[style]'));
+  mh.onclick=function(ev2){ if(ev2&&ev2.target===cbtn) return; m.classList.toggle('closed'); };
   CUR_SWARM.mergeDone=true;
   if(CUR_SWARM.verify) swarmPipe('audit','done');
   swarmPipe('merge','done');
