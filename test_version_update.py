@@ -79,6 +79,9 @@ for token in ('id="appVer"', 'id="avText"', "initVersion", "checkUpdate",
     check("UI 含 " + token, token in html)
 check("检测到更新自动弹出卡片", "if(_shownUpdateVersion!==latest) showUpdateDialog();" in html)
 check("停止更新写入配置", "set_pref('update_enabled',false)" in html)
+check("点击版本号展示当前最新内容", "最新版本更新内容" in html and "updatePrimaryAction" in html)
+check("点击版本号同时检测新版本", "checkUpdate(true,true);" in html)
+check("当前最新态有检查新版本按钮", "检查新版本" in html and 'id="updBadge"' in html)
 
 print("\n%d passed, %d failed" % (len(OK), len(FAIL)))
 sys.exit(1 if FAIL else 0)
