@@ -114,7 +114,7 @@ def main():
                   for m in last), "原生路径不再往 user 消息里塞工具结果")
 
     print("C. 请求真的带了 tools schema，且按模式取子集")
-    check(len(script.requests[0]["tools"]) == 51, "agent 模式发 48 工具 + plan/check/finish")
+    check(len(script.requests[0]["tools"]) == 53, "agent 模式发 50 工具 + plan/check/finish")
     names = [t["function"]["name"] for t in script.requests[0]["tools"]]
     check("write_file" in names and "finish" in names, "schema 里有写类工具与 finish")
     check(all("parameters" in t["function"] for t in script.requests[0]["tools"]),

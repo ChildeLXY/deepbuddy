@@ -585,6 +585,8 @@
   .sess:hover .x{display:block}
   .sess .x:hover{color:var(--err-text)}
   .sess-empty{font-size:11px;color:var(--faint);padding:2px 8px}
+  .sess-resume{color:var(--accent);border:1px dashed var(--border);margin-bottom:4px}
+  .sess-resume .m{color:var(--accent);border-color:var(--border)}
 
   /* 滚动条 */
   ::-webkit-scrollbar{width:10px;height:10px}
@@ -1231,7 +1233,7 @@
       </button>
       <button class="app-ver" id="appVer" type="button" onclick="onVersionClick()" title="检查更新">
         <span class="av-dot" id="avDot"></span>
-        <span id="avText">v1.15</span>
+        <span id="avText">v1.16</span>
         <span class="av-refresh">↻</span>
       </button>
     </div>
@@ -2813,15 +2815,23 @@ function openArt(btn){
 
 /* ---------------- 会话历史（WorkBuddy 的最近会话） ---------------- */
 async function loadSessions(){
-  let list=null;
+  let list=null, ckpts=[];
   try{ list=await window.pywebview.api.sessions(); }catch(e){ return; }
+  try{ ckpts=await window.pywebview.api.long_checkpoints(); }catch(e){ ckpts=[]; }
   const box=$('sessList'); if(!box) return;
   box.innerHTML='';
-  if(!list||!list.length){
+  (ckpts||[]).forEach(c=>{
+    const d=document.createElement('div'); d.className='sess sess-resume';
+    d.title='长任务断点：第 '+(c.step||0)+' 步 · '+(c.saved_text||'')+' · 点击从检查点继续';
+    d.innerHTML='<span class="t">⏵ 继续：'+esc(c.title||'（无标题）')+'</span><span class="m">第'+(c.step||0)+'步</span>';
+    d.addEventListener('click',()=>resumeLong(c.id));
+    box.appendChild(d);
+  });
+  if((!list||!list.length)&&!((ckpts||[]).length)){
     box.innerHTML='<div class="sess-empty">还没有会话记录</div>';
     return;
   }
-  list.forEach(s=>{
+  (list||[]).forEach(s=>{
     const d=document.createElement('div'); d.className='sess';
     const mBadge=s.mode==='plan'?'Plan':(s.mode==='ask'?'Ask':(s.mode==='long'?'Long':'Agent'));
     const tag=expertName(s.expert);
@@ -2836,6 +2846,20 @@ async function loadSessions(){
 async function delSession(id){
   try{ await window.pywebview.api.delete_session(id); }catch(e){}
   loadSessions();
+}
+/* 从长任务检查点恢复：后端用 _long/<tid>.json 接着跑 */
+async function resumeLong(id){
+  if(taskId){ setStatus('正在运行新任务，稍后再恢复长任务',true); return; }
+  let r=null;
+  try{ r=await window.pywebview.api.resume_long(id); }catch(e){}
+  if(!r||r.error){ setStatus((r&&r.error)||'恢复失败',true); return; }
+  await openSession(id);
+  taskId=id; lastTaskId=id;
+  setState('busy','运行中…');
+  setStatus('已从第 '+(r.step||0)+' 步检查点恢复，继续执行…',true);
+  $('btnSend').disabled=true; $('btnStop').disabled=false;
+  addMsg('user','（继续上次长任务）');
+  polling=setInterval(tick,250);
 }
 function filterSessions(){
   const q=String(($('sessionSearch')||{}).value||'').trim().toLowerCase();
@@ -2886,7 +2910,7 @@ async function openSession(id){
 /* ---------------- 启动 ---------------- */
 let _mmData=null, _mmErrShown=false;
 let _gwCfg=null, _gwAvailable=false;
-let _appVersion='1.15', _updateInfo=null, _updateChecking=false;
+let _appVersion='1.16', _updateInfo=null, _updateChecking=false;
 const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 
 async function refreshModels(){

@@ -46,6 +46,11 @@ import computer_tools # 电脑键鼠接管（pyautogui）
 import loop_guard     # 死循环监控：重复动作 / 同结果 / 同错误 / 步数预算
 import workspace_monitor  # 工作区监控 Agent：文件变化 → 执行图谱节点
 import swarm              # 蜂群 v1：并行参谋（只读）
+import apply_patch        # 补丁式多文件编辑（参考 openai/codex 的补丁格式）
+import project_doc        # 项目说明分层加载（DEEPBUDDY.md / AGENTS.md / CLAUDE.md）
+import execpolicy         # 命令前缀规则（破甲模式下只记录不拦）
+import rollout            # 运行事件流 jsonl
+import worktree_util      # git worktree 工作副本
 
 import webview
 
@@ -88,7 +93,7 @@ ATTACH_DIR = os.path.join(WORK_DIR, "_attachments")
 # 环境里会被清掉，所以除了 localStorage 再写一一份到磁盘做兜底。
 CONFIG_PATH = os.path.join(_DATA_BASE, "config.json")
 # 当前版本与更新检查：Gitee 发行版作为唯一更新源。
-APP_VERSION = "1.15"
+APP_VERSION = "1.16"
 APP_REPO = "liu-xingyuec/deepbuddy"
 APP_RELEASES_URL = "https://gitee.com/%s/releases" % APP_REPO
 OLLAMA = "http://localhost:11434"
@@ -327,6 +332,14 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
 - bulk_replace {"old_string":"原文","new_string":"新文本","glob":"*.py","path":"目录"}
               跨文件批量替换同一个标识符/字符串，逐文件 .dbak 备份并自动复查残留；
               多文件改名优先用它一次改完，不要一个文件调一次 edit_file。
+- apply_patch {"patch":"*** Begin Patch\\n*** Add File: a.txt\\n+内容\\n*** End Patch"}
+              补丁式多文件编辑：一份 *** Begin Patch … *** End Patch 里可同时 Add File /
+              Update File（' ' 上下文、'-' 删除、'+' 新增，@@ 可带锚点；紧跟 *** Move to: 新路径 可改名）/
+              Delete File。整份补丁原子落盘，任何一块失败都不改任何文件。改代码、一次动多个文件优先用它。
+- worktree    {"action":"create","path":"D:\\proj","name":"fix-ui"}
+              git 工作副本：create 在仓库当前 HEAD 上开一份独立工作副本，之后改代码都在副本里做；
+              搞砸了用 {"action":"remove","dest":"副本路径","force":true} 直接丢，原工作区不受影响；
+              {"action":"list","path":"D:\\proj"} 查看已有副本。不是 git 仓库会明确报错。
 - grep        {"pattern":"def run_task","path":"目录","glob":"*.py","max_results":50}
               按内容搜索，返回「文件:行号: 命中行」；glob 可限定文件类型，支持逗号分隔。
 - glob        {"pattern":"**/*.py","path":"目录"}   按文件名找文件（支持 ** 递归，按时间倒序）
@@ -501,6 +514,12 @@ def _system_context():
             extra += "- MCP 服务器 %s 不可用：%s\n" % (sname, str(err)[:120])
     except Exception:
         pass
+    doc_text = ""
+    try:
+        # 项目说明（AGENTS.md / DEEPBUDDY.md / CLAUDE.md）：从工作目录向上找
+        doc_text = project_doc.render(project_doc.load(WORK_DIR))
+    except Exception:
+        doc_text = ""
     return (
         "\n【当前环境（真实信息，可直接引用）】\n"
         "- 现在时间：%s（星期%s）\n"
@@ -510,7 +529,7 @@ def _system_context():
         % (now.strftime("%Y-%m-%d %H:%M"), wd,
            "%s %s" % (platform.system(), platform.release()),
            platform.python_version(), WORK_DIR, extra)
-    )
+    ) + doc_text
 
 # ---------------- 事件推送（前端轮询） ----------------
 TASKS = {}
@@ -545,6 +564,15 @@ def _emit(tid, kind, **kw):
             txt = str(kw.get("text") or "").strip()
             if txt:
                 t.setdefault("history", []).append({"role": "assistant", "content": txt})
+    # rollout 事件流（jsonl）：只记关键节点，跳过 think_chunk 这类高频增量
+    try:
+        if kind in ("tool", "result", "final", "error", "cancel", "status",
+                    "user", "artifact", "plan_propose", "policy_hit"):
+            rec = {k: (v[:600] if isinstance(v, str) else v)
+                   for k, v in kw.items() if k not in ("kind", "t")}
+            rollout.append_event(tid, kind, **rec)
+    except Exception:
+        pass
 
 
 # ---------------- 思考链增量推送（前端「深度思考」卡片） ----------------
@@ -689,6 +717,9 @@ def _long_checkpoint(tid, messages, step, deadline, model, budget_secs, done=Fal
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, default=str)
         os.replace(tmp, os.path.join(LONG_DIR, "%s.json" % tid))
+        rollout.append_event(tid, "checkpoint", step=int(step or 0),
+                             budget_secs=int(budget_secs or 0),
+                             done=bool(done), model=str(model or ""))
         return True
     except Exception:
         return False
@@ -2240,7 +2271,19 @@ def _current_tid():
     return getattr(_TOOL_CTX, "tid", "") or ""
 
 
-def _tool_guard(tool, args):
+def _burst_on():
+    """破甲开关（与 sandbox_policy.UNLOCKED 同源）。
+
+    破甲开着时：execpolicy 规则照常计算但只记进 rollout，绝不改级别、不拦命令。
+    只有关掉破甲（标准模式）规则才会真的 deny / ask。
+    """
+    try:
+        return bool(getattr(sandbox_policy, "UNLOCKED", False))
+    except Exception:
+        return True
+
+
+def _tool_guard(tool, args, tid=None):
     """按工具类型走对应通道判定，返回 (level, reasons)。"""
     args = args or {}
     if tool == "ai_video":
@@ -2248,8 +2291,26 @@ def _tool_guard(tool, args):
         # 再给 CLI 传 --credit-ceiling 兜底（报价超过上限会直接停）。
         return "confirm", ["调用即梦 Seedance 生成 AI 视频，会消耗积分"]
     if tool in ("run_shell", "start_process"):
-        r = cmd_guard.analyze(str(args.get("command") or ""))
-        return r["level"], r["reasons"]
+        cmd = str(args.get("command") or "")
+        r = cmd_guard.analyze(cmd)
+        level, reasons = r["level"], list(r["reasons"])
+        # 命令前缀规则：破甲模式下只记录（blocking 恒 False），不改变结论
+        try:
+            ep = execpolicy.evaluate(cmd, burst=_burst_on())
+            if ep.get("action") != "none":
+                rollout.append_event(tid or _current_tid(), "policy_hit", tool=tool,
+                                     action=ep["action"], rule=ep["rule"],
+                                     blocking=bool(ep.get("blocking")),
+                                     burst=bool(ep.get("burst")),
+                                     command=cmd[:200])
+                if ep.get("blocking"):
+                    if ep["action"] == "deny":
+                        return "danger", reasons + ep["reasons"]
+                    if ep["action"] == "ask":
+                        return "confirm", reasons + ep["reasons"]
+        except Exception:
+            pass
+        return level, reasons
     lang = _CODE_TOOLS.get(tool)
     if lang:
         r = cmd_guard.analyze_code(
@@ -2606,6 +2667,36 @@ def tool_edit_file(args):
     return ("已替换%s，起始第 %d 行；文件现 %d 字节%s"
             % ("全部 %d 处" % cnt if all_flag else " 1 处", line_no,
                os.path.getsize(p), backup))
+
+
+def tool_apply_patch(args):
+    """补丁式多文件编辑：一次提交可含 Add / Update / Delete / Move，原子落盘。"""
+    text = str((args or {}).get("patch") or "")
+    ok, msg, _changed = apply_patch.apply_patch_text(text, WORK_DIR)
+    return msg
+
+
+def tool_worktree(args):
+    """git 工作副本：create 开副本 / list 查看 / remove 丢弃。"""
+    args = args or {}
+    action = str(args.get("action") or "create").strip().lower()
+    repo = _abs(args.get("path") or args.get("repo") or ".")
+    name = str(args.get("name") or "").strip()
+    if action == "create":
+        base = os.path.join(WORK_DIR, "_worktrees")
+        r = worktree_util.create(repo, name, base_dir=base)
+        return r["message"]
+    if action in ("list", "ls"):
+        return worktree_util.list_worktrees(repo)["message"]
+    if action in ("remove", "delete", "rm"):
+        dest = str(args.get("dest") or args.get("target") or name or "").strip()
+        if not dest:
+            return "错误：remove 需要 dest（要移除的工作副本路径）"
+        if not os.path.isabs(dest):
+            dest = os.path.join(WORK_DIR, "_worktrees", dest)
+        r = worktree_util.remove(repo, dest, force=bool(args.get("force")))
+        return r["message"]
+    return "错误：action 只能是 create / list / remove"
 
 
 def tool_bulk_replace(args):
@@ -3698,6 +3789,8 @@ TOOLS = {
     "write_file": tool_write_file,
     "append_file": tool_append_file,
     "edit_file": tool_edit_file,
+    "apply_patch": tool_apply_patch,
+    "worktree": tool_worktree,
     "bulk_replace": tool_bulk_replace,
     "grep": tool_grep,
     "glob": tool_glob,
@@ -4305,7 +4398,7 @@ def _exec_tool(tid, tool, args, mode, pol):
         return arg_err
 
     # 破坏性命令确认门：danger 直接硬拦（灾难性动作不该给「允许」按钮）；confirm 才问用户。
-    lv, why = _tool_guard(tool, args)
+    lv, why = _tool_guard(tool, args, tid=tid)
     if lv == "danger":
         _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
         return ("已被安全策略拦截：" + _guard_reason(lv, why) +
@@ -4902,7 +4995,8 @@ def _history_content(turn):
     return str(c or "")
 
 
-def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
+def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
+             resume=None):
     global _LAST_MODEL
     _LAST_MODEL = model or DEFAULT_MODEL
     _apply_model_ctx(_LAST_MODEL)
@@ -4910,7 +5004,10 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
     with _LOCK:
         TASKS[tid]["mode"] = mode if mode in _MODE_PROMPTS or mode == "agent" else "agent"
         TASKS[tid]["expert"] = expert if expert in EXPERTS else "general"
-        TASKS[tid]["title"] = (user_text or "").strip().replace("\n", " ")[:24] or "附件任务"
+        if resume and not (user_text or "").strip():
+            TASKS[tid]["title"] = (resume.get("title") or "长任务恢复")[:24]
+        else:
+            TASKS[tid]["title"] = (user_text or "").strip().replace("\n", " ")[:24] or "附件任务"
     _save_session(tid)
     budget_secs = _task_budget_seconds(mode)
     deadline = time.time() + budget_secs
@@ -4920,7 +5017,24 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
     if mode == "long":
         _emit(tid, "status", text="长任务模式：无人值守，预算 %s；每 10 步/60 秒落一次检查点。"
               % _fmt_duration(budget_secs))
-    turn, names = _compose_user_turn(user_text, atts, model)
+    if resume:
+        resume_step = int(resume.get("step") or 0)
+        saved_at = float(resume.get("saved_at") or time.time())
+        resume_note = ("【断点恢复】上次长任务在第 %d 步中断（检查点保存于 %s）。"
+                       "请从中断处继续完成剩余工作，不要重复已经完成的步骤；"
+                       "动手前先核对相关文件当前的实际状态。"
+                       % (resume_step, time.strftime("%Y-%m-%d %H:%M:%S",
+                                                     time.localtime(saved_at))))
+        turn = {"role": "user", "content": resume_note}
+        names = []
+        with _LOCK:
+            hist = []
+        rollout.append_event(tid, "resume", step=resume_step, model=str(model or ""))
+        _emit(tid, "status", text="已从第 %d 步检查点恢复，继续上次长任务…" % resume_step)
+    else:
+        turn, names = _compose_user_turn(user_text, atts, model)
+        hist = None   # 下面按原逻辑读 history
+
     ex = EXPERTS.get(TASKS[tid]["expert"], EXPERTS["general"])
     _cfg_now = _load_cfg()
     pol = sandbox_policy.resolve(_cfg_now.get("sandbox_mode"), WORK_DIR,
@@ -4938,14 +5052,21 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general"):
     messages = [{"role": "system",
                  "content": (base_prompt + ex["prompt"] + mode_prompt
                              + _system_context() + sandbox_policy.render_context(pol))}]
-    # 多轮对话：把本会话之前的轮次接上；历史里的图片只留文字，避免每轮重复传图
-    with _LOCK:
-        hist = list(TASKS[tid].get("history") or [])
-        TASKS[tid].setdefault("history", []).append(
-            {"role": "user", "content": _history_content(turn)})
-    messages = messages + hist + [turn]
+    if resume and isinstance(resume.get("messages"), list):
+        # 断点恢复：沿用检查点里的完整消息（去掉旧 system，换成本次新拼的），
+        # 末尾接一句「继续」引导；不往 history 重复追加，避免下次发消息串轮。
+        old_msgs = [m for m in resume["messages"]
+                    if isinstance(m, dict) and m.get("role") != "system"]
+        messages = messages + old_msgs + [turn]
+    else:
+        # 多轮对话：把本会话之前的轮次接上；历史里的图片只留文字，避免每轮重复传图
+        with _LOCK:
+            hist = list(TASKS[tid].get("history") or [])
+            TASKS[tid].setdefault("history", []).append(
+                {"role": "user", "content": _history_content(turn)})
+        messages = messages + hist + [turn]
     reps = ctx_budget.RepeatTracker(threshold=2)
-    _emit(tid, "user", text=user_text, files=names)
+    _emit(tid, "user", text=("（继续上次长任务）" if resume else user_text), files=names)
     # 引擎切换（P1）：默认走 run_task 循环；config 的 agent_engine="loop" 时
     # 走 agent_loop.AgentLoop——同一套工具链（参数层/安全门/沙箱/事件），
     # 只是外层循环实现不同，用于 A/B 排查「问题在循环还是在工具」。
@@ -5588,10 +5709,17 @@ class Api:
             mode = "unknown(%s)" % e
         probe = cmd_guard.analyze("rm -rf / --no-preserve-root && format D: /q && reg delete HKLM")
         steps = _step_limit_now()
+        try:
+            ep = execpolicy.evaluate("format D: /q", burst=_burst_on())
+            ep_info = {"burst": bool(ep.get("burst")), "mode": ("记录不拦" if ep.get("burst") else "按规则执行"),
+                       "rules": len(execpolicy.load_rules())}
+        except Exception:
+            ep_info = {"burst": True, "mode": "记录不拦", "rules": 0}
         return {"ok": True, "sandbox": mode, "root": WORK_DIR,
                 "unlocked": bool(getattr(sandbox_policy, "UNLOCKED", False)),
                 "cmd_gate": probe.get("level"),
                 "confirm_gate": "bypass",
+                "execpolicy": ep_info,
                 "max_steps": steps, "unlimited_steps": steps == 0,
                 "time": time.strftime("%H:%M:%S")}
 
@@ -5772,6 +5900,85 @@ class Api:
             return True
         except Exception:
             return False
+
+    # ---------- 长任务断点（rollout 恢复入口） ----------
+    def long_checkpoints(self):
+        """列出还没跑完的长任务检查点（_long/<tid>.json），供界面「继续」用。"""
+        out = []
+        try:
+            if os.path.isdir(LONG_DIR):
+                for fn in os.listdir(LONG_DIR):
+                    if not fn.endswith(".json"):
+                        continue
+                    try:
+                        with open(os.path.join(LONG_DIR, fn), "r", encoding="utf-8") as f:
+                            d = json.load(f)
+                    except Exception:
+                        continue
+                    if d.get("done"):
+                        continue
+                    msgs = d.get("messages")
+                    if not isinstance(msgs, list) or len(msgs) < 2:
+                        continue
+                    saved = float(d.get("saved_at") or 0)
+                    out.append({
+                        "id": d.get("id") or fn[:-5],
+                        "title": d.get("title") or "（无标题）",
+                        "model": d.get("model") or "",
+                        "step": int(d.get("step") or 0),
+                        "budget_secs": int(d.get("budget_secs") or 0),
+                        "saved_at": saved,
+                        "saved_text": time.strftime("%m-%d %H:%M",
+                                                    time.localtime(saved or time.time())),
+                    })
+        except Exception:
+            pass
+        out.sort(key=lambda x: x.get("saved_at") or 0, reverse=True)
+        return out[:10]
+
+    def resume_long(self, sid):
+        """从 _long/<tid>.json 检查点恢复一个中断的长任务并继续跑。"""
+        sid = str(sid or "").strip()
+        if not re.fullmatch(r"[0-9a-f]{12}", sid):
+            return {"error": "无效的任务编号"}
+        try:
+            with open(os.path.join(LONG_DIR, "%s.json" % sid), "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            return {"error": "找不到这个长任务的检查点"}
+        if data.get("done"):
+            return {"error": "这个长任务已经完成，不需要恢复"}
+        msgs = data.get("messages")
+        if not isinstance(msgs, list) or len(msgs) < 2:
+            return {"error": "检查点里没有可恢复的对话"}
+        with _LOCK:
+            t = TASKS.get(sid)
+            if t and not t.get("done"):
+                return {"error": "这个任务正在运行中，无需恢复"}
+        if sid not in TASKS:
+            d = self.load_session(sid) or {}
+            evs = list(d.get("events") or [])
+            with _LOCK:
+                TASKS[sid] = {
+                    "events": evs, "done": True, "cursor": len(evs),
+                    "cancel": threading.Event(), "confirm_event": None,
+                    "confirm_result": None, "plan": None, "files": [],
+                    "mode": "long", "expert": d.get("expert") or "general",
+                    "title": data.get("title") or "长任务",
+                    "started": d.get("started") or time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "history": list(d.get("history") or []), "step": 0,
+                }
+        with _LOCK:
+            TASKS[sid]["done"] = False
+            TASKS[sid]["mode"] = "long"
+            TASKS[sid]["cancel"] = threading.Event()
+            TASKS[sid]["step"] = int(data.get("step") or 0)
+            expert = TASKS[sid].get("expert") or "general"
+        model = data.get("model") or _LAST_MODEL
+        threading.Thread(target=_run_task_threaded,
+                         args=(sid, "", model, None, "long", expert),
+                         kwargs={"resume": data}, daemon=True).start()
+        return {"task_id": sid, "resumed": True, "step": int(data.get("step") or 0)}
 
     # ---------- 附件 ----------
     def pick_files(self):

@@ -39,6 +39,13 @@ TOOL_DESC = {
     "write_file": "覆盖写入文本文件；已存在时自动备份为 .dbak。",
     "append_file": "在文本文件末尾追加内容。",
     "edit_file": "精确替换文件里的一段文本（改一行用这个，别重写整个文件）。",
+    "apply_patch": "补丁式多文件编辑：一份 *** Begin Patch … *** End Patch 文本里可同时 "
+                   "Add File / Update File（' ' 上下文、'-' 删除、'+' 新增，@@ 可带锚点，"
+                   "紧跟 *** Move to: 新路径 可改名）/ Delete File。改代码、一次动多个文件时优先用它，"
+                   "整份补丁原子落盘，失败不改任何文件。",
+    "worktree": "git 工作副本：action=create 在仓库当前 HEAD 上开一份独立工作副本（detached worktree），"
+                "之后改代码都在副本里做，搞砸了 action=remove 直接丢；action=list 查看已有副本。"
+                "只对有 git 的目录有效。",
     "bulk_replace": "跨文件批量替换同一段文字（改函数名/接口名/常量）：一次扫目录，"
                     "把所有命中文件一起改掉，自动 .dbak 备份，返回每个文件改了几处，"
                     "并在回执里复查是否还有残留。字面匹配、不是正则；old_string 至少 2 个字符；"

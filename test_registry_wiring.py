@@ -51,7 +51,7 @@ def main():
 
     print("A. 默认状态：注册表 = TOOLS，只读标记同源")
     reg = db._tool_registry()
-    check(set(reg.names()) == set(db.TOOLS), "注册表覆盖全部 48 个工具")
+    check(set(reg.names()) == set(db.TOOLS), "注册表覆盖全部 50 个工具")
     check(set(reg.names(enabled_only=True)) == set(db.TOOLS), "默认没有禁用的")
     check({n for n in reg.names() if reg.get(n).read_only} == set(db.READ_ONLY_TOOLS) & set(db.TOOLS),
           "read_only 标记与 READ_ONLY_TOOLS 一致")
@@ -60,7 +60,7 @@ def main():
     print("B. schema 从注册表取名字")
     names = [t["function"]["name"] for t in db._schema_now("agent")]
     check(set(names) - {"plan", "check", "finish"} == set(db.TOOLS), "agent schema 覆盖全部工具")
-    check(len(names) == 51, "48 工具 + 3 协议动作")
+    check(len(names) == 53, "50 工具 + 3 协议动作")
     ask = [t["function"]["name"] for t in db._schema_now("ask")]
     check(len(ask) == 13, "ask 只发 13 个只读工具（含 finish）")
 
@@ -100,7 +100,7 @@ def main():
     try:
         names3 = db._known_tools()
         check("read_file" in names3, "不存在的禁用名被忽略，不影响其它工具")
-        check(len(names3) == 48, "工具数量不变")
+        check(len(names3) == 50, "工具数量不变")
     except Exception as e:
         check(False, "非法 disabled_tools 不该抛异常：%s" % e)
 

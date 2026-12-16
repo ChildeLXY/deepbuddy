@@ -16,7 +16,7 @@
 
 DeepBuddy 是一个 Windows 桌面端的本地 Agent 客户端。前端是单文件 `ui.html`（WebView2 渲染），后端是 Python 进程，通过 Ollama 或 llama.cpp 连接本地模型，用原生 `tool_calls` 驱动工具完成实际工作，而不是只会在对话框里聊天。
 
-当前源码版本：**v1.15**（左下角显示版本号，启动后自动检查 Gitee 发行版更新）。
+当前源码版本：**v1.16**（左下角显示版本号，启动后自动检查 Gitee 发行版更新；v1.16 新增项目说明分层加载、`apply_patch`、`execpolicy`、rollout 断点恢复与 worktree 工作副本，详见第十一节）。
 
 核心特征：
 
@@ -210,6 +210,24 @@ v1.0.1 起是**单文件直下**，下载完直接双击运行，不用再合并
 > v1.1.4 更新（Harness 对齐 DSH）：DeepSeek 系采样改成 DSH 官方基准口径 temperature=1.0 / top_p=0.95（可在提供商里覆盖）；超长工具结果剪枝后完整原文落盘，附路径可回读；上下文裁剪不再只写「省略 N 条」，会带上已执行动作摘要；grep 支持 `context=N` 带上下文行；提示词增加「先 grep 定位、批量改名用 replace_all、不要重复读同一文件」。
 >
 > v1.1.3：DeepSeek V4.1 Flash 支持直接看图（附件图片转成 OpenAI `image_url`，1M 上下文 + Agent 思考拉满 + 32K 输出上限）。
+
+## 十一、v1.16 改造（借鉴 Codex CLI / Claude Code 公开部分）
+
+> 只用了 `openai/codex`（Apache-2.0）与 Claude Code 公开文档描述的行为，未引入任何泄漏源码。
+> 全部改动遵守一条红线：**不限制破甲**——破甲模式下新加的规则只记录、不拦截。
+
+- **项目说明分层加载**（`project_doc.py`）：任务开始时从工作目录向上逐层查找
+  `DEEPBUDDY.md` > `AGENTS.md` > `CLAUDE.md`，按「根 → 当前目录」拼进系统提示词，单文件 12000 字符、总量 24000 字符封顶。
+- **`apply_patch` 补丁工具**：一份 `*** Begin Patch … *** End Patch` 可同时 Add / Update / Delete / Move 多个文件，
+  按上下文块匹配（`@@` 可带锚点），整份补丁原子落盘——任何一块失败都不改任何文件。工具总数 48 → 50。
+- **`execpolicy` 命令前缀规则**（`execpolicy.py`）：规则文件默认 `~/.deepbuddy/execpolicy.json`（示例见 `execpolicy.example.json`），
+  deny > ask > allow。**破甲模式下规则只把命中写进 rollout 审计，`blocking` 恒为 false，不拦任何命令**；
+  只有关闭破甲（标准模式）才会真的拦截/询问。
+- **`rollout` 事件流 + 长任务断点恢复**（`rollout.py`）：关键事件（tool/result/final/status/policy_hit/checkpoint 等）逐行写入
+  `workspace/_rollout/<任务id>.jsonl`；`_long/<任务id>.json` 检查点未完成时，左栏会话列表顶部出现「⏵ 继续：…」条目，
+  点一下就把检查点里的完整消息接回长任务继续跑（`Api.long_checkpoints` / `Api.resume_long`）。
+- **`worktree` git 工作副本工具**（`worktree_util.py`）：`create` 在仓库当前 HEAD 上开一份独立 worktree（放在 `workspace/_worktrees/`），
+  改代码在副本里做；`remove` 直接丢弃副本，原工作区不受影响；`list` 查看已有副本。
 
 ---
 

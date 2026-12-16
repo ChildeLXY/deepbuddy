@@ -1,0 +1,9 @@
+{
+  "_说明": "复制到 %USERPROFILE%\\.deepbuddy\\execpolicy.json 生效；破甲模式下规则只记录进 rollout，不拦截任何命令。",
+  "rules": [
+    {"name": "git 只读查看", "action": "allow", "pattern": ["git", "status"]},
+    {"name": "目录列表", "action": "allow", "pattern": ["dir"]},
+    {"name": "格式化磁盘", "action": "deny", "pattern": ["format"]},
+    {"name": "修改注册表", "action": "ask", "pattern": ["reg", "delete"]}
+  ]
+}

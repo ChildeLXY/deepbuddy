@@ -93,6 +93,22 @@ SPECS = {
             "replace_all": _p(["replace_all", "all", "global"], TYPE_BOOL, False, False),
         },
     },
+    "apply_patch": {
+        "usage": '{"patch":"*** Begin Patch\\\\n*** Add File: note.txt\\\\n+hello\\\\n*** End Patch"}',
+        "params": {
+            "patch": _p(["patch", "input", "diff", "text", "content"], TYPE_STR, True),
+        },
+    },
+    "worktree": {
+        "usage": '{"action":"create","path":"D:\\\\proj","name":"fix-ui"}',
+        "params": {
+            "action": _p(["action", "op", "cmd"], TYPE_STR, False, "create"),
+            "path": _p(["path", "repo", "dir", "project"], TYPE_PATH, False, "."),
+            "name": _p(["name", "label", "title"], TYPE_STR, False, ""),
+            "dest": _p(["dest", "target", "worktree"], TYPE_PATH, False, ""),
+            "force": _p(["force", "hard"], TYPE_BOOL, False, False),
+        },
+    },
     "grep": {
         "usage": '{"pattern":"def run_task","path":"D:\\\\proj","glob":"*.py"}',
         "params": {
