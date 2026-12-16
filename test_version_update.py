@@ -43,6 +43,57 @@ older = dict(fake, tag_name="v1.3.0")
 check("线上旧版本不提示更新", db._release_info(older)["has_update"] is False)
 
 check("bad release 不崩", db._release_info({})["ok"] is False)
+
+web_payload = {
+    "release": {
+        "tag": {"name": "v1.3.2"},
+        "release": {
+            "title": "DeepBuddy V1.3.2",
+            "description": "修复更新检测\n- 直链：https://dabaifan.cn/download/DeepBuddy-v1.3.2.exe\nSHA256: " + "c" * 64,
+            "created_at": "2026-12-17T10:00:00+08:00",
+            "attach_files": [],
+        },
+    }
+}
+web_rel = db._release_from_web_payload(web_payload)
+web_info = db._release_info(web_rel) if web_rel else {}
+check("Gitee 网页版发行版数据可解析", web_rel and web_rel.get("tag_name") == "v1.3.2", web_rel)
+check("网页版发行版判定新版本", web_info.get("has_update") is True, web_info)
+check("网页版发行版能提取直链与哈希",
+      web_info.get("download_url", "").endswith("DeepBuddy-v1.3.2.exe") and web_info.get("sha256") == "c" * 64,
+      web_info)
+check("网页版空数据不崩", db._release_from_web_payload({}) is None)
+
+# 模拟 Gitee v5 API 403 时自动回退到网页版数据接口
+import io
+import json as _json
+import urllib.error
+_old_urlopen = db.urllib.request.urlopen
+_calls = []
+class _Resp:
+    def __init__(self, body):
+        self._b = body.encode("utf-8")
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        return False
+    def read(self):
+        return self._b
+def _fake_urlopen(req, timeout=8):
+    url = req.full_url if hasattr(req, "full_url") else str(req)
+    _calls.append(url)
+    if "/api/v5/" in url:
+        raise urllib.error.HTTPError(url, 403, "Forbidden (Rate Limit Exceeded)", {}, io.BytesIO(b"403"))
+    return _Resp(_json.dumps(web_payload))
+try:
+    db.urllib.request.urlopen = _fake_urlopen
+    db._UPDATE_CACHE["data"] = None
+    fb = db.check_latest_release(True)
+finally:
+    db.urllib.request.urlopen = _old_urlopen
+    db._UPDATE_CACHE["data"] = None
+check("API 403 自动回退网页版数据", fb.get("ok") and fb.get("latest") == "1.3.2", fb)
+check("回退请求了网页版地址", any("/releases/latest" in u and "/api/v5/" not in u for u in _calls), _calls)
 info_app = db.Api().app_info()
 check("app_info 返回版本", info_app.get("version") == db.APP_VERSION)
 check("app_info 返回更新开关", isinstance(info_app.get("update_enabled"), bool), info_app)

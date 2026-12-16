@@ -5645,27 +5645,78 @@ def _release_info(data):
     }
 
 
+def _release_from_web_payload(data):
+    """把 Gitee 发行版网页接口的嵌套 JSON 转成标准 release 结构。"""
+    if not isinstance(data, dict):
+        return None
+    outer = data.get("release")
+    if not isinstance(outer, dict):
+        return None
+    rel = outer.get("release") if isinstance(outer.get("release"), dict) else None
+    if not rel:
+        return None
+    tag_obj = outer.get("tag") if isinstance(outer.get("tag"), dict) else {}
+    tag = str(tag_obj.get("name") or rel.get("tag_name") or "").strip()
+    if not tag:
+        tag_path = str(rel.get("path") or "") or str(outer.get("path") or "")
+        if "/releases/tag/" in tag_path:
+            tag = tag_path.rsplit("/releases/tag/", 1)[-1].strip("/")
+    assets = []
+    for a in (rel.get("attach_files") or []):
+        if not isinstance(a, dict):
+            continue
+        url = str(a.get("browser_download_url") or a.get("download_url") or a.get("url") or "")
+        name = str(a.get("name") or a.get("filename") or "")
+        if url:
+            assets.append({"name": name, "browser_download_url": url})
+    return {
+        "tag_name": tag,
+        "name": str(rel.get("title") or rel.get("name") or ("DeepBuddy " + tag)),
+        "body": str(rel.get("description") or rel.get("body") or ""),
+        "created_at": str(rel.get("created_at") or rel.get("updated_at") or ""),
+        "assets": assets,
+    }
+
+
+def _fetch_latest_release_json():
+    """获取最新发行版；API 被限流时改走 Gitee 发行版网页数据接口。"""
+    errors = []
+    attempts = [
+        ("https://gitee.com/api/v5/repos/%s/releases/latest" % APP_REPO,
+         {"Accept": "application/json", "User-Agent": "DeepBuddy/%s" % APP_VERSION}),
+        ("https://gitee.com/%s/releases/latest" % APP_REPO,
+         {"Accept": "application/json",
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                        "(KHTML, like Gecko) Chrome/131.0 Safari/537.36 DeepBuddy/%s" % APP_VERSION}),
+    ]
+    for idx, (url, headers) in enumerate(attempts):
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=8) as r:
+                data = json.loads(r.read().decode("utf-8"))
+            payload = data if idx == 0 else _release_from_web_payload(data)
+            if isinstance(payload, dict) and payload.get("tag_name"):
+                return payload, ""
+            errors.append("响应缺少版本信息")
+        except Exception as e:
+            errors.append(str(e))
+    return None, "；".join(errors) or "网络错误"
+
+
 def check_latest_release(force=False):
     """查 Gitee 最新发行版；成功结果缓存 1 小时，手动检查时强制刷新。"""
     now = time.time()
     cached = _UPDATE_CACHE.get("data")
     if cached and not force and (now - float(_UPDATE_CACHE.get("at") or 0)) < _UPDATE_TTL:
         return cached
-    url = "https://gitee.com/api/v5/repos/%s/releases/latest" % APP_REPO
-    try:
-        req = urllib.request.Request(url, headers={
-            "Accept": "application/json",
-            "User-Agent": "DeepBuddy/%s" % APP_VERSION,
-        })
-        with urllib.request.urlopen(req, timeout=6) as r:
-            data = json.loads(r.read().decode("utf-8"))
-        info = _release_info(data)
-        if info.get("ok"):
-            _UPDATE_CACHE["at"] = now
-            _UPDATE_CACHE["data"] = info
-        return info
-    except Exception as e:
-        return {"ok": False, "error": str(e), "current": APP_VERSION}
+    payload, err = _fetch_latest_release_json()
+    if not payload:
+        return {"ok": False, "error": err or "网络错误", "current": APP_VERSION}
+    info = _release_info(payload)
+    if info.get("ok"):
+        _UPDATE_CACHE["at"] = now
+        _UPDATE_CACHE["data"] = info
+    return info
 
 
 # ---------------- 应用内更新（下载 / 校验 / 重启替换） ----------------
