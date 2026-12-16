@@ -799,16 +799,16 @@ class BotChannel:
                 raise
             except TimeoutError:
                 self._set_state("qq", status="expired", qr="",
-                                message="二维码已过期，请重新获取二维码")
+                                message="二维码已过期，请重新获取二维码；如果 QQ 里已经创建了机器人，也可以在下方填 AppID 和 AppSecret 手动连接")
                 return
             except Exception as e:
                 name = type(e).__name__
                 if "Expired" in name:
                     self._set_state("qq", status="expired", qr="",
-                                    message="二维码已过期，请重新获取二维码")
+                                    message="二维码已过期，请重新获取二维码；如果 QQ 里已经创建了机器人，也可以在下方填 AppID 和 AppSecret 手动连接")
                 else:
                     self._set_state("qq", status="error", qr="",
-                                    message="QQ 绑定失败：" + str(e))
+                                    message="QQ 绑定失败：" + str(e) + "；也可以在下方填 AppID / AppSecret 手动连接")
                 return
             app_id = str(getattr(result, "app_id", "") or "")
             secret = str(getattr(result, "client_secret", "") or "")

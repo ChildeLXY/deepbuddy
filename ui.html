@@ -269,6 +269,16 @@
   }
   @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
   #empty h2{margin:2px 0 8px;font-size:25px;font-weight:650;letter-spacing:-.3px}
+  #empty .empty-brand{display:flex;align-items:baseline;gap:9px;transform:translateX(-18px)}
+  #empty .empty-brand h2{margin:0}
+  #empty .by-childe{
+    font-family:"Lucida Handwriting","Segoe Script","Brush Script MT","STXingkai","KaiTi",cursive;
+    font-size:21px;font-style:italic;font-weight:500;line-height:1;letter-spacing:.01em;
+    white-space:nowrap;display:inline-block;padding:0 2px 3px;
+    background:linear-gradient(120deg,var(--accent),var(--accent2));
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    transform:rotate(-6deg) translateY(-1px);opacity:.92
+  }
   #empty h2 em{font-style:normal;background:linear-gradient(120deg,var(--accent),var(--accent2));
     -webkit-background-clip:text;background-clip:text;color:transparent}
   #empty p{margin:0;color:var(--muted);font-size:13px;max-width:470px;line-height:1.9}
@@ -1803,7 +1813,7 @@
       </div>
       <button class="app-ver" id="appVer" type="button" onclick="onVersionClick()" title="检查更新">
         <span class="av-dot" id="avDot"></span>
-        <span id="avText">v1.3.1</span>
+        <span id="avText">v1.3.2</span>
         <span class="av-refresh">↻</span>
       </button>
     </div>
@@ -2054,7 +2064,7 @@
       <div class="upd-vers">
         <span class="upd-old" id="updOld">v1.16</span>
         <span class="upd-arrow" id="updArrow">→</span>
-        <span class="upd-new" id="updNew">v1.3.1</span>
+        <span class="upd-new" id="updNew">v1.3.2</span>
       </div>
       <div class="upd-name" id="updName"></div>
     </div>
@@ -3652,7 +3662,7 @@ function closeRemoteModal(ev){
 /* ---------------- 消息 ---------------- */
 const EMPTY_HTML=
   '<div id="empty">'+
-    '<h2>DeepBuddy</h2>'+
+    '<div class="empty-brand"><h2>DeepBuddy</h2><span class="by-childe">By Childe</span></div>'+
   '</div>';
 
 function renderEmpty(){
@@ -5267,7 +5277,7 @@ async function openSession(id){
 /* ---------------- 启动 ---------------- */
 let _mmData=null, _mmErrShown=false;
 let _gwCfg=null, _gwAvailable=false;
-let _appVersion='1.3.1', _latestRelease=null, _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='', _pendingShowCard=false;
+let _appVersion='1.3.2', _latestRelease=null, _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='', _pendingShowCard=false;
 let _updateDl=null, _updateDlTimer=null;
 const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 

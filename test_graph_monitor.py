@@ -57,13 +57,13 @@ check("跳过 _runs", all("_runs" not in k for k in snap2), snap2)
 # 4. 真实工具事件带步号，且 tool/result 成对
 tid2 = db._new_task()
 db.TASKS[tid2]["step"] = 4
-r = db._exec_tool(tid2, "list_dir", {"path": r"D:\DeepBuddy"}, "agent", None)
+r = db._exec_tool(tid2, "list_dir", {"path": root}, "agent", None)
 evs = [e for e in db.TASKS[tid2]["events"] if e["kind"] in ("tool", "result")]
 db._emit(tid2, "result", tool="list_dir", text="ok")
 evs = [e for e in db.TASKS[tid2]["events"] if e["kind"] in ("tool", "result")]
 check("真实工具产生 tool+result", len(evs) >= 2, [e["kind"] for e in evs])
 check("真实工具事件带 step=4", all(e.get("step") == 4 for e in evs), evs[:2])
-check("list_dir 返回目录内容", "deepbuddy.py" in str(r).lower(), str(r)[:120])
+check("list_dir 返回目录内容", "c.txt" in str(r).lower(), str(r)[:120])
 
 print("\n==== %d passed, %d failed ====" % (len(OK), len(FAIL)))
 sys.exit(1 if FAIL else 0)

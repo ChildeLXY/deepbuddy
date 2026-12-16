@@ -176,7 +176,7 @@ def test_contract_coverage():
             "run_shell", "start_process", "poll_process", "stop_process",
             "web_search", "fetch_url"}
     check(base <= set(tool_args.SPECS), "原有 16 个工具全部还在")
-    check(len(tool_args.SPECS) == 50, "当前 50 个工具全部登记")
+    check(len(tool_args.SPECS) == 51, "当前 51 个工具全部登记")
     for t, s in tool_args.SPECS.items():
         check(bool(s.get("usage")), "%s 有用法示例" % t)
     for t in sorted(base):

@@ -78,15 +78,15 @@ tmp = tempfile.mkdtemp(prefix="db_upd_test_")
 
 try:
     # ---------- 版本号与直链解析 ----------
-    check("当前版本为 1.3.1", db.APP_VERSION == "1.3.1", db.APP_VERSION)
-    check("1.3.1 高于 1.3.0", db._version_tuple("1.3.1") > db._version_tuple("1.3.0"))
+    check("当前版本为 1.3.2", db.APP_VERSION == "1.3.2", db.APP_VERSION)
+    check("1.3.2 高于 1.3.1", db._version_tuple("1.3.2") > db._version_tuple("1.3.1"))
 
-    body = ("DeepBuddy V1.3.2 正式版\n"
+    body = ("DeepBuddy V1.3.3 正式版\n"
             "下载：\n"
-            "- 安装包直链：https://dabaifan.cn/download/DeepBuddy-v1.3.2.exe\n"
+            "- 安装包直链：https://dabaifan.cn/download/DeepBuddy-v1.3.3.exe\n"
             "SHA256: " + ("a" * 64) + "\n")
-    info = db._release_info({"tag_name": "v1.3.2", "name": "DeepBuddy V1.3.2", "body": body, "assets": []})
-    check("无附件时从正文提取 exe 直链", info["download_url"] == "https://dabaifan.cn/download/DeepBuddy-v1.3.2.exe", info)
+    info = db._release_info({"tag_name": "v1.3.3", "name": "DeepBuddy V1.3.3", "body": body, "assets": []})
+    check("无附件时从正文提取 exe 直链", info["download_url"] == "https://dabaifan.cn/download/DeepBuddy-v1.3.3.exe", info)
     check("标记为直接下载", info["direct_download"] is True, info)
     check("从正文提取 SHA256", info["sha256"] == "a" * 64, info)
     check("新版 tag 判定为有更新", info["has_update"] is True, info)
@@ -248,7 +248,7 @@ try:
     for token in ('id="updProg"', 'id="updProgFill"', 'id="updProgPct"', "start_update_download",
                   "update_progress", "cancel_update_download", "apply_update", "重启安装", "取消下载",
                   "updateLaterAction", "syncUpdateDownloadUI", "renderUpdateSnapshot", "关掉弹窗也会继续下载",
-                  "v1.3.1"):
+                  "v1.3.2"):
         check("UI 含 " + token, token in html)
     i1 = html.find("async function doUpdateNow")
     i2 = html.find("async function applyUpdateNow")
