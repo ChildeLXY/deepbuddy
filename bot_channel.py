@@ -719,6 +719,43 @@ class BotChannel:
                 self._set_state("qq", status="error", message="获取二维码失败：" + str(e))
         return self.state()
 
+    def qq_bind_manual(self, app_id: str = "", client_secret: str = "") -> Dict[str, Any]:
+        """手动填写 QQ 开放平台的 AppID / AppSecret 连接已有机器人。"""
+        app_id = str(app_id or "").strip()
+        client_secret = str(client_secret or "").strip()
+        if not app_id or not client_secret:
+            self._set_state("qq", bound=False, connected=False, qr="", status="error",
+                            message="请填写 QQ 机器人的 AppID 和 AppSecret")
+            return self.state()
+
+        async def _run():
+            await self._cancel_qq_qr()
+            await self._stop_qq_client()
+            old = self._data.get("qq") or {}
+            self._data["qq"] = {
+                "app_id": app_id, "client_secret": client_secret,
+                "user_openid": str(old.get("user_openid") or ""),
+                "enabled": True, "bound_at": int(time.time()),
+                "bot_name": str(old.get("bot_name") or ""),
+                "machine_serial": self.machine.get("serial", ""),
+                "machine_sign": self.machine.get("sign", ""),
+            }
+            self._save()
+            self._set_state("qq", bound=True, connected=False, qr="", status="starting",
+                            message="已保存机器人凭据，正在连接 QQ 机器人…",
+                            last_active=int(time.time()))
+            self._start_qq_connect(app_id, client_secret,
+                                   str(self._data["qq"].get("user_openid") or ""))
+
+        fut = self._submit(_run())
+        if fut is not None:
+            try:
+                fut.result(timeout=30)
+            except Exception as e:
+                self._set_state("qq", connected=False, status="error",
+                                message="QQ 机器人连接失败：" + str(e))
+        return self.state()
+
     def qq_unbind(self) -> Dict[str, Any]:
         fut = self._submit(self._qq_unbind())
         if fut is not None:
@@ -966,9 +1003,14 @@ class BotChannel:
         owner = str(qq.get("user_openid") or "")
         if ev.chat_scope != "c2c":
             return
-        if owner and str(ev.user_id) != owner:
-            return
         if not owner:
+            # 手动绑定（AppID / AppSecret）时不知道扫码人 openid，
+            # 将第一个私聊消息发送者登记为绑定者，之后只认这一位。
+            qq["user_openid"] = str(ev.user_id)
+            self._data["qq"] = qq
+            self._save()
+            owner = str(ev.user_id)
+        if str(ev.user_id) != owner:
             return
         self._set_state("qq", last_active=int(time.time()))
         scope, chat_id, msg_id = ev.chat_scope, ev.chat_id, ev.message_id

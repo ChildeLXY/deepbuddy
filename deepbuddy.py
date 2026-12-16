@@ -5958,16 +5958,61 @@ def _remote_running_task():
     return running[-1] if running else (None, None)
 
 
+def _remote_model_usable(model):
+    """远程/机器人选模型前确认它当前真的能用，避免落到没启动的本地后端。"""
+    m = str(model or "").strip()
+    if not m:
+        return False
+    if API_SUFFIX in m:
+        return m in api_models()
+    if m.endswith(CPP_SUFFIX):
+        return m[:-len(CPP_SUFFIX)] in _cpp_models()
+    if m.endswith(CLOUD_SUFFIX):
+        return m in cloud_models()
+    if m.endswith(PLUGIN_SUFFIX):
+        try:
+            return m in plugin_models()
+        except Exception:
+            return False
+    try:
+        return m in ollama_models()
+    except Exception:
+        return False
+
+
+def _remember_selected_model(model):
+    """记录桌面端当前选中的模型，微信/QQ 机器人发来的任务沿用同一个模型。"""
+    model = str(model or "").strip()
+    if not model:
+        return
+    try:
+        if str(_load_cfg().get("selected_model") or "").strip() == model:
+            return
+        _save_cfg({"selected_model": model})
+    except Exception:
+        pass
+
+
 def _remote_pick_model():
-    m = str(_LAST_MODEL or "").strip()
-    if m:
-        return m
+    cfg = _load_cfg()
+    selected = str(cfg.get("selected_model") or "").strip()
+    last = str(_LAST_MODEL or "").strip()
+    for cand in (selected, last):
+        if cand and _remote_model_usable(cand):
+            return cand
+    # 桌面端选中的模型暂时不可用（比如本地 llama-server 没启动）时，
+    # 优先切到已启用的云端 API，避免机器人任务直接撞 10061。
+    apis = api_models()
+    if apis:
+        return apis[0]
     try:
         lst = Api().list_models()
         m = str((lst or {}).get("default") or "").strip()
     except Exception:
         m = ""
-    return m or DEFAULT_MODEL
+    if m and _remote_model_usable(m):
+        return m
+    return selected or last or m or DEFAULT_MODEL
 
 
 def _remote_host_get_state(tid="", since=0):
@@ -6588,6 +6633,16 @@ class Api:
     def scan_models(self):
         return {"ggufs": _scan_gguf(), "exe": _llama_exe()}
 
+    def set_selected_model(self, model=None):
+        """前端切换模型时同步到后端并保存，让微信/QQ 机器人也使用同一模型。"""
+        model = str(model or "").strip()
+        if not model:
+            return {"ok": False, "error": "模型不能为空"}
+        global _LAST_MODEL
+        _LAST_MODEL = model
+        ok = _save_cfg({"selected_model": model})
+        return {"ok": bool(ok), "model": model} if ok else {"ok": False, "error": "保存模型选择失败"}
+
     def list_models(self):
         models = ollama_models()
         # 云端模型（智谱免费模型等）也进下拉框。
@@ -6615,6 +6670,7 @@ class Api:
         以前每条消息都走 start()（新任务），于是左栏「最近会话」被切成一条条
         单句记录、模型也看不到上一轮。现在默认复用当前会话，历史一起带上。
         """
+        _remember_selected_model(model)
         text = (text or "").strip()
         if isinstance(atts, dict):
             atts = [atts]
@@ -6657,6 +6713,7 @@ class Api:
         return {"task_id": tid, "continued": reuse}
 
     def start(self, text, model, atts=None, mode="agent", expert="general"):
+        _remember_selected_model(model)
         text = (text or "").strip()
         if isinstance(atts, dict):
             atts = [atts]
@@ -7025,6 +7082,9 @@ class Api:
 
     def bot_qq_qr(self):
         return _bot_channel().qq_start_qr()
+
+    def bot_qq_manual(self, app_id="", client_secret=""):
+        return _bot_channel().qq_bind_manual(app_id, client_secret)
 
     def bot_qq_unbind(self):
         return _bot_channel().qq_unbind()

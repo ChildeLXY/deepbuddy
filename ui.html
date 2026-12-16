@@ -1683,6 +1683,12 @@
   .bc-actions .rm-btn{flex:1;padding:8px 6px;font-size:12px}
   .bc-actions .rm-btn[hidden]{display:none}
   .bc-actions .rm-btn:disabled{opacity:.55;cursor:default}
+  .bc-manual{margin-top:10px;padding-top:10px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:7px}
+  .bot-card.bound .bc-manual{display:none}
+  .bc-manual-t{font-size:11px;line-height:1.55;color:var(--text2)}
+  .bc-manual input{width:100%;height:32px;box-sizing:border-box;border:1px solid var(--border);border-radius:8px;padding:0 9px;background:var(--card2);color:var(--text);font-size:12px;outline:none}
+  .bc-manual input:focus{border-color:var(--accent)}
+  .bc-manual .rm-btn{padding:8px 6px;font-size:12px}
   .bot-steps{display:flex;flex-direction:column;gap:6px;padding:12px 18px 4px;font-size:11.5px;color:var(--text2);line-height:1.55}
   .bot-foot{display:flex;align-items:center;gap:10px;padding:11px 18px 15px;margin-top:8px;border-top:1px solid var(--border2)}
   .bot-link{margin-left:auto;flex:0 0 auto;background:none;border:none;color:var(--muted);font-size:11px;
@@ -2174,6 +2180,12 @@
         <div class="bc-actions">
           <button class="rm-btn primary" id="qqBtn" type="button" onclick="botQqAction()">扫码绑定 QQ</button>
           <button class="rm-btn danger" id="qqUnbind" type="button" onclick="unbindBot('qq')" hidden>解绑 QQ</button>
+        </div>
+        <div class="bc-manual">
+          <div class="bc-manual-t">已创建过 QQ 机器人？在 q.qq.com 机器人管理页复制 AppID 和 AppSecret，直接连接（首次给机器人发消息的 QQ 将绑定为本机管理者）：</div>
+          <input id="qqAppId" type="text" placeholder="AppID" autocomplete="off" spellcheck="false">
+          <input id="qqSecret" type="password" placeholder="AppSecret" autocomplete="off" spellcheck="false">
+          <button class="rm-btn" id="qqManualBtn" type="button" onclick="botQqManual()">连接已有 QQ 机器人</button>
         </div>
       </div>
     </div>
@@ -3514,6 +3526,20 @@ async function botQqAction(){
   _botBusy.qq=false;
   if(!r||!r.ok){ toast('获取 QQ 二维码失败：'+((r&&r.error)||'未知错误')); if(btn) btn.disabled=false; return; }
   renderBotState(r);
+}
+async function botQqManual(){
+  const idEl=$('qqAppId'), secEl=$('qqSecret'), btn=$('qqManualBtn');
+  const appId=idEl?String(idEl.value||'').trim():'';
+  const secret=secEl?String(secEl.value||'').trim():'';
+  if(!appId||!secret){ toast('请填写 QQ 机器人的 AppID 和 AppSecret'); return; }
+  if(btn){ btn.disabled=true; btn.textContent='正在连接…'; }
+  let r=null;
+  try{ r=await window.pywebview.api.bot_qq_manual(appId,secret); }
+  catch(e){ r={ok:false,error:String(e)}; }
+  if(btn){ btn.disabled=false; btn.textContent='连接已有 QQ 机器人'; }
+  if(!r||!r.ok){ toast('连接 QQ 机器人失败：'+((r&&r.error)||'未知错误')); return; }
+  renderBotState(r);
+  toast('已提交 QQ 机器人凭据，正在连接…');
 }
 async function unbindBot(p){
   const name=(p==='wechat'?'微信':'QQ');
@@ -5289,6 +5315,7 @@ async function refreshModels(){
     else if(r.default && [...sel.options].some(o=>o.value===r.default)) sel.value=r.default;
     refreshCtxBase();
     updateModelBtn();
+    syncSelectedModel();
   }catch(e){ setState('err','初始化失败'); }
 }
 
@@ -5852,6 +5879,14 @@ function renderWbPick(models){
   });
 }
 
+function syncSelectedModel(){
+  try{
+    const sel=$('model'); if(!sel||!sel.value) return;
+    if(window.pywebview&&window.pywebview.api&&window.pywebview.api.set_selected_model){
+      Promise.resolve(window.pywebview.api.set_selected_model(sel.value)).catch(function(){});
+    }
+  }catch(e){}
+}
 function updateModelBtn(){
   const sel=$('model'), name=$('modelBtnName'); if(!sel||!name) return;
   const v=sel.value||'';
@@ -6102,7 +6137,7 @@ async function boot(){
   $('steps').innerHTML='<div class="empty-steps">蜂群待命中。<br>发一条任务，主 Agent 会按需派发并发子 Agent 一起动手。</div>';
   bumpStats();
   setPanel(false);
-  const modelSel=$('model'); if(modelSel) modelSel.addEventListener('change',refreshCtxBase);
+  const modelSel=$('model'); if(modelSel) modelSel.addEventListener('change',function(){ refreshCtxBase(); updateModelBtn(); syncSelectedModel(); });
   await initTheme();
   loadExperts();
   loadSessions();
