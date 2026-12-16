@@ -1289,6 +1289,11 @@ def _cloud_models():
             "id": name,
             "vision": bool(m.get("cloud_vision")),
             "thinking": bool(m.get("cloud_thinking")),
+            "ctx": int(m.get("cloud_context") or m.get("context_length") or
+                       m.get("max_context_length") or m.get("context_window") or 0)
+            if str(m.get("cloud_context") or m.get("context_length") or
+                   m.get("max_context_length") or m.get("context_window") or "").replace(".", "", 1).isdigit()
+            else 0,
         })
     return out
 
@@ -1553,6 +1558,216 @@ def _api_output_cap(model, num_predict):
     return n
 
 
+def _ctx_number_from_obj(obj):
+    """从端点返回的模型 JSON 里尽量找出上下文窗口字段（各家命名不同）。"""
+    if not isinstance(obj, dict):
+        return 0
+    keys = ("cloud_context", "context_length", "max_context_length", "context_window",
+            "max_input_tokens", "input_token_limit", "max_model_len",
+            "n_ctx", "context_size", "max_context_tokens")
+    for k in keys:
+        v = obj.get(k)
+        if isinstance(v, (int, float)) and int(v) >= 512:
+            return int(v)
+        if isinstance(v, str) and v.strip().isdigit() and int(v) >= 512:
+            return int(v)
+    # 嵌套的 capabilities / limits / model_info
+    for k in ("capabilities", "limits", "model_info", "metadata", "architecture"):
+        sub = obj.get(k)
+        if isinstance(sub, dict):
+            n = _ctx_number_from_obj(sub)
+            if n:
+                return n
+            for sk, sv in sub.items():
+                if str(sk).lower().endswith((".context_length", ".context_window",
+                                             ".max_context_length", ".n_ctx")):
+                    if isinstance(sv, (int, float)) and int(sv) >= 512:
+                        return int(sv)
+    return 0
+
+
+def _ollama_ctx_limit(model):
+    """问 Ollama /api/show 要模型原生上下文上限。"""
+    try:
+        req = urllib.request.Request(
+            OLLAMA + "/api/show",
+            json.dumps({"model": model}).encode("utf-8"),
+            {"Content-Type": "application/json"})
+        with _LOCAL.open(req, timeout=4) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        info = data.get("model_info") if isinstance(data, dict) else None
+        if isinstance(info, dict):
+            vals = []
+            for k, v in info.items():
+                lk = str(k).lower()
+                if lk.endswith(".context_length") or lk.endswith(".context_window") \
+                        or lk.endswith(".n_ctx") or lk in (
+                            "context_length", "context_window", "n_ctx"):
+                    try:
+                        n = int(v)
+                        if n >= 512:
+                            vals.append(n)
+                    except Exception:
+                        pass
+            if vals:
+                return max(vals)
+        return _ctx_number_from_obj(data)
+    except Exception:
+        return 0
+
+
+def _api_ctx_limit(base, key, bare):
+    """拉云端 OpenAI 兼容端点的 /models，读取该模型的上下文元数据。"""
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    req = urllib.request.Request(_api_models_endpoint(base), headers=headers)
+    with _LOCAL.open(req, timeout=5) as r:
+        out = json.loads(r.read().decode("utf-8"))
+    items = out.get("data") or out.get("models") or []
+    want = str(bare or "").strip().lower()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        ids = [str(item.get(k) or "").strip().lower()
+               for k in ("id", "name", "model", "model_name")]
+        if want and want not in ids:
+            continue
+        n = _ctx_number_from_obj(item)
+        if n:
+            return n
+    return 0
+
+
+def _cloud_ctx_limit(model):
+    """从云端模型清单里找兼容代理暴露的上下文元数据。"""
+    want = str(model or "").strip()
+    for m in _cloud_models():
+        if str(m.get("id") or "") == want:
+            try:
+                n = int(m.get("ctx") or 0)
+                if n >= 512:
+                    return n
+            except Exception:
+                pass
+    return 0
+
+
+# 刚查过的上下文探测结果缓存（秒）；重新检测时 force=True 绕过。
+_CTX_PROBE_CACHE = {}
+_CTX_PROBE_TTL = 180
+
+
+def _probe_model_context(model, force=False):
+    """实时探测一个模型的上下文上限、当前窗口和可选档位。
+
+    不偷偷改用户保存的窗口：检测到的「模型支持上限」只作为选项展示，
+    当前生效值仍以 config.json 的 model_contexts 为准。
+    """
+    model = str(model or "").strip() or DEFAULT_MODEL
+    now = time.time()
+    if not force:
+        hit = _CTX_PROBE_CACHE.get(model)
+        if hit and now - hit[0] < _CTX_PROBE_TTL:
+            return dict(hit[1])
+    cfg = _load_cfg()
+    contexts = cfg.get("model_contexts") if isinstance(cfg.get("model_contexts"), dict) else {}
+    manual = False
+    try:
+        if model in contexts:
+            manual = 512 <= int(contexts[model]) <= CTX_MAX
+        elif model.endswith(CPP_SUFFIX):
+            bare = model[:-len(CPP_SUFFIX)]
+            manual = bare in contexts and 512 <= int(contexts[bare]) <= CTX_MAX
+    except Exception:
+        manual = False
+    window = int(_ctx_for_model(model))
+    default = int(_default_ctx(model))
+    detected = 0
+    source = ""
+    note = ""
+    if model.endswith(CPP_SUFFIX):
+        bare = model[:-len(CPP_SUFFIX)]
+        st = _llama_status()
+        active = str(st.get("model") or "").replace("/", "\\").lower()
+        want = bare.replace("/", "\\").lower()
+        if st.get("running") and st.get("n_ctx") and active and (
+                active == want or active.endswith(want) or want.endswith(active)):
+            detected = int(st.get("n_ctx") or 0)
+            source = "llama.cpp /props（运行中）"
+            note = "当前服务实际加载的 n_ctx；拖动保存后需要重启 llama.cpp 才换窗口。"
+        else:
+            source = "llama.cpp 默认"
+            note = "该模型当前没在 llama.cpp 里运行，按默认 32k；启动时用你保存的上下文。"
+    elif API_SUFFIX in model:
+        bare, pid = _api_split(model)
+        p = _api_provider(pid)
+        if not p:
+            source = "API 接入不存在"
+            note = "找不到这个 API 接入的配置，按默认值显示。"
+        else:
+            try:
+                detected = _api_ctx_limit(p.get("base_url"), p.get("api_key"), bare)
+                if detected:
+                    source = "云端 API /models 元数据"
+                    note = "从端点模型清单实时读取到上下文上限；可拖动保存为当前窗口。"
+                else:
+                    source = "模型族默认（端点未返回上下文）"
+                    note = "端点 /models 没给出上下文上限，按模型族默认值估算；可手动调整。"
+            except Exception as e:
+                source = "模型族默认（检测失败）"
+                note = "端点上下文检测失败（%s），按模型族默认值估算；可手动调整。" % str(e)[:90]
+    elif model.endswith(CLOUD_SUFFIX):
+        bare = model[:-len(CLOUD_SUFFIX)]
+        detected = _cloud_ctx_limit(bare)
+        if detected:
+            source = "云端模型清单"
+            note = "兼容代理的模型清单返回了上下文上限；可拖动保存为当前窗口。"
+        else:
+            source = "云端默认（代理未返回上限）"
+            note = "兼容代理没有返回上下文元数据，按默认 128k；可手动调整。"
+    elif model.endswith(PLUGIN_SUFFIX):
+        source = "模型网关默认"
+        note = "插件网关未暴露上下文元数据，按默认 32k；可手动调整。"
+    else:
+        detected = _ollama_ctx_limit(model)
+        if detected:
+            source = "Ollama /api/show"
+            note = "从 Ollama 模型信息读取到原生上下文上限；可拖动保存为当前窗口。"
+        else:
+            source = "Ollama 默认（未读取到上限）"
+            note = "Ollama 没有返回模型上下文信息，按默认 8k；可手动调整。"
+    if detected:
+        detected = max(512, min(int(detected), CTX_MAX))
+    options = list(CTX_PRESETS)
+    if detected:
+        options.append(int(detected))
+    if window:
+        options.append(int(window))
+    options = sorted({int(x) for x in options if 512 <= int(x) <= CTX_MAX})
+    res = {
+        "ok": True, "model": model, "window": window, "default": default,
+        "manual": manual, "detected": bool(detected),
+        "detected_window": int(detected or 0), "source": source, "note": note,
+        "min": CTX_MIN, "max": CTX_MAX, "options": options,
+        "checked_at": time.strftime("%H:%M:%S"),
+    }
+    _CTX_PROBE_CACHE[model] = (now, dict(res))
+    return res
+
+
+# ---------------- 思考强度（全局偏好，直连 API / 本地思考模型生效） ----------------
+REASONING_LEVELS = ("disabled", "low", "high", "max")
+REASONING_LABELS = {"disabled": "关闭", "low": "低", "high": "高", "max": "极限"}
+
+
+def _reasoning_get():
+    """返回用户固定的思考档位；空字符串表示沿用原来的自动策略。"""
+    cfg = _load_cfg()
+    v = str(cfg.get("reasoning_effort") or "").strip().lower()
+    return v if v in REASONING_LEVELS else ""
+
+
 def _api_payload(messages, model, pid, num_predict=3000, json_mode=False, tools=None,
                  reasoning=None):
     """拼 OpenAI 兼容请求体；DeepSeek 的思考模式参数单独处理。
@@ -1595,6 +1810,15 @@ def _api_payload(messages, model, pid, num_predict=3000, json_mode=False, tools=
             payload["reasoning_effort"] = want
         elif tools:
             payload["reasoning_effort"] = "max"
+    else:
+        # 其他 OpenAI 兼容云端 API：只有显式设置了思考档位才发送
+        # reasoning_effort（避免给不支持参数的服务添乱）；端点不认时
+        # _api_chat 会按 400 自动摘参重试。
+        prov = str(p.get("reasoning") or "").strip().lower()
+        want = str(reasoning or prov or "").strip().lower()
+        if want in ("low", "high", "max"):
+            # OpenAI 系普遍只认 low/medium/high；极限档映射为 high，避免 400
+            payload["reasoning_effort"] = "high" if want == "max" else want
     return payload
 
 
@@ -1902,11 +2126,15 @@ def chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
     cancel 是 threading.Event：流式读取期间一旦置位就抛 TaskCancelled，
     让用户点「停止」能立刻打断生成中的模型，而不是干等 300 秒超时。
     """
+    rv = str(reasoning or "").strip().lower()
+    if rv not in REASONING_LEVELS:
+        rv = ""
     if API_SUFFIX in model:
         bare, pid = _api_split(model)
         return _api_chat(messages, bare, pid, num_predict=num_predict,
                          timeout=timeout, json_mode=json_mode,
-                         cancel=cancel, tools=tools, reasoning=reasoning)
+                         cancel=cancel, tools=tools,
+                         reasoning=rv or reasoning)
     if model.endswith(PLUGIN_SUFFIX):
         return _plugin_chat(messages, model[: -len(PLUGIN_SUFFIX)],
                             num_predict=num_predict, timeout=timeout,
@@ -1916,15 +2144,21 @@ def chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
                            num_predict=num_predict, timeout=timeout,
                            json_mode=json_mode, cancel=cancel, tools=tools)
     if model.endswith(CPP_SUFFIX):
+        think2 = think
+        if rv:
+            think2 = (rv != "disabled")
         return _cpp_chat(messages, model[: -len(CPP_SUFFIX)],
                          num_predict=num_predict, timeout=timeout,
                          json_mode=json_mode, cancel=cancel, tools=tools,
-                         think=think)
+                         think=think2)
     # Ollama 的上下文是每次请求带的：按「模型与上下文」里保存的值走，
     # 没保存就还是 8192，行为和以前一致。
     if num_ctx is None:
         num_ctx = _ctx_for_model(model)
-    return ollama_chat(messages, model=model, think=think, num_predict=num_predict,
+    think2 = think
+    if rv:
+        think2 = (rv != "disabled")
+    return ollama_chat(messages, model=model, think=think2, num_predict=num_predict,
                        timeout=timeout, num_ctx=num_ctx, json_mode=json_mode,
                        cancel=cancel, tools=tools)
 
@@ -4488,7 +4722,8 @@ def _chat_tools(tid, messages, model, cancel, tools):
     for attempt in range(1, MAX_API_RETRY + 1):
         try:
             return chat(messages, model=model, think=fp["think"],
-                        num_predict=fp["num_predict"], tools=tools, cancel=cancel)
+                        num_predict=fp["num_predict"], tools=tools,
+                        cancel=cancel, reasoning=_reasoning_get())
         except TaskCancelled:
             raise
         except Exception as e:
@@ -4914,9 +5149,11 @@ class _LoopRouter(object):
         fp = _family_params(m)
         if tools:
             return chat(messages=messages or [], model=m, think=fp["think"],
-                        num_predict=fp["num_predict"], tools=tools, cancel=self.cancel)
+                        num_predict=fp["num_predict"], tools=tools,
+                        cancel=self.cancel, reasoning=_reasoning_get())
         return chat(messages=messages or [], model=m, think=fp["think"],
-                    num_predict=fp["num_predict"], json_mode=True, cancel=self.cancel)
+                    num_predict=fp["num_predict"], json_mode=True,
+                    cancel=self.cancel, reasoning=_reasoning_get())
 
 
 class _LoopTools(object):
@@ -5126,7 +5363,7 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
                     try:
                         resp = chat(_trim(messages, model=model), model=model, think=fp["think"],
                                     num_predict=fp["num_predict"], json_mode=True,
-                                    cancel=cancel)
+                                    cancel=cancel, reasoning=_reasoning_get())
                         break
                     except TaskCancelled:
                         raise
@@ -5474,6 +5711,7 @@ class Api:
         contexts[model] = n
         if not _save_cfg({"model_contexts": contexts}):
             return {"ok": False, "error": "写入 config.json 失败"}
+        _CTX_PROBE_CACHE.pop(model, None)
         _apply_model_ctx(model)
         st = _llama_status()
         need_restart = bool(st.get("running") and st.get("owned")
@@ -5741,8 +5979,13 @@ class Api:
     def llama_status(self):
         return _llama_status()
 
-    def context_info(self, model=None):
-        """给输入框底部的上下文圈喂数据：总窗口、预算、分项已用。"""
+    def context_info(self, model=None, detect=False):
+        """给输入框底部的上下文圈喂数据：总窗口、预算、分项已用。
+
+        detect=True 时实时探测当前模型（云端 API 查 /models 元数据、Ollama
+        查 /api/show、llama.cpp 查 /props 实际 n_ctx），并在 probe 里返回
+        检测到的上限、来源与可选档位；不改变用户已保存的窗口。
+        """
         model = str(model or "").strip() or DEFAULT_MODEL
         try:
             window = int(_ctx_for_model(model))
@@ -5765,8 +6008,43 @@ class Api:
             pass
         used = sum(parts.values())
         pct = (used * 100.0 / window) if window else 0
+        probe = None
+        try:
+            if detect:
+                probe = _probe_model_context(model, force=True)
+            else:
+                hit = _CTX_PROBE_CACHE.get(model)
+                if hit:
+                    probe = dict(hit[1])
+        except Exception:
+            probe = None
+        if probe:
+            probe["window"] = window
         return {"ok": True, "model": model, "window": window, "budget": budget,
-                "used": used, "pct": pct, "parts": parts}
+                "used": used, "pct": pct, "parts": parts, "probe": probe}
+
+    def context_probe(self, model=None, force=True):
+        """独立探测模型上下文（给模型选择浮层的「重新检测」按钮用）。"""
+        model = str(model or "").strip() or DEFAULT_MODEL
+        p = _probe_model_context(model, force=bool(force))
+        p["window"] = int(_ctx_for_model(model))
+        return p
+
+    def reasoning_pref(self):
+        """读取用户固定的思考强度档位；空字符串 = 自动（沿用原有策略）。"""
+        lv = _reasoning_get()
+        return {"ok": True, "level": lv, "effective": lv or "max", "auto": not lv,
+                "options": [{"value": k, "label": REASONING_LABELS[k]}
+                            for k in REASONING_LEVELS]}
+
+    def set_reasoning_pref(self, level=None):
+        """保存思考强度：disabled / low / high / max；空字符串恢复自动。"""
+        lv = str(level or "").strip().lower()
+        if lv and lv not in REASONING_LEVELS:
+            return {"ok": False, "error": "不支持的思考档位：%s" % lv}
+        if not _save_cfg({"reasoning_effort": lv}):
+            return {"ok": False, "error": "写入 config.json 失败"}
+        return {"ok": True, "level": lv, "effective": lv or "max", "auto": not lv}
 
     def llama_start(self, path=None, n_ctx=32768, exe=None, mmproj=None):
         if exe:

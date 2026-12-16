@@ -324,6 +324,79 @@
   .ctx-pop .cp-v{margin-left:auto;color:#a9a9b0;font-variant-numeric:tabular-nums}
   .ctx-pop .cp-win{text-align:center;font-size:12.5px;color:#e8e8ea;border-top:1px solid rgba(255,255,255,.08);padding-top:12px;margin-top:2px}
   .ctx-pop input[type=range]{width:100%;margin-top:10px;accent-color:#3ddc97;height:4px;cursor:pointer}
+  .ctx-pop .cp-probe{display:flex;align-items:flex-start;gap:6px;font-size:10.5px;color:#9ea0a8;
+    margin:-2px 0 7px;line-height:1.45}
+  .ctx-pop .cp-probe span{flex:1;min-width:0}
+  .ctx-pop .cp-probe b{color:#d7d7dd;font-weight:600}
+  .ctx-pop .cp-probe button{flex:0 0 auto;font-size:10px;color:#9fd8ff;padding:1px 5px;border-radius:5px;
+    border:1px solid rgba(125,211,252,.28);background:rgba(125,211,252,.08);cursor:pointer;white-space:nowrap}
+  .ctx-pop .cp-probe button:hover{background:rgba(125,211,252,.16);color:#cbefff}
+  .ctx-pop .cp-probe.ok span{color:#9ee7c9}
+  .ctx-pop .cp-opts{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 4px}
+  .ctx-pop .cp-opt{font-size:10px;padding:2px 7px;border-radius:6px;border:1px solid rgba(255,255,255,.12);
+    background:#26262a;color:#b9b9c0;cursor:pointer;font-variant-numeric:tabular-nums}
+  .ctx-pop .cp-opt:hover{background:#343438;color:#fff}
+  .ctx-pop .cp-opt.on{color:#34d399;border-color:rgba(52,211,153,.45);background:rgba(52,211,153,.09)}
+  /* 思考强度拉条（拉满彩虹动效） */
+  .think-pill{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;border-radius:9px;padding:5px 8px;
+    font-size:11.5px;color:var(--text2);background:var(--card2);cursor:pointer;white-space:nowrap;
+    transition:background .13s,color .13s}
+  .think-pill:hover{background:var(--accent-soft);color:var(--text)}
+  .think-pill .tp-dot{width:7px;height:7px;border-radius:50%;flex:0 0 7px;
+    background:linear-gradient(135deg,#38bdf8,#8b5cf6)}
+  .think-pill.max .tp-dot{background:conic-gradient(#ff3b7f,#ffb020,#ffe83b,#38e86b,#22d3ee,#6d5dfc,#ff3b7f);
+    animation:thinkSpin 2.6s linear infinite;box-shadow:0 0 8px rgba(139,92,246,.55)}
+  .think-pill.max #thinkBtnText{background:linear-gradient(90deg,#ff3b7f,#ff9d2e,#ffe83b,#38e86b,#22d3ee,#8b5cf6,#ff3b7f,#ff9d2e,#ffe83b,#38e86b,#22d3ee,#8b5cf6,#ff3b7f);
+    background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;
+    animation:rainbowText 2.4s linear infinite;font-weight:650}
+  .think-pop{width:344px;overflow:hidden}
+  .think-pop .think-cur{font-size:11px;font-weight:650;margin-left:auto;margin-right:8px;color:#c4b5fd}
+  .think-pop .think-sub{font-size:11px;color:#9ea0a8;line-height:1.55;margin-top:8px}
+  .think-pop .think-range-wrap{position:relative;padding:17px 2px 5px;margin-top:4px}
+  .think-pop input[type=range].think-range{-webkit-appearance:none;appearance:none;width:100%;height:8px;
+    margin:0;border-radius:99px;outline:none;cursor:grab;accent-color:transparent;
+    background:linear-gradient(90deg,#596273 0%,#3b82f6 46%,#8b5cf6 100%);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);transition:filter .2s}
+  .think-pop input[type=range].think-range:active{cursor:grabbing}
+  .think-pop input[type=range].think-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;
+    width:19px;height:19px;border-radius:50%;border:3px solid #8b5cf6;background:#fff;
+    box-shadow:0 0 0 3px rgba(139,92,246,.2),0 0 12px rgba(139,92,246,.55);transition:transform .15s}
+  .think-pop input[type=range].think-range::-webkit-slider-thumb:hover{transform:scale(1.12)}
+  .think-pop .think-ticks{display:flex;justify-content:space-between;margin-top:8px;font-size:10px;color:#85858d;
+    padding:0 1px}
+  .think-pop .think-ticks span{cursor:pointer;transition:color .15s}
+  .think-pop .think-ticks span:hover{color:#d9d9de}
+  .think-pop .think-ticks span.on{color:#e8e8ee;font-weight:650}
+  .think-pop .think-note{font-size:10.5px;color:#83838b;line-height:1.55;margin-top:9px;
+    padding:8px 9px;border-radius:8px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.06)}
+  .think-pop .think-auto{margin-left:auto;margin-top:9px;font-size:10.5px;color:#9fd8ff;
+    border:1px solid rgba(125,211,252,.26);background:rgba(125,211,252,.07);border-radius:7px;padding:3px 8px}
+  .think-pop .think-auto:hover{background:rgba(125,211,252,.15);color:#d6f1ff}
+  .think-pop .think-foot{display:flex;align-items:center}
+  .think-pop .think-auto-badge{font-size:10px;color:#9ee7c9;margin-top:9px}
+  .think-pop.max{border-color:rgba(255,255,255,.2);
+    box-shadow:0 18px 50px rgba(0,0,0,.55),0 0 34px rgba(124,92,255,.25),0 0 22px rgba(34,211,238,.12)}
+  .think-pop.max input[type=range].think-range{
+    background:linear-gradient(90deg,#ff3b7f,#ff7a18,#ffe83b,#38e86b,#22d3ee,#6d5dfc,#ff3b7f,#ff7a18,#ffe83b,#38e86b,#22d3ee,#6d5dfc,#ff3b7f);
+    background-size:200% 100%;animation:rainbowFlow 1.9s linear infinite;
+    box-shadow:0 0 16px rgba(124,92,255,.65),0 0 26px rgba(34,211,238,.35)}
+  .think-pop.max input[type=range].think-range::-webkit-slider-thumb{
+    border-color:#fff;background:conic-gradient(#ff3b7f,#ffb020,#38e86b,#22d3ee,#6d5dfc,#ff3b7f);
+    box-shadow:0 0 0 3px rgba(255,255,255,.18),0 0 20px rgba(255,255,255,.65);
+    animation:thinkSpin 3.2s linear infinite}
+  .think-pop.max .think-cur{background:linear-gradient(90deg,#ff6b9d,#ffb020,#38e86b,#22d3ee,#8b5cf6,#ff6b9d,#ff6b9d,#ffb020,#38e86b,#22d3ee,#8b5cf6,#ff6b9d);
+    background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;
+    animation:rainbowText 2.1s linear infinite}
+  .think-pop.max .think-ticks span.on{
+    background:linear-gradient(90deg,#ff6b9d,#ffb020,#38e86b,#22d3ee,#8b5cf6,#ff6b9d,#ff6b9d,#ffb020,#38e86b,#22d3ee,#8b5cf6,#ff6b9d);
+    background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;
+    animation:rainbowText 2.1s linear infinite}
+  @keyframes rainbowFlow{0%{background-position:0% 50%}100%{background-position:200% 50%}}
+  @keyframes rainbowText{0%{background-position:0% 50%}100%{background-position:200% 50%}}
+  @keyframes thinkSpin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion: reduce){
+    .think-pill.max .tp-dot,.think-pill.max #thinkBtnText,.think-pop.max *{animation:none!important}
+  }
   /* ===== WorkBuddy 同款模型选择浮层 ===== */
   #model{display:none}
   .model-pill{display:inline-flex;align-items:center;gap:5px;width:auto;max-width:230px;border:0;background:#2a2a2d;border-radius:9px;
@@ -355,11 +428,18 @@
   .wb-pick .wb-ctx-row button{width:22px;height:22px;border:1px solid rgba(255,255,255,.14);background:#2a2a2d;color:#d9d9de;border-radius:6px;cursor:pointer;line-height:1;font-size:13px}
   .wb-pick .wb-ctx-row button:hover{background:#343438}
   .wb-pick .wb-ctx-row input[type=range]{flex:1;accent-color:#34d399;height:4px;cursor:pointer}
+  .wb-pick .wb-ctx-probe{display:flex;align-items:flex-start;gap:6px;font-size:10.5px;color:#8e8e96;
+    margin-top:7px;line-height:1.45}
+  .wb-pick .wb-ctx-probe span{flex:1;min-width:0}
+  .wb-pick .wb-ctx-probe.ok span{color:#7fe0c3}
+  .wb-pick .wb-ctx-probe button{flex:0 0 auto;font-size:10px;color:#9fd8ff;padding:1px 5px;border-radius:5px;
+    border:1px solid rgba(125,211,252,.25);background:rgba(125,211,252,.07);cursor:pointer;white-space:nowrap}
+  .wb-pick .wb-ctx-probe button:hover{background:rgba(125,211,252,.15)}
   .wb-pick .wb-ctx-tip{font-size:10.5px;color:#7c7c84;margin-top:5px}
-  .wb-pick .wb-ctx-presets{display:flex;gap:6px;margin-top:7px}
-  .wb-pick .wb-pst{flex:1;padding:3px 0;font-size:10.5px;color:#a9a9b0;background:#26262a;border:1px solid rgba(255,255,255,.1);border-radius:5px;cursor:pointer}
+  .wb-pick .wb-ctx-presets{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+  .wb-pick .wb-pst{flex:1 1 44px;padding:3px 4px;font-size:10px;color:#a9a9b0;background:#26262a;border:1px solid rgba(255,255,255,.1);border-radius:5px;cursor:pointer;font-variant-numeric:tabular-nums}
   .wb-pick .wb-pst:hover{background:#343438;color:#fff}
-  .wb-pick .wb-pst.on{color:#34d399;border-color:rgba(52,211,153,.45)}
+  .wb-pick .wb-pst.on{color:#34d399;border-color:rgba(52,211,153,.45);background:rgba(52,211,153,.08)}
   .wb-pick .wb-foot{display:flex;align-items:center;gap:8px;margin-top:6px;padding:11px 10px;border-top:1px solid rgba(255,255,255,.08);
     color:#d0d0d5;font-size:12.5px;cursor:pointer;border-radius:0 0 9px 9px}
   .wb-pick .wb-foot:hover{background:#2a2a2d}
@@ -1239,17 +1319,54 @@
     box-shadow:0 28px 90px rgba(0,0,0,.42);opacity:0;transition:opacity .18s ease,transform .18s ease}
   .upd-card.on{display:flex;opacity:1;transform:translate(-50%,-50%) scale(1)}
   .upd-poster{position:relative;flex:0 0 auto;padding:16px 20px 17px;overflow:hidden;color:#fff;
-    background:linear-gradient(135deg,#15171c 0%,#232941 48%,#4d43e8 100%)}
+    --uf-a:#7dd3fc; --uf-b:#a78bfa; --uf-c:#38bdf8;
+    background:linear-gradient(135deg,#11141c 0%,#1b2347 46%,#4a3ce0 100%);
+    background-size:220% 220%;animation:updBgFloat 10s ease-in-out infinite}
   .upd-poster::before{content:"";position:absolute;right:-42px;top:-56px;width:190px;height:190px;border-radius:50%;
-    background:radial-gradient(circle,rgba(120,195,255,.45),rgba(120,195,255,0) 68%);opacity:.85}
+    background:radial-gradient(circle,rgba(120,195,255,.5),rgba(120,195,255,0) 68%);opacity:.85;
+    filter:blur(4px);animation:updOrbA 8s ease-in-out infinite alternate}
   .upd-poster::after{content:"";position:absolute;right:38px;bottom:-58px;width:150px;height:150px;border-radius:38%;
-    border:1px solid rgba(255,255,255,.12);transform:rotate(18deg)}
+    border:1px solid rgba(255,255,255,.14);transform:rotate(18deg);animation:updShapeSpin 16s linear infinite}
+  .upd-fx{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:0}
+  .upd-fx .uf-orb{position:absolute;border-radius:50%;filter:blur(18px);opacity:.55;mix-blend-mode:screen;will-change:transform}
+  .upd-fx .uf-orb.o1{width:140px;height:140px;right:-28px;top:-48px;
+    background:radial-gradient(circle,var(--uf-a),transparent 68%);animation:updOrbA 7s ease-in-out infinite alternate}
+  .upd-fx .uf-orb.o2{width:170px;height:170px;right:52px;bottom:-92px;
+    background:radial-gradient(circle,var(--uf-b),transparent 68%);animation:updOrbB 9s ease-in-out infinite alternate}
+  .upd-fx .uf-orb.o3{width:120px;height:120px;left:-42px;top:24px;opacity:.32;
+    background:radial-gradient(circle,var(--uf-c),transparent 70%);animation:updOrbC 11s ease-in-out infinite alternate}
+  .upd-fx .uf-grid{position:absolute;inset:0;opacity:.5;
+    background-image:linear-gradient(rgba(255,255,255,.055) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(255,255,255,.055) 1px,transparent 1px);
+    background-size:22px 22px;
+    -webkit-mask-image:radial-gradient(circle at 76% 30%,#000 0%,transparent 72%);
+    mask-image:radial-gradient(circle at 76% 30%,#000 0%,transparent 72%);
+    animation:updGridDrift 14s linear infinite}
+  .upd-fx .uf-sheen{position:absolute;top:-10%;left:0;width:42%;height:120%;
+    background:linear-gradient(105deg,transparent 0%,rgba(255,255,255,.16) 48%,transparent 100%);
+    transform:translateX(-140%) skewX(-18deg);animation:updSheen 5.2s ease-in-out infinite}
+  .upd-fx .uf-spark{position:absolute;width:3px;height:3px;border-radius:50%;background:#fff;
+    box-shadow:0 0 9px #fff,0 0 18px var(--uf-a);opacity:0;animation:updSpark 4s ease-in-out infinite}
+  .upd-fx .uf-spark.s1{left:64%;top:26%;animation-delay:.2s}
+  .upd-fx .uf-spark.s2{left:82%;top:58%;animation-delay:1.1s;width:2px;height:2px}
+  .upd-fx .uf-spark.s3{left:48%;top:72%;animation-delay:2.1s}
+  .upd-fx .uf-spark.s4{left:91%;top:22%;animation-delay:2.9s;width:2px;height:2px}
+  @keyframes updBgFloat{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+  @keyframes updOrbA{0%{transform:translate3d(0,0,0) scale(1)}100%{transform:translate3d(-18px,14px,0) scale(1.16)}}
+  @keyframes updOrbB{0%{transform:translate3d(0,0,0) scale(1)}100%{transform:translate3d(22px,-18px,0) scale(1.12)}}
+  @keyframes updOrbC{0%{transform:translate3d(0,0,0) scale(1)}100%{transform:translate3d(26px,16px,0) scale(1.2)}}
+  @keyframes updGridDrift{to{background-position:22px 22px,22px 22px}}
+  @keyframes updSheen{0%,18%{transform:translateX(-140%) skewX(-18deg)}72%,100%{transform:translateX(520%) skewX(-18deg)}}
+  @keyframes updSpark{0%,100%{opacity:0;transform:scale(.4)}50%{opacity:.95;transform:scale(1.25)}}
+  @keyframes updShapeSpin{to{transform:rotate(378deg)}}
   .upd-top{position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:10px}
   .upd-badge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:99px;
     font-size:10px;font-weight:800;letter-spacing:.12em;background:rgba(255,255,255,.14);
-    border:1px solid rgba(255,255,255,.18)}
-  .upd-badge::before{content:"";width:5px;height:5px;border-radius:50%;background:#7ef0c0;box-shadow:0 0 8px #7ef0c0}
-  .upd-x{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:18px;line-height:1;
+    border:1px solid rgba(255,255,255,.18);backdrop-filter:blur(6px)}
+  .upd-badge::before{content:"";width:5px;height:5px;border-radius:50%;background:#7ef0c0;
+    box-shadow:0 0 8px #7ef0c0;animation:updDot 2.2s ease-in-out infinite}
+  @keyframes updDot{0%,100%{box-shadow:0 0 6px #7ef0c0;opacity:.8}50%{box-shadow:0 0 14px #7ef0c0,0 0 22px #7ef0c0;opacity:1}}
+  .upd-x{position:relative;z-index:2;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:18px;line-height:1;
     color:rgba(255,255,255,.8);background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.12)}
   .upd-x:hover{background:rgba(255,255,255,.2);color:#fff}
   .upd-kicker{position:relative;z-index:1;margin-top:14px;font-size:11px;letter-spacing:.08em;opacity:.68}
@@ -1257,7 +1374,7 @@
   .upd-old{font-size:18px;font-weight:600;opacity:.55}
   .upd-arrow{font-size:16px;opacity:.7}
   .upd-new{font-size:36px;font-weight:850;letter-spacing:-.03em;text-shadow:0 4px 22px rgba(0,0,0,.28)}
-  .upd-name{position:relative;z-index:1;margin-top:7px;font-size:12px;line-height:1.5;opacity:.82;
+  .upd-name{position:relative;z-index:1;margin-top:7px;font-size:12px;line-height:1.5;opacity:.86;
     display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
   .upd-body{padding:14px 20px 6px;overflow:auto;flex:1 1 auto}
   .upd-sec-title{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:var(--text2)}
@@ -1277,9 +1394,15 @@
   .upd-btn.ghost:hover{border-color:var(--border-h);background:var(--card2)}
   .upd-btn.danger{color:var(--err);font-size:11.5px;padding:8px 3px;background:transparent}
   .upd-btn.danger:hover{background:var(--err-bg)}
-  .upd-card.latest-mode .upd-poster{background:linear-gradient(135deg,#14181b 0%,#203a43 50%,#2c8b9e 100%)}
+  .upd-card.latest-mode .upd-poster{
+    --uf-a:#7ad8ff; --uf-b:#2dd4bf; --uf-c:#a5f3fc;
+    background:linear-gradient(135deg,#0d1318 0%,#143947 48%,#2c8b9e 100%);
+    background-size:220% 220%;animation:updBgFloat 10s ease-in-out infinite}
   .upd-card.latest-mode .upd-badge::before{background:#7ad8ff;box-shadow:0 0 8px #7ad8ff}
   .upd-btn.primary:disabled{opacity:.55;cursor:default}
+  @media (prefers-reduced-motion: reduce){
+    .upd-poster,.upd-poster::before,.upd-poster::after,.upd-fx *,.upd-badge::before{animation:none!important}
+  }
   .app-ver.update-off .av-dot{background:var(--faint);box-shadow:none}
   .app-ver.update-off{color:var(--faint);border-color:var(--border)}
 </style>
@@ -1422,7 +1545,10 @@
             <span id="modelBtnName">模型</span>
             <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
           </button>
-          <button class="ctx-ring" id="ctxRing" type="button" onclick="openCtxPop(event)" title="上下文用量">
+          <button class="think-pill" id="thinkBtn" type="button" onclick="toggleThinkPop(event)" title="调整思考强度（拉满触发彩虹思考）">
+            <span class="tp-dot"></span><span id="thinkBtnText">思考 · 极限</span>
+          </button>
+          <button class="ctx-ring" id="ctxRing" type="button" onclick="openCtxPop(event)" title="上下文用量与实时检测">
             <svg viewBox="0 0 36 36" aria-hidden="true">
               <circle class="ctx-bg" cx="18" cy="18" r="15" pathLength="100"/>
               <circle class="ctx-fg" id="ctxArc" cx="18" cy="18" r="15" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
@@ -1602,6 +1728,12 @@
   <div class="upd-mask" id="updMask" onclick="closeUpdateCard(event)"></div>
   <div class="upd-card" id="updCard" role="dialog" aria-modal="true">
     <div class="upd-poster">
+      <div class="upd-fx" aria-hidden="true">
+        <span class="uf-orb o1"></span><span class="uf-orb o2"></span><span class="uf-orb o3"></span>
+        <span class="uf-grid"></span><span class="uf-sheen"></span>
+        <span class="uf-spark s1"></span><span class="uf-spark s2"></span>
+        <span class="uf-spark s3"></span><span class="uf-spark s4"></span>
+      </div>
       <div class="upd-top">
         <span class="upd-badge" id="updBadge">NEW VERSION</span>
         <button class="upd-x" type="button" title="关闭" onclick="closeUpdateCard()">&times;</button>
@@ -1653,12 +1785,29 @@
     <span>图片交给模型看 · 文本读进上下文 · 其它文件给它路径自己处理</span></div></div>
   <div class="wb-pick" id="wbPick" hidden></div>
   <div class="ctx-pop" id="ctxPop" hidden>
-    <div class="cp-h"><b>上下文用量</b><span class="x" onclick="closeCtxPop(event)">&times;</span></div>
+    <div class="cp-h"><b>上下文</b><span class="x" onclick="closeCtxPop(event)">&times;</span></div>
     <div class="cp-big"><b id="cpPct">0%</b><span id="cpNums"></span></div>
     <div class="cp-bar" id="cpBar"></div>
+    <div class="cp-probe" id="cpProbeRow"><span id="cpDetect">打开后实时检测模型上下文…</span><button type="button" id="cpRedetect" onclick="redetectCtx(event)">重新检测</button></div>
+    <div class="cp-opts" id="cpOpts"></div>
     <div class="cp-list" id="cpList"></div>
     <div class="cp-win" id="cpWin"></div>
     <input type="range" id="cpRange" min="4096" max="1010000" step="1" oninput="ctxSlide(this.value)" onchange="ctxSlideDone(this.value)">
+  </div>
+  <div class="ctx-pop think-pop" id="thinkPop" hidden>
+    <div class="cp-h"><b>思考强度</b><span class="think-cur" id="thinkCur">极限</span><span class="x" onclick="closeThinkPop(event)">&times;</span></div>
+    <div class="think-sub" id="thinkSub">直连云端 API 时传递 reasoning_effort；本地模型转为思考开关。</div>
+    <div class="think-range-wrap">
+      <input type="range" class="think-range" id="thinkRange" min="0" max="3" step="1" value="3" oninput="thinkSlide(this.value)" onchange="thinkCommit(this.value)">
+      <div class="think-ticks" id="thinkTicks">
+        <span data-i="0" onclick="thinkPick(0)">关闭</span>
+        <span data-i="1" onclick="thinkPick(1)">低</span>
+        <span data-i="2" onclick="thinkPick(2)">高</span>
+        <span data-i="3" onclick="thinkPick(3)">极限</span>
+      </div>
+    </div>
+    <div class="think-note" id="thinkNote"></div>
+    <div class="think-foot"><span class="think-auto-badge" id="thinkAutoBadge"></span><button class="think-auto" id="thinkAuto" type="button" onclick="thinkReset()">恢复自动</button></div>
   </div>
   <div id="toast"></div>
 
@@ -1824,6 +1973,31 @@ function fmtTok(n){
 }
 const CP_ROWS=[['system','系统提示词','#5b7cfa'],['tools','工具及子智能体','#2bbf9a'],['messages','对话消息','#f0a13a'],['mcp','连接器及MCP','#8b5cf6'],['skills','技能','#ef5da8']];
 function cpPctText(p){ p=Number(p)||0; return (p>=10?Math.round(p):p.toFixed(1))+'%'; }
+let _ctxProbe=null;
+function renderCtxOpts(box, options, current){
+  if(!box) return;
+  box.innerHTML='';
+  (options||[]).forEach(function(n){
+    n=+n||0; if(n<512) return;
+    const b=document.createElement('button');
+    b.type='button'; b.className='cp-opt'+(n===(+current||0)?' on':'');
+    b.dataset.v=String(n); b.textContent=fmtCtx(n); b.title='设为 '+n+' tokens';
+    b.onclick=function(ev){ ev.stopPropagation(); ctxPick(n); };
+    box.appendChild(b);
+  });
+}
+function renderCtxProbe(p){
+  const row=$('cpProbeRow'), txt=$('cpDetect');
+  if(!row||!txt) return;
+  if(!p){ row.classList.remove('ok'); txt.textContent='实时检测中…'; return; }
+  row.classList.toggle('ok',!!p.detected);
+  if(p.detected){
+    txt.innerHTML='实时检测：模型支持 <b>'+esc(fmtCtx(p.detected_window))+'</b> · '+esc(p.source||'');
+  }else{
+    txt.textContent='实时检测：未读到上限 · '+(p.source||'默认值');
+  }
+  txt.title=p.note||'';
+}
 function renderCtxPop(c){
   const win=+c.window||0, parts=c.parts||{};
   $('cpPct').textContent=cpPctText(c.pct);
@@ -1835,25 +2009,156 @@ function renderCtxPop(c){
     const row=document.createElement('div'); row.className='cp-row';
     row.innerHTML='<span class="cp-dot" style="background:'+r[2]+'"></span><span>'+r[1]+'</span><span class="cp-v">'+cpPctText(pc)+'</span>';
     list.appendChild(row); });
-  const rg=$('cpRange'); rg.max=1010000; rg.value=win||32768;
-  $('cpWin').textContent=fmtCtx(win||32768)+' 上下文'+((win||0)>=500000?' · 超长':'');
+  const rg=$('cpRange'); rg.max=1010000; rg.value=Math.max(4096,Math.min(win||32768,1010000));
+  const p=c.probe||_ctxProbe||null;
+  if(p) _ctxProbe=p;
+  renderCtxProbe(p);
+  const opts=(p&&p.options&&p.options.length)?p.options:[8192,32768,131072,262144,1010000];
+  renderCtxOpts($('cpOpts'),opts,win||32768);
+  let label=fmtCtx(win||32768)+' 上下文'+((win||0)>=500000?' · 超长':'');
+  if(p&&p.detected&&p.detected_window&&p.detected_window!==win)
+    label+=' · 模型支持 '+fmtCtx(p.detected_window);
+  $('cpWin').textContent=label;
 }
 async function openCtxPop(ev){
   if(ev) ev.stopPropagation();
   const pop=$('ctxPop'), ring=$('ctxRing'); if(!pop||!ring) return;
-  pop.hidden=false;
-  try{ const c=await window.pywebview.api.context_info($('model').value); if(c&&c.ok) renderCtxPop(c); }catch(e){}
-  const r=ring.getBoundingClientRect(), w=pop.offsetWidth, h=pop.offsetHeight;
-  pop.style.left=Math.max(12,Math.min(r.left-16, innerWidth-w-12))+'px';
-  pop.style.top=Math.max(12, r.top-h-10)+'px';
+  const p0=$('ctxPop'); const tp=$('thinkPop'); if(tp) tp.hidden=true;
+  p0.hidden=false;
+  const r0=ring.getBoundingClientRect(), w0=p0.offsetWidth, h0=p0.offsetHeight;
+  p0.style.left=Math.max(12,Math.min(r0.left-16, innerWidth-w0-12))+'px';
+  p0.style.top=Math.max(12, r0.top-h0-10)+'px';
+  const loading=$('cpDetect'); if(loading) loading.textContent='实时检测中…';
+  const prow=$('cpProbeRow'); if(prow) prow.classList.remove('ok');
+  try{
+    const c=await window.pywebview.api.context_info($('model').value, true);
+    if(c&&c.ok){ renderCtxPop(c); const r=ring.getBoundingClientRect(), w=pop.offsetWidth, h=pop.offsetHeight;
+      pop.style.left=Math.max(12,Math.min(r.left-16, innerWidth-w-12))+'px';
+      pop.style.top=Math.max(12, r.top-h-10)+'px'; }
+  }catch(e){ const t=$('cpDetect'); if(t) t.textContent='实时检测失败（后端未响应）'; }
 }
 function closeCtxPop(ev){ if(ev&&ev.stopPropagation) ev.stopPropagation(); const p=$('ctxPop'); if(p) p.hidden=true; }
-function ctxSlide(v){ const w=$('cpWin'); if(w) w.textContent=fmtCtx(v)+' 上下文'; }
+function ctxSlide(v){
+  const w=$('cpWin'); v=+v||0;
+  let label=fmtCtx(v)+' 上下文'+(v>=500000?' · 超长':'');
+  if(_ctxProbe&&_ctxProbe.detected&&_ctxProbe.detected_window&&_ctxProbe.detected_window!==v)
+    label+=' · 模型支持 '+fmtCtx(_ctxProbe.detected_window);
+  if(w) w.textContent=label;
+  document.querySelectorAll('#cpOpts .cp-opt').forEach(function(b){ b.classList.toggle('on',+b.dataset.v===v); });
+}
 async function ctxSlideDone(v){
-  try{ await window.pywebview.api.set_model_ctx($('model').value, +v); }catch(e){}
-  ctxSlide(v);
+  v=+v||0;
+  const model=$('model')?$('model').value:'';
+  let r=null;
+  try{ r=await window.pywebview.api.set_model_ctx(model,v); }catch(e){ toast('保存上下文失败：'+e,3600); return; }
+  if(r&&!r.ok){ toast(r.error||'保存上下文失败',3600); return; }
+  _wbCtx[model]=v; ctxSlide(v);
+  if(r&&r.need_restart) toast('已保存 '+fmtCtx(v)+' 上下文；正在运行的 llama.cpp 需重启生效',4200);
+  else if(r&&r.warning) toast(r.warning,4200);
   await refreshCtxBase();
 }
+function redetectCtx(ev){
+  if(ev&&ev.stopPropagation) ev.stopPropagation();
+  const model=$('model')?$('model').value:'';
+  const t=$('cpDetect'), row=$('cpProbeRow');
+  if(row) row.classList.remove('ok');
+  if(t) t.textContent='正在重新检测当前模型上下文…';
+  window.pywebview.api.context_info(model,true).then(function(c){
+    if(c&&c.ok){ renderCtxPop(c); }
+  }).catch(function(e){ if(t) t.textContent='检测失败：'+e; });
+}
+function ctxPick(n){
+  const rg=$('cpRange'); if(rg) rg.value=n;
+  ctxSlide(n); ctxSlideDone(n);
+}
+
+/* ---------------- 思考强度拉条 ---------------- */
+const THINK_LEVELS=[
+  {v:'disabled', l:'关闭', d:'不启用思考：DeepSeek 显式关闭；其他 API 不发送思考参数；本地模型关闭 think。'},
+  {v:'low',      l:'低',   d:'快速响应：思考链较短，适合简单问答、改写和快速查资料。'},
+  {v:'high',     l:'高',   d:'推荐档位：复杂任务会认真拆解，速度与质量比较均衡。'},
+  {v:'max',      l:'极限', d:'拉满档位：Agent 按最高强度思考；滑块和面板会切换为彩虹流光动效。'}
+];
+let _thinkLevel='', _thinkAuto=true;
+function thinkIdx(v){ const i=THINK_LEVELS.findIndex(x=>x.v===v); return i<0?3:i; }
+function thinkPaint(idx, auto){
+  idx=Math.max(0,Math.min(3,+idx||0));
+  const meta=THINK_LEVELS[idx];
+  const pop=$('thinkPop'), btn=$('thinkBtn'), range=$('thinkRange');
+  if(range) range.value=String(idx);
+  if(pop){ pop.classList.toggle('max',idx===3); pop.dataset.level=String(idx); }
+  if(btn) btn.classList.toggle('max',idx===3);
+  const txt=$('thinkBtnText'); if(txt) txt.textContent='思考 · '+meta.l;
+  const cur=$('thinkCur'); if(cur) cur.textContent=meta.l+(auto?' · 自动':'');
+  const note=$('thinkNote'); if(note) note.textContent=meta.d;
+  document.querySelectorAll('#thinkTicks span').forEach(function(s){ s.classList.toggle('on',(+s.dataset.i||0)===idx); });
+  const badge=$('thinkAutoBadge'), autoBtn=$('thinkAuto');
+  if(badge) badge.textContent=auto?'当前为自动策略：Agent 默认拉满':'已固定档位，跨会话保存';
+  if(autoBtn) autoBtn.style.display=auto?'none':'';
+}
+function thinkRender(level, auto){
+  _thinkLevel=(level&&THINK_LEVELS.some(x=>x.v===level))?level:'';
+  _thinkAuto=!!auto && !_thinkLevel;
+  const idx=_thinkLevel?thinkIdx(_thinkLevel):3;
+  thinkPaint(idx,_thinkAuto);
+}
+function thinkSlide(v){
+  const idx=Math.max(0,Math.min(3,+v||0));
+  thinkPaint(idx, _thinkAuto && !_thinkLevel && idx===3);
+}
+async function thinkCommit(v){
+  const idx=Math.max(0,Math.min(3,+v||0));
+  const meta=THINK_LEVELS[idx];
+  try{
+    const r=await window.pywebview.api.set_reasoning_pref(meta.v);
+    if(!r||!r.ok){ toast((r&&r.error)||'保存思考强度失败',3600); return; }
+    _thinkLevel=meta.v; _thinkAuto=false; thinkPaint(idx,false);
+    toast('思考强度：'+meta.l+(idx===3?' · 彩虹拉满':''),2200);
+  }catch(e){ toast('保存思考强度失败：'+e,3600); }
+}
+function thinkPick(i){
+  const idx=Math.max(0,Math.min(3,+i||0));
+  const range=$('thinkRange'); if(range) range.value=String(idx);
+  thinkPaint(idx,false); thinkCommit(idx);
+}
+async function thinkReset(){
+  try{
+    const r=await window.pywebview.api.set_reasoning_pref('');
+    if(!r||!r.ok){ toast((r&&r.error)||'恢复自动失败',3600); return; }
+    _thinkLevel=''; _thinkAuto=true; thinkPaint(3,true);
+    toast('已恢复自动思考策略',2200);
+  }catch(e){ toast('恢复自动失败：'+e,3600); }
+}
+async function loadThinkPref(){
+  try{
+    const r=await window.pywebview.api.reasoning_pref();
+    if(r&&r.ok) thinkRender(r.level||'', r.auto!==false);
+    else thinkRender('',true);
+  }catch(e){ thinkRender('',true); }
+}
+function openThinkPop(){
+  const pop=$('thinkPop'), btn=$('thinkBtn'); if(!pop||!btn) return;
+  const cp=$('ctxPop'); if(cp) cp.hidden=true;
+  const wp=$('wbPick'); if(wp) wp.hidden=true;
+  pop.hidden=false;
+  const r=btn.getBoundingClientRect(), w=pop.offsetWidth, h=pop.offsetHeight;
+  pop.style.left=Math.max(12,Math.min(r.left,innerWidth-w-12))+'px';
+  let top=r.top-h-10; if(top<12) top=Math.min(innerHeight-h-12,r.bottom+8);
+  pop.style.top=top+'px';
+}
+function closeThinkPop(ev){ if(ev&&ev.stopPropagation) ev.stopPropagation(); const p=$('thinkPop'); if(p) p.hidden=true; }
+function toggleThinkPop(ev){
+  if(ev&&ev.stopPropagation) ev.stopPropagation();
+  const p=$('thinkPop'); if(!p) return;
+  if(!p.hidden){ closeThinkPop(); return; }
+  openThinkPop();
+}
+document.addEventListener('click',function(e){
+  const p=$('thinkPop'), b=$('thinkBtn');
+  if(!p||p.hidden) return;
+  if(p.contains(e.target)||(b&&b.contains(e.target))) return;
+  closeThinkPop();
+});
 document.addEventListener('click',function(e){
   const p=$('ctxPop'), b=$('ctxRing');
   if(!p||p.hidden) return;
@@ -4023,9 +4328,11 @@ function renderWbPick(models){
 function updateModelBtn(){
   const sel=$('model'), name=$('modelBtnName'); if(!sel||!name) return;
   const v=sel.value||'';
-  const base=v.replace(/#plugin$/,'');
+  const apiM=v.match(/#api:([^#]+)$/);
+  const base=v.replace(/#api:[^#]+$/,'').replace(/#plugin$/,'');
   const meta=WB_META[base];
-  name.textContent=meta?meta.name:(base.replace(/#(cpp|cloud)$/,'').replace(/^wb\//,''));
+  const pname=apiM&&_apiNameById&&_apiNameById[apiM[1]];
+  name.textContent=meta?meta.name:(base.replace(/#(cpp|cloud)$/,'').replace(/^wb\//,'')+(pname?' · '+pname:''));
 }
 function buildWbPick(){
   const box=$('wbPick'), sel=$('model'); if(!box||!sel) return;
@@ -4040,7 +4347,10 @@ function buildWbPick(){
     if(g[0]!=='WorkBuddy'){ const h=document.createElement('div'); h.className='wb-group'; h.textContent=g[0]; box.appendChild(h); }
     g[1].forEach(function(id){
       const k=key(id);
-      const meta=WB_META[k]||{name:k.replace(/#(cpp|cloud)$/,'').replace(/^wb\//,''),speed:'—'};
+      const apiM=k.match(/#api:([^#]+)$/);
+      const pname=apiM&&_apiNameById&&_apiNameById[apiM[1]];
+      const plain=k.replace(/#api:[^#]+$/,'').replace(/#(cpp|cloud)$/,'').replace(/^wb\//,'');
+      const meta=WB_META[k]||{name:plain+(pname?' · '+pname:''),speed:'—'};
       const row=document.createElement('div'); row.className='wb-item'+(id===cur?' on':'');
       const badge=meta.badge?' <span class="wb-badge '+(meta.cls||'')+'">'+meta.badge+'</span>':'';
       row.innerHTML='<span class="wb-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 1.8 13.4 4v4.4c0 3-2.3 5-5.4 5.8-3.1-.8-5.4-2.8-5.4-5.8V4z"/></svg></span>'+
@@ -4054,44 +4364,108 @@ function buildWbPick(){
   const cw=document.createElement('div'); cw.className='wb-ctx';
   cw.innerHTML='<div class="wb-ctx-h"><span>上下文窗口</span><b id="wbCtxVal">32k</b></div>'+
     '<div class="wb-ctx-row"><button type="button" data-d="-4096">−</button><input id="wbCtxRange" type="range" min="4096" max="1010000" step="1"><button type="button" data-d="4096">+</button></div>'+
-    '<div class="wb-ctx-presets"><button type="button" class="wb-pst" data-v="8192">8k</button><button type="button" class="wb-pst" data-v="32768">32k</button><button type="button" class="wb-pst" data-v="131072">128k</button><button type="button" class="wb-pst" data-v="262144">256k</button><button type="button" class="wb-pst" data-v="1010000">1M</button></div>'+
-    '<div class="wb-ctx-tip">拖动调节当前模型的上下文长度，松手即保存</div>';
+    '<div class="wb-ctx-probe" id="wbCtxProbeRow"><span id="wbCtxProbe">切换模型时实时检测上下文…</span><button type="button" id="wbCtxDetect">重新检测</button></div>'+
+    '<div class="wb-ctx-presets" id="wbCtxPresets"></div>'+
+    '<div class="wb-ctx-tip">拖动调节当前模型的上下文长度，松手即保存；检测到的上限会同步成快捷选项</div>';
   box.appendChild(cw);
-  cw.querySelectorAll('button').forEach(function(b){
+  cw.querySelectorAll('.wb-ctx-row button').forEach(function(b){
     b.onclick=function(ev){ ev.stopPropagation(); const r=cw.querySelector('input'); const n=Math.max(4096,Math.min(+r.max,+r.value+ +b.dataset.d)); r.value=n; $('wbCtxVal').textContent=fmtCtx(n); saveWbCtx(n); };
   });
   const rg=cw.querySelector('input');
   rg.oninput=function(){ $('wbCtxVal').textContent=fmtCtx(+rg.value); };
   rg.onchange=function(){ saveWbCtx(+rg.value); };
-  cw.querySelectorAll('.wb-pst').forEach(function(b){
-    b.onclick=function(ev){ ev.stopPropagation(); const n=+b.dataset.v; rg.value=n; $('wbCtxVal').textContent=fmtCtx(n); saveWbCtx(n); };
-  });
+  const det=cw.querySelector('#wbCtxDetect');
+  if(det) det.onclick=function(ev){ ev.stopPropagation(); detectWbCtx(true); };
   const foot=document.createElement('div'); foot.className='wb-foot'; foot.innerHTML='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1"/></svg><span>配置自定义模型</span>';
   foot.onclick=function(){ closeWbPick(); openModelPanel(); };
   box.appendChild(foot);
 }
 let _wbCtx={};
+let _wbProbe={};
 function fmtCtx(n){ n=+n||0; return n>=1000000?'1M':(n%1024?String(n):Math.round(n/1024)+'k'); }
+function renderWbProbe(p){
+  const row=$('wbCtxProbeRow'), txt=$('wbCtxProbe'); if(!row||!txt) return;
+  row.classList.toggle('ok',!!(p&&p.detected));
+  if(!p){ txt.textContent='实时检测中…'; return; }
+  if(p.detected) txt.innerHTML='实时检测：模型支持 <b>'+esc(fmtCtx(p.detected_window))+'</b> · '+esc(p.source||'');
+  else txt.textContent='实时检测：未读到上限 · '+(p.source||'默认值');
+  txt.title=p.note||'';
+}
+function renderWbCtxPresets(options,current){
+  const box=$('wbCtxPresets'); if(!box) return;
+  box.innerHTML='';
+  (options||[]).forEach(function(n){
+    n=+n; if(n<512) return;
+    const b=document.createElement('button'); b.type='button';
+    b.className='wb-pst'+(n===(+current||0)?' on':'');
+    b.dataset.v=String(n); b.textContent=fmtCtx(n); b.title=n+' tokens';
+    b.onclick=function(ev){ ev.stopPropagation(); const r=$('wbCtxRange'); if(r) r.value=Math.max(4096,Math.min(n,1010000));
+      const v=$('wbCtxVal'); if(v) v.textContent=fmtCtx(n); saveWbCtx(n); };
+    box.appendChild(b);
+  });
+}
 function syncWbCtx(){
   const sel=$('model'), r=$('wbCtxRange'), val=$('wbCtxVal'); if(!sel||!r) return;
   const n=_wbCtx[sel.value]||32768;
   r.max=1010000; r.value=Math.max(4096,Math.min(n,1010000));
   if(val) val.textContent=fmtCtx(n);
+  renderWbCtxPresets([8192,32768,131072,262144,1010000], n);
+}
+function applyWbProbe(c){
+  if(!c||!c.ok) return;
+  const sel=$('model'); if(!sel) return;
+  const model=sel.value;
+  if(c.probe) _wbProbe[model]=c.probe;
+  if(c.window) _wbCtx[model]=c.window;
+  const r=$('wbCtxRange'), val=$('wbCtxVal'), w=+c.window||32768;
+  if(r){ r.max=1010000; r.value=Math.max(4096,Math.min(w,1010000)); }
+  if(val) val.textContent=fmtCtx(w);
+  const p=_wbProbe[model]||c.probe||null;
+  renderWbProbe(p);
+  const opts=(p&&p.options&&p.options.length)?p.options:[8192,32768,131072,262144,1010000];
+  renderWbCtxPresets(opts,w);
+}
+async function detectWbCtx(force){
+  const sel=$('model'); if(!sel) return;
+  const row=$('wbCtxProbeRow'), txt=$('wbCtxProbe');
+  if(row) row.classList.remove('ok');
+  if(txt) txt.textContent='正在实时检测当前模型上下文…';
+  try{
+    const c=await window.pywebview.api.context_info(sel.value, !!force);
+    applyWbProbe(c);
+  }catch(e){ if(txt) txt.textContent='检测失败：'+e; }
 }
 async function saveWbCtx(n){
   const sel=$('model'); if(!sel) return;
-  _wbCtx[sel.value]=n;
-  try{ await window.pywebview.api.set_model_ctx(sel.value,n); }catch(e){}
+  const model=sel.value; _wbCtx[model]=n;
+  let r=null;
+  try{ r=await window.pywebview.api.set_model_ctx(model,n); }catch(e){ toast('保存上下文失败：'+e,3600); return; }
+  if(r&&!r.ok){ toast(r.error||'保存上下文失败',3600); return; }
+  const p=_wbProbe[model];
+  renderWbCtxPresets((p&&p.options&&p.options.length)?p.options:[8192,32768,131072,262144,1010000], n);
+  if(r&&r.need_restart) toast('已保存 '+fmtCtx(n)+' 上下文；正在运行的 llama.cpp 需重启生效',4200);
+  else if(r&&r.warning) toast(r.warning,4200);
+  await refreshCtxBase();
 }
 async function openWbPick(){
   const pop=$('wbPick'), btn=$('modelBtn'); if(!pop||!btn) return;
+  const tp=$('thinkPop'); if(tp) tp.hidden=true;
+  const cp=$('ctxPop'); if(cp) cp.hidden=true;
   buildWbPick(); pop.hidden=false;
   const r=btn.getBoundingClientRect(), w=pop.offsetWidth, h=pop.offsetHeight;
   const left=Math.max(12, Math.min(r.left, innerWidth-w-12));
   let top=r.top-h-8; if(top<12) top=Math.min(innerHeight-h-12, r.bottom+8);
   pop.style.left=left+'px'; pop.style.top=top+'px';
-  try{ const p=await window.pywebview.api.model_panel(); (p.models||[]).forEach(function(m){_wbCtx[m.id]=m.ctx;}); }catch(e){}
+  const sel=$('model'); if(!sel) return;
+  const cur=sel.value||'';
+  if(_wbProbe[cur]) renderWbProbe(_wbProbe[cur]); else renderWbProbe(null);
   syncWbCtx();
+  try{ const p=await window.pywebview.api.model_panel(); (p.models||[]).forEach(function(m){_wbCtx[m.id]=m.ctx;}); syncWbCtx(); }catch(e){}
+  await detectWbCtx(true);
+  const r2=btn.getBoundingClientRect(), w2=pop.offsetWidth, h2=pop.offsetHeight;
+  pop.style.left=Math.max(12, Math.min(r2.left, innerWidth-w2-12))+'px';
+  let t2=r2.top-h2-8; if(t2<12) t2=Math.min(innerHeight-h2-12, r2.bottom+8);
+  pop.style.top=t2+'px';
 }
 function closeWbPick(){ const p=$('wbPick'); if(p) p.hidden=true; }
 function toggleWbPick(e){ if(e) e.stopPropagation(); const p=$('wbPick'); if(p&&!p.hidden) closeWbPick(); else openWbPick(); }
@@ -4203,6 +4577,7 @@ async function boot(){
   loadSessions();
   ta.focus();
   initVersion();
+  loadThinkPref();
 
   await refreshModels();
 }
