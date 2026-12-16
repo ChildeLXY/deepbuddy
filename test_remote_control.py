@@ -118,7 +118,7 @@ check("服务可关闭", hub.running() is False and hub.info().get("running") is
 _out, _err = sys.stdout, sys.stderr
 import deepbuddy as db
 sys.stdout, sys.stderr = _out, _err
-check("版本号升级为 1.5.0", db.APP_VERSION == "1.5.0", db.APP_VERSION)
+check("版本号升级为 1.3.1", db.APP_VERSION == "1.3.1", db.APP_VERSION)
 for n in ("remote_start", "remote_status", "remote_refresh", "remote_stop", "remote_take_pending"):
     check("Api 含 " + n, hasattr(db.Api, n))
 html_ui = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui.html"), encoding="utf-8").read()

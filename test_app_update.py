@@ -78,63 +78,63 @@ tmp = tempfile.mkdtemp(prefix="db_upd_test_")
 
 try:
     # ---------- 版本号与直链解析 ----------
-    check("当前版本为 1.5.0", db.APP_VERSION == "1.5.0", db.APP_VERSION)
-    check("1.5.0 高于 1.4.0", db._version_tuple("1.5.0") > db._version_tuple("1.4.0"))
+    check("当前版本为 1.3.1", db.APP_VERSION == "1.3.1", db.APP_VERSION)
+    check("1.3.1 高于 1.3.0", db._version_tuple("1.3.1") > db._version_tuple("1.3.0"))
 
-    body = ("DeepBuddy V1.5.1 正式版\n"
+    body = ("DeepBuddy V1.3.2 正式版\n"
             "下载：\n"
-            "- 安装包直链：https://dabaifan.cn/download/DeepBuddy-v1.5.1.exe\n"
+            "- 安装包直链：https://dabaifan.cn/download/DeepBuddy-v1.3.2.exe\n"
             "SHA256: " + ("a" * 64) + "\n")
-    info = db._release_info({"tag_name": "v1.5.1", "name": "DeepBuddy V1.5.1", "body": body, "assets": []})
-    check("无附件时从正文提取 exe 直链", info["download_url"] == "https://dabaifan.cn/download/DeepBuddy-v1.5.1.exe", info)
+    info = db._release_info({"tag_name": "v1.3.2", "name": "DeepBuddy V1.3.2", "body": body, "assets": []})
+    check("无附件时从正文提取 exe 直链", info["download_url"] == "https://dabaifan.cn/download/DeepBuddy-v1.3.2.exe", info)
     check("标记为直接下载", info["direct_download"] is True, info)
     check("从正文提取 SHA256", info["sha256"] == "a" * 64, info)
     check("新版 tag 判定为有更新", info["has_update"] is True, info)
 
     info2 = db._release_info({
-        "tag_name": "v1.5.2", "body": "直链 https://dabaifan.cn/download/DeepBuddy-v1.5.2.exe。\nSHA-256：" + "b" * 64 + "。",
+        "tag_name": "v1.3.3", "body": "直链 https://dabaifan.cn/download/DeepBuddy-v1.3.3.exe。\nSHA-256：" + "b" * 64 + "。",
         "assets": [{"name": "DeepBuddy.exe", "browser_download_url": "https://gitee.com/x/DeepBuddy.exe"}]})
     check("有 exe 附件时优先用附件", info2["download_url"] == "https://gitee.com/x/DeepBuddy.exe", info2)
     check("附件 + 正文哈希同时解析", info2["sha256"] == "b" * 64, info2)
 
-    info3 = db._release_info({"tag_name": "v1.5.3", "body": "只有说明文字，没有安装包链接", "assets": [
-        {"name": "v1.5.3.zip", "browser_download_url": "https://gitee.com/x/v1.5.3.zip"}]})
-    check("无 exe 直链时退回发行版页面", info3["direct_download"] is False and info3["download_url"].endswith("/releases/tag/v1.5.3"), info3)
+    info3 = db._release_info({"tag_name": "v1.3.4", "body": "只有说明文字，没有安装包链接", "assets": [
+        {"name": "v1.3.4.zip", "browser_download_url": "https://gitee.com/x/v1.3.4.zip"}]})
+    check("无 exe 直链时退回发行版页面", info3["direct_download"] is False and info3["download_url"].endswith("/releases/tag/v1.3.4"), info3)
     check("正文链接过滤非 exe", db._extract_exe_url_from_text("看这里 https://dabaifan.cn/deepbuddy/index.html 和 https://dabaifan.cn/doc.txt") == "")
     check("正文链接去掉末尾标点", db._extract_exe_url_from_text("（https://dabaifan.cn/download/a.exe）") == "https://dabaifan.cn/download/a.exe")
 
     # ---------- 下载核心 ----------
     up = app_updater.AppUpdater(os.path.join(tmp, "dl1"))
-    check("非法地址拒绝开始", up.start("file:///C:/x.exe", "1.5.1")["ok"] is False)
-    s0 = up.start(BASE + "/good.exe", "1.5.1", FAKE_SHA)
+    check("非法地址拒绝开始", up.start("file:///C:/x.exe", "1.3.2")["ok"] is False)
+    s0 = up.start(BASE + "/good.exe", "1.3.2", FAKE_SHA)
     check("开始下载立即返回状态", s0.get("ok") is True and s0.get("state") in ("downloading", "verifying", "ready"), s0)
     sf = up.wait(20)
     check("下载完成 state=ready", sf["state"] == "ready", sf)
     check("进度到达 100%", sf["percent"] == 100.0, sf)
     check("文件落盘且内容一致", os.path.isfile(sf["file"]) and open(sf["file"], "rb").read() == FAKE)
-    check("文件名带版本号", os.path.basename(sf["file"]) == "DeepBuddy-v1.5.1.exe", sf["file"])
+    check("文件名带版本号", os.path.basename(sf["file"]) == "DeepBuddy-v1.3.2.exe", sf["file"])
     check("无残留 .part", not os.path.exists(sf["file"] + ".part"))
     check("ready 标记正确", sf["ready"] is True and sf["active"] is False, sf)
 
     up_bad = app_updater.AppUpdater(os.path.join(tmp, "dl2"))
-    up_bad.start(BASE + "/good.exe", "1.5.1", "0" * 64)
+    up_bad.start(BASE + "/good.exe", "1.3.2", "0" * 64)
     sb = up_bad.wait(20)
     check("SHA256 不匹配进入 error", sb["state"] == "error", sb)
     check("校验失败提示明确", "SHA256" in sb["error"] and "校验" in sb["error"], sb)
-    check("校验失败不留下最终文件", sb["file"] == "" and not os.path.exists(os.path.join(tmp, "dl2", "DeepBuddy-v1.5.1.exe")))
+    check("校验失败不留下最终文件", sb["file"] == "" and not os.path.exists(os.path.join(tmp, "dl2", "DeepBuddy-v1.3.2.exe")))
 
     up_html = app_updater.AppUpdater(os.path.join(tmp, "dl3"))
-    up_html.start(BASE + "/html.exe", "1.5.1", FAKE_SHA)
+    up_html.start(BASE + "/html.exe", "1.3.2", FAKE_SHA)
     sh = up_html.wait(20)
     check("HTML 响应被识别为错误", sh["state"] == "error" and "网页" in sh["error"], sh)
 
     up_404 = app_updater.AppUpdater(os.path.join(tmp, "dl4"))
-    up_404.start(BASE + "/404.exe", "1.5.1", FAKE_SHA)
+    up_404.start(BASE + "/404.exe", "1.3.2", FAKE_SHA)
     s4 = up_404.wait(20)
     check("HTTP 404 提示明确", s4["state"] == "error" and "404" in s4["error"], s4)
 
     up_cancel = app_updater.AppUpdater(os.path.join(tmp, "dl5"))
-    up_cancel.start(BASE + "/slow.exe", "1.5.1", FAKE_SHA)
+    up_cancel.start(BASE + "/slow.exe", "1.3.2", FAKE_SHA)
     t0 = time.time()
     while time.time() - t0 < 5:
         sc = up_cancel.snapshot()
@@ -145,8 +145,8 @@ try:
     up_cancel.cancel()
     sx = up_cancel.wait(15)
     check("取消下载 state=cancelled", sx["state"] == "cancelled", sx)
-    check("取消后清理临时文件", not os.path.exists(os.path.join(tmp, "dl5", "DeepBuddy-v1.5.1.exe.part")))
-    check("取消后可重新开始", up_cancel.start(BASE + "/good.exe", "1.5.1", FAKE_SHA).get("ok") is True)
+    check("取消后清理临时文件", not os.path.exists(os.path.join(tmp, "dl5", "DeepBuddy-v1.3.2.exe.part")))
+    check("取消后可重新开始", up_cancel.start(BASE + "/good.exe", "1.3.2", FAKE_SHA).get("ok") is True)
     check("重新下载完成", up_cancel.wait(20)["state"] == "ready")
 
     up_ver = app_updater.AppUpdater(os.path.join(tmp, "dl6"))
@@ -214,16 +214,16 @@ try:
     db._UPDATE_DIR = os.path.join(tmp, "api_dl")
     db._UPDATER = None
     api = db.Api()
-    bad = api.start_update_download("https://dabaifan.cn/deepbuddy/index.html", "1.5.1", "")
+    bad = api.start_update_download("https://dabaifan.cn/deepbuddy/index.html", "1.3.2", "")
     check("Api 拒绝非 exe 直链", bad.get("ok") is False and "安装包" in (bad.get("error") or ""), bad)
-    check("Api 拒绝非 http 地址", api.start_update_download("ftp://x/a.exe", "1.5.1", "").get("ok") is False)
-    r1 = api.start_update_download(BASE + "/good.exe", "1.5.1", FAKE_SHA)
+    check("Api 拒绝非 http 地址", api.start_update_download("ftp://x/a.exe", "1.3.2", "").get("ok") is False)
+    r1 = api.start_update_download(BASE + "/good.exe", "1.3.2", FAKE_SHA)
     check("Api 启动下载返回带 frozen 字段", r1.get("ok") is True and isinstance(r1.get("frozen"), bool), r1)
     snap_ready = db._get_updater().wait(20)
     check("Api 下载完成", snap_ready["state"] == "ready", snap_ready)
-    r2 = api.start_update_download(BASE + "/good.exe", "1.5.1", FAKE_SHA)
+    r2 = api.start_update_download(BASE + "/good.exe", "1.3.2", FAKE_SHA)
     check("同版本已就绪时直接复用，不重复下载", r2.get("state") == "ready" and r2.get("file") == snap_ready["file"], r2)
-    r3 = api.start_update_download(BASE + "/good.exe", "1.5.2", FAKE_SHA)
+    r3 = api.start_update_download(BASE + "/good.exe", "1.3.3", FAKE_SHA)
     check("另一版本就绪可重新下载", r3.get("ok") is True and r3.get("state") in ("downloading", "verifying", "ready"), r3)
     db._get_updater().wait(20)
 
@@ -248,7 +248,7 @@ try:
     for token in ('id="updProg"', 'id="updProgFill"', 'id="updProgPct"', "start_update_download",
                   "update_progress", "cancel_update_download", "apply_update", "重启安装", "取消下载",
                   "updateLaterAction", "syncUpdateDownloadUI", "renderUpdateSnapshot", "关掉弹窗也会继续下载",
-                  "v1.5.0"):
+                  "v1.3.1"):
         check("UI 含 " + token, token in html)
     i1 = html.find("async function doUpdateNow")
     i2 = html.find("async function applyUpdateNow")
