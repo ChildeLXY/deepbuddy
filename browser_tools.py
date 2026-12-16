@@ -14,6 +14,7 @@ type 支持 fill/键盘输入，extract 直接返回页面文本，截图落盘�
 
 import os
 import queue
+import re
 import threading
 import time
 
@@ -29,6 +30,29 @@ def _as_int(v, default):
         return int(v)
     except Exception:
         return default
+
+
+def _safe_filename(name, fallback="download.bin"):
+    """把浏览器给的文件名清洗成 Windows 安全文件名。"""
+    s = str(name or "").replace("\\", "/").split("/")[-1].strip()
+    s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", s).strip(" .")
+    if not s:
+        s = fallback
+    if len(s) > 150:
+        base, ext = os.path.splitext(s)
+        s = base[:150 - len(ext)] + ext
+    return s
+
+
+def _unique_path(path):
+    if not os.path.exists(path):
+        return path
+    base, ext = os.path.splitext(path)
+    for i in range(1, 1000):
+        cand = "%s_%d%s" % (base, i, ext)
+        if not os.path.exists(cand):
+            return cand
+    return "%s_%d%s" % (base, int(time.time()), ext)
 
 
 class BrowserSession:
@@ -79,6 +103,7 @@ class BrowserSession:
                 user_data_dir=self.profile_dir,
                 headless=self.headless,
                 no_viewport=True,
+                accept_downloads=True,
                 args=args,
             )
             self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
@@ -238,6 +263,143 @@ class BrowserSession:
         return ("已截图：%s\n页面：%s\n大小：%.1f KB"
                 % (path, p.url, os.path.getsize(path) / 1024.0))
 
+    def download(self, url="", selector="", text="", path="", wait_timeout=60):
+        """下载 url 直链，或点击 selector/text 触发浏览器下载，并保存到工作目录。"""
+        timeout = max(3, min(_as_int(wait_timeout, 60), 300))
+        url = str(url or "").strip()
+        selector = str(selector or "").strip()
+        text = str(text or "").strip()
+        if not (url or selector or text):
+            raise ValueError("下载需要 url、selector 或 text 之一")
+        p = self._live_page()
+        downloads = []
+
+        def _on_dl(d):
+            downloads.append(d)
+
+        attached = []
+
+        def _attach(pg):
+            try:
+                pg.on("download", _on_dl)
+                attached.append(pg)
+            except Exception:
+                pass
+
+        for pg in list(self._ctx.pages):
+            _attach(pg)
+        _attach(p)
+
+        def _on_page(newpg):
+            try:
+                newpg.on("download", _on_dl)
+            except Exception:
+                pass
+
+        page_hook_ok = False
+        try:
+            self._ctx.on("page", _on_page)
+            page_hook_ok = True
+        except Exception:
+            pass
+
+        def _pump(ms):
+            try:
+                p.wait_for_timeout(max(10, int(ms)))
+            except Exception:
+                time.sleep(max(0.01, ms / 1000.0))
+
+        def _wait_dl(seconds):
+            deadline = time.time() + max(0.0, float(seconds))
+            while not downloads and time.time() < deadline:
+                _pump(min(120, max(20, int((deadline - time.time()) * 1000))))
+            return downloads[0] if downloads else None
+
+        nav_ok, nav_err = False, None
+        try:
+            if url:
+                if not url.lower().startswith(("http://", "https://", "file://")):
+                    url = "https://" + url
+                try:
+                    p.goto(url, wait_until="commit", timeout=int(timeout * 1000))
+                    nav_ok = True
+                except Exception as e:
+                    nav_err = e
+                if not downloads:
+                    msg = str(nav_err or "").lower()
+                    if not nav_ok and not any(k in msg for k in ("download", "err_aborted", "frame was detached")):
+                        raise RuntimeError("打开下载地址失败：%s" % str(nav_err)[:220])
+                if not (selector or text):
+                    if not downloads:
+                        # 直接打开网址：常驻网页给 0.8 秒看是否异步触发下载；下载中断错误给 2 秒等事件
+                        _wait_dl(0.8 if nav_ok else min(2.0, timeout))
+                    if not downloads:
+                        if nav_ok:
+                            raise RuntimeError("这个网址打开的是网页，没有触发文件下载；如果页面上有下载按钮，请同时传 selector 或 text。")
+                        raise RuntimeError("地址已触发下载但未捕获到下载事件：%s" % str(nav_err)[:180])
+            if not downloads and (selector or text):
+                if selector:
+                    loc = p.locator(selector).first
+                else:
+                    loc = p.get_by_text(text, exact=False).first
+                try:
+                    loc.click(timeout=min(int(timeout * 1000), 25000))
+                except Exception as e:
+                    raise RuntimeError("点击下载元素失败：%s" % str(e).splitlines()[0][:180])
+            if not downloads:
+                _wait_dl(timeout)
+            if not downloads:
+                raise RuntimeError("等待下载超时（%d 秒）：没有捕获到文件下载。请确认 selector/text 点的是下载按钮或链接。" % timeout)
+            dl = downloads[0]
+        finally:
+            for pg in attached:
+                try:
+                    pg.remove_listener("download", _on_dl)
+                except Exception:
+                    pass
+            if page_hook_ok:
+                try:
+                    self._ctx.remove_listener("page", _on_page)
+                except Exception:
+                    pass
+
+        failure = None
+        try:
+            failure = dl.failure()
+        except Exception:
+            pass
+        if failure:
+            raise RuntimeError("浏览器下载失败：%s" % failure)
+
+        suggested = _safe_filename(dl.suggested_filename,
+                                   "download_%s.bin" % time.strftime("%Y%m%d_%H%M%S"))
+        raw_path = str(path or "").strip().strip('"').strip("'")
+        if raw_path:
+            if os.path.isdir(raw_path) or raw_path.endswith(("/", "\\")):
+                dest = os.path.join(raw_path, suggested)
+            else:
+                dest = raw_path
+            if not os.path.isabs(dest):
+                dest = os.path.join(self.base_dir, dest)
+            dest = os.path.normpath(dest)
+        else:
+            dest = _unique_path(os.path.join(self.base_dir, suggested))
+
+        os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
+        dl.save_as(dest)
+        if not os.path.exists(dest):
+            raise RuntimeError("下载已结束但文件未保存：%s" % dest)
+        size = os.path.getsize(dest)
+        if size < 1024:
+            size_txt = "%d 字节" % size
+        elif size < 1024 * 1024:
+            size_txt = "%.1f KB（%d 字节）" % (size / 1024.0, size)
+        else:
+            size_txt = "%.2f MB（%d 字节）" % (size / 1048576.0, size)
+        src = getattr(dl, "url", "") or (p.url if p else "") or url
+        return ("已下载：%s\n文件名：%s\n大小：%s\n来源：%s"
+                % (dest, os.path.basename(dest), size_txt, src))
+
     def back(self):
         p = self._live_page()
         p.go_back(wait_until="domcontentloaded", timeout=25000)
@@ -371,6 +533,23 @@ def tool_browser_screenshot(args, base_dir=None):
         return s.call(s.screenshot, path, full_page=_as_bool(args.get("full_page")))
     except Exception as e:
         return "浏览器截图失败：%s" % e
+
+
+def tool_browser_download(args, base_dir=None):
+    args = args or {}
+    url = str(args.get("url") or "").strip()
+    sel = str(args.get("selector") or args.get("css") or "").strip()
+    txt = str(args.get("text") or args.get("label") or "").strip()
+    path = str(args.get("path") or args.get("output") or args.get("save_path") or "").strip()
+    timeout = _as_int(args.get("timeout"), 60)
+    if not (url or sel or txt):
+        return "浏览器下载失败：至少需要 url、selector 或 text 之一。"
+    try:
+        s = _session(base_dir)
+        return s.call(s.download, url=url, selector=sel, text=txt, path=path,
+                      wait_timeout=timeout, timeout=max(20, min(timeout, 300) + 20))
+    except Exception as e:
+        return "浏览器下载失败：%s" % e
 
 
 def tool_browser_scroll(args, base_dir=None):

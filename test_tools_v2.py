@@ -57,7 +57,7 @@ def test_contract():
            "computer_wait", "computer_clipboard"}
     check(new <= set(db.TOOLS), "新工具全部进了 TOOLS")
     check(set(db.TOOLS) == set(tool_args.SPECS), "TOOLS 与 SPECS 一致")
-    check(len(db.TOOLS) == 50, "共 50 个工具")
+    check(len(db.TOOLS) == 51 and "browser_download" in db.TOOLS, "共 51 个工具（含浏览器下载）")
     check(new <= set(fc.TOOL_DESC), "新工具都有 schema 描述")
     names = {x["function"]["name"] for x in fc.schema_for("agent", names=list(db.TOOLS))}
     check(new <= names, "agent schema 能发出新工具")

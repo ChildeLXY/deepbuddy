@@ -396,6 +396,9 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
 - browser_type     {"selector":"#kw","text":"...","enter":true}  输入
 - browser_extract  {"selector":"body","max_chars":6000}  读取网页文字
 - browser_screenshot {"path":"网页.png"}            网页截图
+- browser_download {"url":"https://.../文件.zip","path":"文件.zip"}
+                  或 {"selector":"a.download"} / {"text":"下载"} → 点击页面按钮并捕获浏览器下载，
+                  自动保存到工作目录（不传 path 默认按服务器文件名保存），返回路径/文件名/大小
 - browser_scroll / browser_press / browser_back / browser_forward / browser_tabs /
   browser_switch_tab / browser_wait / browser_close  常规浏览器操作
 - computer_screen / computer_windows                看屏幕尺寸/活动窗口/窗口列表
@@ -3947,6 +3950,10 @@ def tool_browser_screenshot(args):
     return browser_tools.tool_browser_screenshot(args, WORK_DIR)
 
 
+def tool_browser_download(args):
+    return browser_tools.tool_browser_download(args, WORK_DIR)
+
+
 def tool_browser_scroll(args):
     return browser_tools.tool_browser_scroll(args, WORK_DIR)
 
@@ -4202,6 +4209,7 @@ TOOLS = {
     "browser_type": tool_browser_type,
     "browser_extract": tool_browser_extract,
     "browser_screenshot": tool_browser_screenshot,
+    "browser_download": tool_browser_download,
     "browser_scroll": tool_browser_scroll,
     "browser_press": tool_browser_press,
     "browser_back": tool_browser_back,
@@ -4841,11 +4849,11 @@ def _exec_tool(tid, tool, args, mode, pol):
     # 产物追踪（WorkBuddy 的 present_files 本地版）：写出的文件推给前端做卡片
     if tool in ("write_file", "append_file", "write_docx", "append_docx",
                 "write_pptx", "make_video", "ai_video", "text_to_speech",
-                "browser_screenshot", "computer_screenshot") \
+                "browser_screenshot", "browser_download", "computer_screenshot") \
             and "失败" not in result[:24] and "拦截" not in result[:24]:
         p = _abs(args.get("path") or args.get("output") or "")
         if not os.path.isfile(p):
-            m = re.search(r"(?:已生成(?: AI)? ?视频|已生成 PPT|已生成配音|已截图|已截屏)：([^\n]+)",
+            m = re.search(r"(?:已生成(?: AI)? ?视频|已生成 PPT|已生成配音|已截图|已截屏|已下载)：([^\n]+)",
                           result)
             if m:
                 p = _abs(m.group(1).strip())

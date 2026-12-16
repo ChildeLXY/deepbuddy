@@ -339,6 +339,18 @@ SPECS = {
             "full_page": _p(["full_page", "full", "all"], TYPE_BOOL, False, False),
         },
     },
+    "browser_download": {
+        "usage": '直链：{"url":"https://example.com/a.zip","path":"a.zip"}；'
+                 '点页面按钮：{"selector":"a.download"} 或 {"text":"下载"}',
+        "require_any": [("url", "selector", "text")],
+        "params": {
+            "url": _p(URL_ALIASES + ["download_url", "site"], TYPE_STR, False, ""),
+            "selector": _p(["selector", "css", "xpath", "locator"], TYPE_STR, False, ""),
+            "text": _p(["text", "label", "contains", "button_text"], TYPE_STR, False, ""),
+            "path": _p(PATH_ALIASES, TYPE_PATH, False, ""),
+            "timeout": _p(["timeout", "seconds", "wait"], TYPE_INT, False, 60),
+        },
+    },
     "browser_scroll": {
         "usage": '{"dy":600}',
         "params": {

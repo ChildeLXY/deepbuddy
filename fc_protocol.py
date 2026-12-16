@@ -81,6 +81,8 @@ TOOL_DESC = {
     "browser_type": "在浏览器里输入文字（可按回车提交）。",
     "browser_extract": "读取当前网页的可见文字（可按选择器截取）。",
     "browser_screenshot": "给当前网页截图并落盘。",
+    "browser_download": "从浏览器下载文件并保存到工作目录：可传 url 直链，"
+                        "或传 selector/text 点击页面上的下载按钮；返回保存路径、文件名和大小。",
     "browser_scroll": "滚动网页。",
     "browser_press": "在浏览器里按一个键（如 Enter/Escape）。",
     "browser_back": "浏览器后退。",
@@ -179,6 +181,7 @@ PARAM_DESC = {
     "app": "程序名、文件/文件夹路径或网址",
     "seconds": "等待秒数",
     "full_page": "是否截整页",
+    "path": "保存路径（绝对路径；相对路径按工作目录解析；也可以是目录）",
 }
 
 _JSON_TYPE = {
