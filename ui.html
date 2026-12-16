@@ -337,65 +337,52 @@
     background:#26262a;color:#b9b9c0;cursor:pointer;font-variant-numeric:tabular-nums}
   .ctx-pop .cp-opt:hover{background:#343438;color:#fff}
   .ctx-pop .cp-opt.on{color:#34d399;border-color:rgba(52,211,153,.45);background:rgba(52,211,153,.09)}
-  /* 思考强度拉条（拉满彩虹动效） */
+  /* 思考强度拉条（Codex 风格简洁布局，拉满柔和彩虹流光） */
   .think-pill{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;border-radius:9px;padding:5px 8px;
     font-size:11.5px;color:var(--text2);background:var(--card2);cursor:pointer;white-space:nowrap;
     transition:background .13s,color .13s}
   .think-pill:hover{background:var(--accent-soft);color:var(--text)}
   .think-pill .tp-dot{width:7px;height:7px;border-radius:50%;flex:0 0 7px;
-    background:linear-gradient(135deg,#38bdf8,#8b5cf6)}
-  .think-pill.max .tp-dot{background:conic-gradient(#ff3b7f,#ffb020,#ffe83b,#38e86b,#22d3ee,#6d5dfc,#ff3b7f);
-    animation:thinkSpin 2.6s linear infinite;box-shadow:0 0 8px rgba(139,92,246,.55)}
-  .think-pill.max #thinkBtnText{background:linear-gradient(90deg,#ff3b7f,#ff9d2e,#ffe83b,#38e86b,#22d3ee,#8b5cf6,#ff3b7f,#ff9d2e,#ffe83b,#38e86b,#22d3ee,#8b5cf6,#ff3b7f);
-    background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;
-    animation:rainbowText 2.4s linear infinite;font-weight:650}
-  .think-pop{width:344px;overflow:hidden}
-  .think-pop .think-cur{font-size:11px;font-weight:650;margin-left:auto;margin-right:8px;color:#c4b5fd}
-  .think-pop .think-sub{font-size:11px;color:#9ea0a8;line-height:1.55;margin-top:8px}
-  .think-pop .think-range-wrap{position:relative;padding:17px 2px 5px;margin-top:4px}
-  .think-pop input[type=range].think-range{-webkit-appearance:none;appearance:none;width:100%;height:8px;
+    background:linear-gradient(135deg,#60a5fa,#8b5cf6)}
+  .think-pill.max .tp-dot{background:linear-gradient(135deg,#60a5fa,#8b5cf6,#c084fc);box-shadow:0 0 6px rgba(139,92,246,.4)}
+  .think-pill.max #thinkBtnText{color:var(--text);font-weight:600}
+  .think-pop{width:304px;padding:14px 16px 12px;overflow:hidden}
+  .think-pop .cp-h{margin-bottom:0}
+  .think-pop .think-cur{font-size:12px;font-weight:600;margin-left:auto;margin-right:8px;color:#c4b5fd}
+  .think-pop .think-range-wrap{position:relative;padding:16px 0 0}
+  .think-pop input[type=range].think-range{-webkit-appearance:none;appearance:none;width:100%;height:14px;
     margin:0;border-radius:99px;outline:none;cursor:grab;accent-color:transparent;
-    background:linear-gradient(90deg,#596273 0%,#3b82f6 46%,#8b5cf6 100%);
-    box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);transition:filter .2s}
+    background:linear-gradient(90deg,#7c8cff 0%,#9b7bff var(--p,100%),#2b2b31 var(--p,100%),#2b2b31 100%);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);transition:background .15s}
   .think-pop input[type=range].think-range:active{cursor:grabbing}
   .think-pop input[type=range].think-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;
-    width:19px;height:19px;border-radius:50%;border:3px solid #8b5cf6;background:#fff;
-    box-shadow:0 0 0 3px rgba(139,92,246,.2),0 0 12px rgba(139,92,246,.55);transition:transform .15s}
-  .think-pop input[type=range].think-range::-webkit-slider-thumb:hover{transform:scale(1.12)}
-  .think-pop .think-ticks{display:flex;justify-content:space-between;margin-top:8px;font-size:10px;color:#85858d;
+    width:22px;height:22px;border-radius:50%;border:2px solid #fff;background:#8b5cf6;
+    box-shadow:0 2px 8px rgba(0,0,0,.35),0 0 0 3px rgba(139,92,246,.18);transition:transform .15s}
+  .think-pop input[type=range].think-range::-webkit-slider-thumb:hover{transform:scale(1.08)}
+  .think-pop .think-ticks{display:flex;justify-content:space-between;margin-top:10px;font-size:11px;color:#85858d;
     padding:0 1px}
   .think-pop .think-ticks span{cursor:pointer;transition:color .15s}
   .think-pop .think-ticks span:hover{color:#d9d9de}
-  .think-pop .think-ticks span.on{color:#e8e8ee;font-weight:650}
-  .think-pop .think-note{font-size:10.5px;color:#83838b;line-height:1.55;margin-top:9px;
-    padding:8px 9px;border-radius:8px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.06)}
-  .think-pop .think-auto{margin-left:auto;margin-top:9px;font-size:10.5px;color:#9fd8ff;
-    border:1px solid rgba(125,211,252,.26);background:rgba(125,211,252,.07);border-radius:7px;padding:3px 8px}
-  .think-pop .think-auto:hover{background:rgba(125,211,252,.15);color:#d6f1ff}
-  .think-pop .think-foot{display:flex;align-items:center}
-  .think-pop .think-auto-badge{font-size:10px;color:#9ee7c9;margin-top:9px}
-  .think-pop.max{border-color:rgba(255,255,255,.2);
-    box-shadow:0 18px 50px rgba(0,0,0,.55),0 0 34px rgba(124,92,255,.25),0 0 22px rgba(34,211,238,.12)}
+  .think-pop .think-ticks span.on{color:#ececf1;font-weight:650}
+  .think-pop .think-foot{display:flex;align-items:center;justify-content:space-between;min-height:18px;margin-top:9px}
+  .think-pop .think-auto{margin-left:auto;font-size:10.5px;color:#9fd8ff;background:transparent;
+    border:0;padding:0;cursor:pointer}
+  .think-pop .think-auto:hover{color:#d6f1ff;text-decoration:underline}
+  .think-pop .think-auto-badge{font-size:10.5px;color:#85858d}
+  .think-pop.max{border-color:rgba(255,255,255,.14);
+    box-shadow:0 16px 44px rgba(0,0,0,.5),0 0 0 1px rgba(139,92,246,.14)}
   .think-pop.max input[type=range].think-range{
-    background:linear-gradient(90deg,#ff3b7f,#ff7a18,#ffe83b,#38e86b,#22d3ee,#6d5dfc,#ff3b7f,#ff7a18,#ffe83b,#38e86b,#22d3ee,#6d5dfc,#ff3b7f);
-    background-size:200% 100%;animation:rainbowFlow 1.9s linear infinite;
-    box-shadow:0 0 16px rgba(124,92,255,.65),0 0 26px rgba(34,211,238,.35)}
+    background:linear-gradient(90deg,#ff9ab8,#ffc98a,#ffef9e,#9be7b4,#93dcef,#b3a1f5,#ff9ab8,#ffc98a,#ffef9e,#9be7b4,#93dcef,#b3a1f5,#ff9ab8);
+    background-size:200% 100%;animation:rainbowFlow 11s linear infinite;
+    box-shadow:0 0 12px rgba(167,139,250,.28),inset 0 0 0 1px rgba(255,255,255,.1)}
   .think-pop.max input[type=range].think-range::-webkit-slider-thumb{
-    border-color:#fff;background:conic-gradient(#ff3b7f,#ffb020,#38e86b,#22d3ee,#6d5dfc,#ff3b7f);
-    box-shadow:0 0 0 3px rgba(255,255,255,.18),0 0 20px rgba(255,255,255,.65);
-    animation:thinkSpin 3.2s linear infinite}
-  .think-pop.max .think-cur{background:linear-gradient(90deg,#ff6b9d,#ffb020,#38e86b,#22d3ee,#8b5cf6,#ff6b9d,#ff6b9d,#ffb020,#38e86b,#22d3ee,#8b5cf6,#ff6b9d);
-    background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;
-    animation:rainbowText 2.1s linear infinite}
-  .think-pop.max .think-ticks span.on{
-    background:linear-gradient(90deg,#ff6b9d,#ffb020,#38e86b,#22d3ee,#8b5cf6,#ff6b9d,#ff6b9d,#ffb020,#38e86b,#22d3ee,#8b5cf6,#ff6b9d);
-    background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;
-    animation:rainbowText 2.1s linear infinite}
+    border-color:#fff;background:#a78bfa;
+    box-shadow:0 2px 8px rgba(0,0,0,.35),0 0 0 3px rgba(167,139,250,.22)}
+  .think-pop.max .think-cur{color:#ddd0ff}
+  .think-pop.max .think-ticks span.on{color:#f1effa}
   @keyframes rainbowFlow{0%{background-position:0% 50%}100%{background-position:200% 50%}}
-  @keyframes rainbowText{0%{background-position:0% 50%}100%{background-position:200% 50%}}
-  @keyframes thinkSpin{to{transform:rotate(360deg)}}
   @media (prefers-reduced-motion: reduce){
-    .think-pill.max .tp-dot,.think-pill.max #thinkBtnText,.think-pop.max *{animation:none!important}
+    .think-pop.max *{animation:none!important}
   }
   /* ===== WorkBuddy 同款模型选择浮层 ===== */
   #model{display:none}
@@ -1796,7 +1783,6 @@
   </div>
   <div class="ctx-pop think-pop" id="thinkPop" hidden>
     <div class="cp-h"><b>思考强度</b><span class="think-cur" id="thinkCur">极限</span><span class="x" onclick="closeThinkPop(event)">&times;</span></div>
-    <div class="think-sub" id="thinkSub">直连云端 API 时传递 reasoning_effort；本地模型转为思考开关。</div>
     <div class="think-range-wrap">
       <input type="range" class="think-range" id="thinkRange" min="0" max="3" step="1" value="3" oninput="thinkSlide(this.value)" onchange="thinkCommit(this.value)">
       <div class="think-ticks" id="thinkTicks">
@@ -1806,7 +1792,6 @@
         <span data-i="3" onclick="thinkPick(3)">极限</span>
       </div>
     </div>
-    <div class="think-note" id="thinkNote"></div>
     <div class="think-foot"><span class="think-auto-badge" id="thinkAutoBadge"></span><button class="think-auto" id="thinkAuto" type="button" onclick="thinkReset()">恢复自动</button></div>
   </div>
   <div id="toast"></div>
@@ -2085,15 +2070,14 @@ function thinkPaint(idx, auto){
   idx=Math.max(0,Math.min(3,+idx||0));
   const meta=THINK_LEVELS[idx];
   const pop=$('thinkPop'), btn=$('thinkBtn'), range=$('thinkRange');
-  if(range) range.value=String(idx);
+  if(range){ range.value=String(idx); range.style.setProperty('--p', Math.round(idx/3*100)+'%'); }
   if(pop){ pop.classList.toggle('max',idx===3); pop.dataset.level=String(idx); }
   if(btn) btn.classList.toggle('max',idx===3);
   const txt=$('thinkBtnText'); if(txt) txt.textContent='思考 · '+meta.l;
-  const cur=$('thinkCur'); if(cur) cur.textContent=meta.l+(auto?' · 自动':'');
-  const note=$('thinkNote'); if(note) note.textContent=meta.d;
+  const cur=$('thinkCur'); if(cur) cur.textContent=meta.l;
   document.querySelectorAll('#thinkTicks span').forEach(function(s){ s.classList.toggle('on',(+s.dataset.i||0)===idx); });
   const badge=$('thinkAutoBadge'), autoBtn=$('thinkAuto');
-  if(badge) badge.textContent=auto?'当前为自动策略：Agent 默认拉满':'已固定档位，跨会话保存';
+  if(badge) badge.textContent=auto?'自动':'';
   if(autoBtn) autoBtn.style.display=auto?'none':'';
 }
 function thinkRender(level, auto){
