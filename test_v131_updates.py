@@ -23,6 +23,8 @@ with sync_playwright() as p:
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.goto("file:///D:/DeepBuddy/ui.html")
     pg.wait_for_timeout(700)
+    check("空状态已去掉做 PPT / 写代码这一排快捷入口",
+          pg.evaluate("!document.querySelector('#empty .sugs') && document.querySelectorAll('#empty button').length===0"))
 
     # ---------- 1. 右侧栏只放蜂群 ----------
     pg.evaluate("""

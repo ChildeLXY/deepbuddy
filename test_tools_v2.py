@@ -242,7 +242,9 @@ def test_ui():
               "UI 函数存在：%s" % fn)
     check('id="libDrawer"' in ui and 'id="libBody"' in ui, "资料库抽屉与内容区")
     check('id="moreMenu"' in ui, "更多菜单")
-    check("做 PPT" in ui and "做视频" in ui, "空状态有 PPT / 视频快捷入口")
+    check('>做 PPT</button>' not in ui and '>做视频</button>' not in ui and 'class="sugs"' not in ui,
+          "空状态不再展示 PPT / 视频 / 写代码快捷入口")
+    check('>写代码</button>' not in ui and "写个小脚本" not in ui, "不再展示写代码快捷入口")
     check("open_file" in ui, "资料库用 open_file 打开产物")
     check("library(taskId" in ui, "资料库调用后端 library(taskId)")
 

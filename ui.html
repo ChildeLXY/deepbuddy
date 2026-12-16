@@ -1748,10 +1748,6 @@
         <span class="qi"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7.2" cy="7.2" r="4.2"/><path d="M10.4 10.4L13.6 13.6"/></svg></span>
         <span>联网查资料</span>
       </button>
-      <button onclick="fillPrompt(this)" data-p="在这个工作目录里写一个 Python 脚本，统计各个文件的字数">
-        <span class="qi"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5.4 4.6L2.6 8l2.8 3.4M10.6 4.6L13.4 8l-2.8 3.4"/></svg></span>
-        <span>写个小脚本</span>
-      </button>
     </div>
 
     <div class="rail-label">最近会话</div>
@@ -3631,14 +3627,6 @@ function closeRemoteModal(ev){
 const EMPTY_HTML=
   '<div id="empty">'+
     '<h2>DeepBuddy</h2>'+
-    '<div class="sugs">'+
-      '<button data-p="帮我整理下载文件夹，按类型归档" onclick="quickSend(this)">整理文件</button>'+
-      '<button data-p="在这个工作目录里写一个 Python 脚本，统计各个文件的字数" onclick="quickSend(this)">写代码</button>'+
-      '<button data-p="帮我搜索最新的 AI 本地部署方案，整理成要点" onclick="quickSend(this)">查资料</button>'+
-      '<button data-p="帮我做一个表格，统计这个目录下文件的类型和大小" onclick="quickSend(this)">做表格</button>'+
-      '<button data-p="帮我做一份 8 页的 PPT，主题是 DeepBuddy 工具升级，用 write_pptx 生成到工作区" onclick="quickSend(this)">做 PPT</button>'+
-      '<button data-p="帮我用 make_video 做一段 15 秒的图文视频，主题是 DeepBuddy 工作台，带淡入淡出并保存到工作区" onclick="quickSend(this)">做视频</button>'+
-    '</div>'+
   '</div>';
 
 function renderEmpty(){
