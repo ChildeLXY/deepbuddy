@@ -1142,6 +1142,57 @@
   html[data-buddy="burst"] .trow .tbody{border-left-color:rgba(56,240,255,.30);color:#9fd8e0}
   html[data-buddy="burst"] .trow[data-ok="1"] .tstat{color:#38f0ff;text-shadow:0 0 8px rgba(56,240,255,.5)}
   html[data-buddy="burst"] .trow[data-ok="0"] .tstat{color:#ff4d6d}
+
+  /* ---------- 更新速览卡片（小海报式弹窗） ---------- */
+  .upd-mask{position:fixed;inset:0;background:rgba(8,10,16,.46);backdrop-filter:blur(5px);
+    z-index:85;display:none}
+  .upd-mask.on{display:block}
+  .upd-card{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%) scale(.96);
+    width:min(430px,92vw);max-height:88vh;z-index:86;display:none;flex-direction:column;
+    background:var(--card);border:1px solid var(--border);border-radius:22px;overflow:hidden;
+    box-shadow:0 28px 90px rgba(0,0,0,.42);opacity:0;transition:opacity .18s ease,transform .18s ease}
+  .upd-card.on{display:flex;opacity:1;transform:translate(-50%,-50%) scale(1)}
+  .upd-poster{position:relative;flex:0 0 auto;padding:16px 20px 17px;overflow:hidden;color:#fff;
+    background:linear-gradient(135deg,#15171c 0%,#232941 48%,#4d43e8 100%)}
+  .upd-poster::before{content:"";position:absolute;right:-42px;top:-56px;width:190px;height:190px;border-radius:50%;
+    background:radial-gradient(circle,rgba(120,195,255,.45),rgba(120,195,255,0) 68%);opacity:.85}
+  .upd-poster::after{content:"";position:absolute;right:38px;bottom:-58px;width:150px;height:150px;border-radius:38%;
+    border:1px solid rgba(255,255,255,.12);transform:rotate(18deg)}
+  .upd-top{position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .upd-badge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:99px;
+    font-size:10px;font-weight:800;letter-spacing:.12em;background:rgba(255,255,255,.14);
+    border:1px solid rgba(255,255,255,.18)}
+  .upd-badge::before{content:"";width:5px;height:5px;border-radius:50%;background:#7ef0c0;box-shadow:0 0 8px #7ef0c0}
+  .upd-x{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:18px;line-height:1;
+    color:rgba(255,255,255,.8);background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.12)}
+  .upd-x:hover{background:rgba(255,255,255,.2);color:#fff}
+  .upd-kicker{position:relative;z-index:1;margin-top:14px;font-size:11px;letter-spacing:.08em;opacity:.68}
+  .upd-vers{position:relative;z-index:1;display:flex;align-items:baseline;gap:9px;margin-top:2px;line-height:1.15}
+  .upd-old{font-size:18px;font-weight:600;opacity:.55}
+  .upd-arrow{font-size:16px;opacity:.7}
+  .upd-new{font-size:36px;font-weight:850;letter-spacing:-.03em;text-shadow:0 4px 22px rgba(0,0,0,.28)}
+  .upd-name{position:relative;z-index:1;margin-top:7px;font-size:12px;line-height:1.5;opacity:.82;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .upd-body{padding:14px 20px 6px;overflow:auto;flex:1 1 auto}
+  .upd-sec-title{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:var(--text2)}
+  .upd-sec-title::before{content:"";width:3px;height:12px;border-radius:2px;
+    background:linear-gradient(180deg,var(--accent),var(--accent2))}
+  .upd-list{list-style:none;margin:9px 0 0;padding:0;display:flex;flex-direction:column;gap:7px}
+  .upd-item{display:flex;gap:8px;font-size:12.5px;line-height:1.55;color:var(--text2)}
+  .upd-item::before{content:"";flex:0 0 6px;width:6px;height:6px;margin-top:7px;border-radius:50%;
+    background:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .upd-item b{color:var(--text)}
+  .upd-meta{margin:9px 0 7px;font-size:11px;line-height:1.5;color:var(--faint)}
+  .upd-actions{display:flex;align-items:center;gap:7px;padding:11px 20px 16px;border-top:1px solid var(--border2)}
+  .upd-btn{padding:9px 13px;border-radius:10px;font-size:12.5px;font-weight:650;transition:all .15s;white-space:nowrap}
+  .upd-btn.primary{flex:1;background:var(--accent);color:var(--on-accent);box-shadow:0 6px 18px var(--accent-soft)}
+  .upd-btn.primary:hover{filter:brightness(1.08)}
+  .upd-btn.ghost{border:1px solid var(--border);color:var(--text2);background:var(--card)}
+  .upd-btn.ghost:hover{border-color:var(--border-h);background:var(--card2)}
+  .upd-btn.danger{color:var(--err);font-size:11.5px;padding:8px 3px;background:transparent}
+  .upd-btn.danger:hover{background:var(--err-bg)}
+  .app-ver.update-off .av-dot{background:var(--faint)}
+  .app-ver.update-off{color:var(--faint);border-color:var(--border)}
 </style>
 </head>
 <body>
@@ -1233,7 +1284,7 @@
       </button>
       <button class="app-ver" id="appVer" type="button" onclick="onVersionClick()" title="检查更新">
         <span class="av-dot" id="avDot"></span>
-        <span id="avText">v1.16</span>
+        <span id="avText">v1.17</span>
         <span class="av-refresh">↻</span>
       </button>
     </div>
@@ -1455,6 +1506,34 @@
       </div>
       <div class="apidlg-body" id="apiDlgBody"></div>
       <div class="apidlg-foot" id="apiDlgFoot"></div>
+    </div>
+  </div>
+
+  <!-- 更新速览：每次检测到新版本自动弹出的小海报卡片 -->
+  <div class="upd-mask" id="updMask" onclick="closeUpdateCard(event)"></div>
+  <div class="upd-card" id="updCard" role="dialog" aria-modal="true">
+    <div class="upd-poster">
+      <div class="upd-top">
+        <span class="upd-badge">NEW VERSION</span>
+        <button class="upd-x" type="button" title="关闭" onclick="closeUpdateCard()">&times;</button>
+      </div>
+      <div class="upd-kicker">DeepBuddy 版本更新</div>
+      <div class="upd-vers">
+        <span class="upd-old" id="updOld">v1.16</span>
+        <span class="upd-arrow">→</span>
+        <span class="upd-new" id="updNew">v1.17</span>
+      </div>
+      <div class="upd-name" id="updName"></div>
+    </div>
+    <div class="upd-body">
+      <div class="upd-sec-title">本次更新与优化</div>
+      <ul class="upd-list" id="updList"></ul>
+      <div class="upd-meta" id="updMeta"></div>
+    </div>
+    <div class="upd-actions">
+      <button class="upd-btn primary" id="updNow" type="button" onclick="doUpdateNow()">立即更新</button>
+      <button class="upd-btn ghost" id="updLater" type="button" onclick="closeUpdateCard()">暂不更新</button>
+      <button class="upd-btn danger" id="updStop" type="button" onclick="stopUpdateChecking()" title="停止自动检测更新，可在左下角重新开启">停止更新</button>
     </div>
   </div>
 
@@ -1761,7 +1840,14 @@ function toast(msg,ms){
 function setVersionUI(hasUpdate){
   const box=$('appVer'), txt=$('avText');
   if(!box||!txt) return;
-  box.classList.toggle('has-update',!!hasUpdate);
+  const stopped=(_updateEnabled===false);
+  box.classList.toggle('update-off',stopped);
+  box.classList.toggle('has-update',!!hasUpdate && !stopped);
+  if(stopped){
+    txt.textContent='v'+_appVersion+' · 已停更';
+    box.title='已停止自动检测更新，点击重新开启';
+    return;
+  }
   txt.textContent='v'+_appVersion+(hasUpdate?' · 新版本':'');
   box.title=hasUpdate
     ? ('发现新版本 '+((_updateInfo&&_updateInfo.latest)||'')+'，点击查看')
@@ -1771,13 +1857,94 @@ async function initVersion(){
   try{
     const info=await window.pywebview.api.app_info();
     if(info&&info.version) _appVersion=String(info.version).replace(/^v/i,'');
+    if(info&&info.update_enabled===false) _updateEnabled=false;
   }catch(e){}
   setVersionUI(false);
-  setTimeout(function(){ checkUpdate(false); },1500);
-  setInterval(function(){ if(!_updateInfo) checkUpdate(false); },6*3600*1000);
+  if(_updateEnabled!==false) setTimeout(function(){ checkUpdate(false); },1500);
+  setInterval(function(){
+    if(_updateEnabled!==false && !_updateInfo) checkUpdate(false);
+  },6*3600*1000);
+}
+function parseUpdatePoints(u){
+  const raw=String((u&&u.notes)||'').replace(/\r/g,'');
+  const out=[];
+  raw.split('\n').forEach(function(ln){
+    let s=String(ln||'').trim();
+    if(!s) return;
+    if(/^#{1,6}\s*/.test(s)) s=s.replace(/^#{1,6}\s*/,'');
+    s=s.replace(/^[-*•]\s+/,'').replace(/^\d+[.、)]\s*/,'');
+    s=s.replace(/\*\*(.+?)\*\*/g,'$1').replace(/`([^`]+)`/g,'$1').trim();
+    if(s.length<4) return;
+    if(/^(DeepBuddy|SHA256|https?:\/\/)/i.test(s)) return;
+    if(/[:：]\s*$/.test(s)) return;
+    if(/SHA256|\.exe\s*$/i.test(s)) return;
+    if(s.length>92) s=s.slice(0,91)+'…';
+    out.push(s);
+  });
+  if(!out.length) out.push('修复已知问题，优化整体使用体验');
+  return out.slice(0,6);
+}
+function showUpdateDialog(){
+  const u=_updateInfo;
+  if(!u || _updateEnabled===false) return;
+  const latest=String(u.latest||'').replace(/^v/i,'');
+  const oldEl=$('updOld'), newEl=$('updNew'), nameEl=$('updName'), listEl=$('updList'), metaEl=$('updMeta');
+  if(oldEl) oldEl.textContent='v'+_appVersion;
+  if(newEl) newEl.textContent='v'+latest;
+  if(nameEl) nameEl.textContent=String(u.name||('DeepBuddy v'+latest)).trim();
+  if(listEl){
+    listEl.innerHTML='';
+    parseUpdatePoints(u).forEach(function(pt){
+      const li=document.createElement('li');
+      li.className='upd-item';
+      li.textContent=pt;
+      listEl.appendChild(li);
+    });
+  }
+  if(metaEl){
+    const date=String(u.published_at||'').slice(0,10);
+    metaEl.textContent='当前 v'+_appVersion+' · 最新 v'+latest+(date?(' · '+date):'')+' · 点击“立即更新”打开下载页';
+  }
+  $('updMask')?.classList.add('on');
+  $('updCard')?.classList.add('on');
+  _shownUpdateVersion=latest;
+}
+function closeUpdateCard(ev){
+  if(ev && ev.target && ev.target.id!=='updMask') return;
+  $('updMask')?.classList.remove('on');
+  $('updCard')?.classList.remove('on');
+}
+function doUpdateNow(){
+  const u=_updateInfo;
+  if(!u) return;
+  const url=u.download_url||u.release_url;
+  if(!url){ toast('没有可用的下载地址',4200); return; }
+  closeUpdateCard();
+  try{
+    const p=window.pywebview.api.open_url(url);
+    if(p&&p.then) p.then(function(ok){ if(!ok) toast('打开下载页失败，请手动访问 '+url,5000); })
+                    .catch(function(e){ toast('打开下载页失败：'+e,5000); });
+  }catch(e){ toast('打开下载页失败：'+e,5000); }
+}
+async function stopUpdateChecking(){
+  _updateEnabled=false;
+  _updateInfo=null;
+  closeUpdateCard();
+  try{ await window.pywebview.api.set_pref('update_enabled',false); }catch(e){}
+  setVersionUI(false);
+  toast('已停止自动更新检测，点击左下角版本号可重新开启',4200);
+}
+async function enableUpdateChecking(){
+  _updateEnabled=true;
+  _shownUpdateVersion='';
+  try{ await window.pywebview.api.set_pref('update_enabled',true); }catch(e){}
+  setVersionUI(false);
+  toast('已重新开启更新检测',2600);
+  checkUpdate(true);
 }
 async function checkUpdate(manual){
   if(_updateChecking) return;
+  if(!manual && _updateEnabled===false) return;
   _updateChecking=true;
   const txt=$('avText');
   if(manual&&txt) txt.textContent='检查中…';
@@ -1791,9 +1958,13 @@ async function checkUpdate(manual){
     if(r.current) _appVersion=String(r.current).replace(/^v/i,'');
     if(r.has_update){
       _updateInfo=r;
-      setVersionUI(true);
-      if(manual) showUpdateDialog();
-      else toast('发现新版本 '+r.latest+'，点击左下角版本号查看',5200);
+      if(_updateEnabled!==false){
+        setVersionUI(true);
+        const latest=String(r.latest||'').replace(/^v/i,'');
+        if(_shownUpdateVersion!==latest) showUpdateDialog();
+      }else{
+        setVersionUI(false);
+      }
     }else{
       _updateInfo=null;
       setVersionUI(false);
@@ -1805,23 +1976,11 @@ async function checkUpdate(manual){
     _updateChecking=false;
   }
 }
-function showUpdateDialog(){
-  const u=_updateInfo;
-  if(!u) return;
-  let note=String(u.notes||'').replace(/\s+/g,' ').trim();
-  if(note.length>650) note=note.slice(0,650)+'…';
-  const msg='发现新版本 '+u.latest+'（当前 v'+_appVersion+'）\n\n'+
-            (note?note+'\n\n':'')+'打开下载页面？';
-  if(!window.confirm(msg)) return;
-  const url=u.download_url||u.release_url;
-  if(!url) return;
-  try{
-    const p=window.pywebview.api.open_url(url);
-    if(p&&p.then) p.then(function(ok){ if(!ok) toast('打开下载页失败，请手动访问 '+url,5000); })
-                    .catch(function(e){ toast('打开下载页失败：'+e,5000); });
-  }catch(e){ toast('打开下载页失败：'+e,5000); }
-}
 function onVersionClick(){
+  if(_updateEnabled===false){
+    if(window.confirm('自动更新检测已停止，是否重新开启？')) enableUpdateChecking();
+    return;
+  }
   if(_updateInfo) showUpdateDialog();
   else checkUpdate(true);
 }
@@ -2910,7 +3069,7 @@ async function openSession(id){
 /* ---------------- 启动 ---------------- */
 let _mmData=null, _mmErrShown=false;
 let _gwCfg=null, _gwAvailable=false;
-let _appVersion='1.16', _updateInfo=null, _updateChecking=false;
+let _appVersion='1.17', _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='';
 const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 
 async function refreshModels(){

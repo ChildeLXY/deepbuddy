@@ -15,14 +15,14 @@ def check(name, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + name + (("  -> " + str(detail)) if (detail and not cond) else ""))
 
 
-check("当前版本为 1.16", db.APP_VERSION == "1.16", db.APP_VERSION)
-check("版本元组可比较", db._version_tuple("v1.16") == (1, 16), db._version_tuple("v1.16"))
-check("1.16 高于 1.15", db._version_tuple("1.16") > db._version_tuple("v1.15"))
+check("当前版本为 1.17", db.APP_VERSION == "1.17", db.APP_VERSION)
+check("版本元组可比较", db._version_tuple("v1.17") == (1, 17), db._version_tuple("v1.17"))
+check("1.17 高于 1.16", db._version_tuple("1.17") > db._version_tuple("1.16"))
 check("空版本不报错", db._version_tuple("") == (0,))
 
 fake = {
-    "tag_name": "v1.17",
-    "name": "DeepBuddy v1.17",
+    "tag_name": "v1.18",
+    "name": "DeepBuddy v1.18",
     "body": "新版本说明",
     "created_at": "2026-12-16T10:00:00+08:00",
     "assets": [
@@ -32,24 +32,53 @@ fake = {
 }
 info = db._release_info(fake)
 check("新 tag 判定为有更新", info["ok"] and info["has_update"], info)
-check("返回最新版本号", info["latest"] == "1.17", info)
+check("返回最新版本号", info["latest"] == "1.18", info)
 check("优先返回 exe 附件", info["download_url"].endswith("DeepBuddy.exe"), info)
-check("发行版页面地址", info["release_url"].endswith("/releases/tag/v1.17"), info)
+check("发行版页面地址", info["release_url"].endswith("/releases/tag/v1.18"), info)
 
-same = dict(fake, tag_name="v1.16")
+same = dict(fake, tag_name="v1.17")
 check("同版本不提示更新", db._release_info(same)["has_update"] is False)
 
-older = dict(fake, tag_name="v1.15")
+older = dict(fake, tag_name="v1.16")
 check("线上旧版本不提示更新", db._release_info(older)["has_update"] is False)
 
 check("bad release 不崩", db._release_info({})["ok"] is False)
-check("app_info 返回版本", db.Api().app_info().get("version") == db.APP_VERSION)
+info_app = db.Api().app_info()
+check("app_info 返回版本", info_app.get("version") == db.APP_VERSION)
+check("app_info 返回更新开关", isinstance(info_app.get("update_enabled"), bool), info_app)
 check("open_url 拒绝 file://", db.Api().open_url("file:///C:/Windows") is False)
+
+# 停止更新开关能持久化到 config.json
+import os
+import tempfile
+_old_cfg_path = db.CONFIG_PATH
+_fd, _tmp_cfg = tempfile.mkstemp(prefix="db_cfg_", suffix=".json")
+os.close(_fd)
+try:
+    with open(_tmp_cfg, "w", encoding="utf-8") as _f:
+        _f.write("{}")
+    db.CONFIG_PATH = _tmp_cfg
+    check("默认开启更新检测", db.Api().app_info().get("update_enabled") is True)
+    check("可停止更新", db.Api().set_pref("update_enabled", False) is True)
+    check("停止更新已持久化", db.Api().app_info().get("update_enabled") is False)
+    check("可重新开启更新", db.Api().set_pref("update_enabled", True) is True)
+    check("重新开启已持久化", db.Api().app_info().get("update_enabled") is True)
+finally:
+    db.CONFIG_PATH = _old_cfg_path
+    try:
+        os.remove(_tmp_cfg)
+    except Exception:
+        pass
 
 html = open(r"D:\DeepBuddy\ui.html", encoding="utf-8").read()
 for token in ('id="appVer"', 'id="avText"', "initVersion", "checkUpdate",
-              "showUpdateDialog", "app_info", "check_update", "open_url"):
+              "showUpdateDialog", "app_info", "check_update", "open_url",
+              'id="updMask"', 'id="updCard"', 'id="updList"', 'id="updNow"',
+              'id="updStop"', "parseUpdatePoints", "stopUpdateChecking",
+              "enableUpdateChecking", "update_enabled", "_updateEnabled", "_shownUpdateVersion"):
     check("UI 含 " + token, token in html)
+check("检测到更新自动弹出卡片", "if(_shownUpdateVersion!==latest) showUpdateDialog();" in html)
+check("停止更新写入配置", "set_pref('update_enabled',false)" in html)
 
 print("\n%d passed, %d failed" % (len(OK), len(FAIL)))
 sys.exit(1 if FAIL else 0)
