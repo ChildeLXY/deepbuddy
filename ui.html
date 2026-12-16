@@ -383,18 +383,10 @@
     width:26px;height:26px;border-radius:50%;border:0;background:#fff;
     box-shadow:0 2px 8px rgba(0,0,0,.38),0 0 0 1px rgba(0,0,0,.06);transition:transform .15s}
   .think-pop input[type=range].think-range::-webkit-slider-thumb:hover{transform:scale(1.06)}
-  .think-stars{display:none;position:absolute;inset:0;z-index:3;border-radius:99px;pointer-events:none;overflow:hidden;
-    background:
-      radial-gradient(circle at 8% 32%, rgba(255,255,255,.95) 0 1.4px, transparent 2px),
-      radial-gradient(circle at 18% 68%, rgba(255,255,255,.7) 0 1.1px, transparent 1.6px),
-      radial-gradient(circle at 30% 26%, rgba(255,255,255,.85) 0 1.3px, transparent 2px),
-      radial-gradient(circle at 40% 74%, rgba(255,255,255,.65) 0 1px, transparent 1.6px),
-      radial-gradient(circle at 52% 40%, rgba(255,255,255,.9) 0 1.5px, transparent 2.2px),
-      radial-gradient(circle at 63% 68%, rgba(255,255,255,.6) 0 1px, transparent 1.5px),
-      radial-gradient(circle at 74% 30%, rgba(255,255,255,.85) 0 1.3px, transparent 1.9px),
-      radial-gradient(circle at 86% 70%, rgba(255,255,255,.7) 0 1.1px, transparent 1.7px),
-      radial-gradient(circle at 95% 38%, rgba(255,255,255,.8) 0 1.2px, transparent 1.8px);
-    opacity:.78;animation:thinkStars 5.2s ease-in-out infinite alternate}
+  .think-stars{display:none;position:absolute;inset:0;z-index:3;border-radius:99px;pointer-events:none;overflow:hidden}
+  .think-stars i{position:absolute;top:var(--y,50%);left:-8%;width:var(--s,3px);height:var(--s,3px);border-radius:50%;
+    background:#fff;opacity:0;box-shadow:0 0 5px rgba(255,255,255,.75),0 0 2px rgba(255,255,255,.9);
+    animation:thinkStarFlow var(--d,6s) linear infinite;animation-delay:var(--dl,0s);will-change:left,opacity,transform}
   .think-inf{flex:0 0 40px;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;cursor:pointer;
     background:#26262b;border:1px solid rgba(255,255,255,.11);color:#d4d4db;font-size:25px;line-height:1;
     padding-bottom:5px;transition:all .15s;font-family:"Segoe UI Symbol","Segoe UI",sans-serif}
@@ -402,21 +394,28 @@
   .think-inf.on{background:#2a2438;border-color:rgba(183,148,246,.55);color:#c4a7ff;
     box-shadow:0 0 0 3px rgba(139,92,246,.12)}
   .think-pop.max input[type=range].think-range{
-    background:
-      radial-gradient(circle at 14px 50%, rgba(255,255,255,.5) 0 2.4px, transparent 2.9px),
-      radial-gradient(circle at calc(14px + (100% - 28px) * .3333) 50%, rgba(255,255,255,.5) 0 2.4px, transparent 2.9px),
-      radial-gradient(circle at calc(14px + (100% - 28px) * .6666) 50%, rgba(255,255,255,.5) 0 2.4px, transparent 2.9px),
-      radial-gradient(circle at calc(100% - 14px) 50%, rgba(255,255,255,.5) 0 2.4px, transparent 2.9px),
-      linear-gradient(90deg,#4e2d8a 0%,#6335b4 48%,#7d3fdc 100%);
-    box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+    background:linear-gradient(90deg,#34145f 0%,#4b218c 28%,#6a36c4 58%,#8b54e8 82%,#a878f6 100%);
+    background-size:180% 100%;background-position:0% 50%;
+    animation:thinkGradFlow 5.2s ease-in-out infinite alternate;
+    will-change:background-position;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.08),0 0 14px rgba(123,63,220,.16)}
   .think-pop.max input[type=range].think-range::-webkit-slider-thumb{
     background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.4),0 0 0 3px rgba(183,148,246,.22)}
   .think-pop.max .think-stars{display:block}
   .think-pop.max{border-color:rgba(183,148,246,.22);
     box-shadow:0 16px 44px rgba(0,0,0,.5),0 0 0 1px rgba(139,92,246,.12)}
-  @keyframes thinkStars{0%{opacity:.55}100%{opacity:.95}}
+  @keyframes thinkGradFlow{0%{background-position:0% 50%}100%{background-position:100% 50%}}
+  @keyframes thinkStarFlow{
+    0%{left:-8%;opacity:0;transform:translateY(0) scale(.55)}
+    12%{opacity:var(--o,.85)}
+    35%{transform:translateY(-2px) scale(1)}
+    70%{transform:translateY(2px) scale(.95)}
+    88%{opacity:var(--o,.85)}
+    100%{left:106%;opacity:0;transform:translateY(0) scale(1)}
+  }
   @media (prefers-reduced-motion: reduce){
     .think-pop.max *{animation:none!important}
+    .think-pop.max .think-stars{display:none}
   }
   /* ===== WorkBuddy 同款模型选择浮层 ===== */
   #model{display:none}
@@ -1818,16 +1817,16 @@
   <div class="ctx-pop think-pop" id="thinkPop" hidden>
     <div class="think-head">
       <span class="think-ico" title="思考强度"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2.5 4.8 11h4.4l-.9 6.5 6.9-9h-4.6z"/></svg></span>
-      <div class="think-level" id="thinkCur">持续模式</div>
+      <div class="think-level" id="thinkCur">思考强度</div>
       <button class="think-ico" id="thinkAuto" type="button" onclick="thinkReset()" title="恢复自动"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.5A6 6 0 1 1 4 12"/><path d="M4.5 3.5v4h4"/></svg></button>
     </div>
     <button class="think-model" id="thinkModel" type="button" onclick="thinkOpenModel(event)"><span id="thinkModelName">当前模型</span><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></button>
     <div class="think-slider-row">
       <div class="think-track-wrap">
-        <div class="think-stars" aria-hidden="true"></div>
+        <div class="think-stars" aria-hidden="true"><i style="--y:28%;--s:3px;--d:5.2s;--dl:-0.4s;--o:.95"></i><i style="--y:62%;--s:2px;--d:6.4s;--dl:-2.1s;--o:.7"></i><i style="--y:40%;--s:4px;--d:7s;--dl:-3.7s;--o:.85"></i><i style="--y:72%;--s:2.5px;--d:4.8s;--dl:-1.2s;--o:.65"></i><i style="--y:24%;--s:2px;--d:5.8s;--dl:-3s;--o:.8"></i><i style="--y:54%;--s:5px;--d:7.6s;--dl:-5.1s;--o:.8"></i><i style="--y:34%;--s:2.5px;--d:4.4s;--dl:-0.8s;--o:.75"></i><i style="--y:68%;--s:3.5px;--d:6.1s;--dl:-4.2s;--o:.9"></i><i style="--y:46%;--s:2px;--d:5.5s;--dl:-2.7s;--o:.65"></i><i style="--y:76%;--s:2px;--d:4.6s;--dl:-3.5s;--o:.6"></i><i style="--y:30%;--s:4.5px;--d:7.2s;--dl:-6s;--o:.75"></i><i style="--y:58%;--s:2px;--d:5s;--dl:-1.8s;--o:.7"></i><i style="--y:38%;--s:3px;--d:6.7s;--dl:-0.2s;--o:.85"></i><i style="--y:64%;--s:3px;--d:5.6s;--dl:-4.8s;--o:.75"></i><i style="--y:48%;--s:2.5px;--d:4.9s;--dl:-2.3s;--o:.8"></i><i style="--y:22%;--s:2px;--d:6s;--dl:-3.9s;--o:.65"></i></div>
         <input type="range" class="think-range" id="thinkRange" min="0" max="3" step="1" value="3" oninput="thinkSlide(this.value)" onchange="thinkCommit(this.value)">
       </div>
-      <button class="think-inf" id="thinkInf" type="button" onclick="thinkInfinity(event)" title="持续模式">∞</button>
+      <button class="think-inf" id="thinkInf" type="button" onclick="thinkInfinity(event)" title="思考强度">∞</button>
     </div>
   </div>
   <div id="toast"></div>
@@ -2098,7 +2097,7 @@ const THINK_LEVELS=[
   {v:'disabled', l:'关闭'},
   {v:'low',      l:'低'},
   {v:'high',     l:'高'},
-  {v:'max',      l:'持续模式'}
+  {v:'max',      l:'思考强度'}
 ];
 let _thinkLevel='', _thinkAuto=true;
 function thinkIdx(v){ const i=THINK_LEVELS.findIndex(x=>x.v===v); return i<0?3:i; }
@@ -2113,12 +2112,12 @@ function thinkPaint(idx, auto){
   if(range){ range.value=String(idx); range.style.setProperty('--p', Math.round(idx/3*100)+'%'); }
   if(pop){ pop.classList.toggle('max',max); pop.dataset.level=String(idx); }
   if(btn) btn.classList.toggle('max',max);
-  const txt=$('thinkBtnText'); if(txt) txt.textContent=max?'持续模式':'思考 · '+meta.l;
-  const cur=$('thinkCur'); if(cur) cur.textContent=max?'持续模式':meta.l;
+  const txt=$('thinkBtnText'); if(txt) txt.textContent=max?'思考强度':'思考 · '+meta.l;
+  const cur=$('thinkCur'); if(cur) cur.textContent=max?'思考强度':meta.l;
   const mbtn=$('thinkModel'), mname=$('thinkModelName');
   if(mname) mname.textContent=max?'将更快消耗额度':thinkModelText();
   if(mbtn) mbtn.title=max?'':'切换模型';
-  const inf=$('thinkInf'); if(inf){ inf.classList.toggle('on',max); inf.title=max?'退出持续模式':'持续模式'; }
+  const inf=$('thinkInf'); if(inf){ inf.classList.toggle('on',max); inf.title=max?'关闭思考强度':'思考强度'; }
   const autoBtn=$('thinkAuto');
   if(autoBtn){ autoBtn.classList.toggle('dim',auto); autoBtn.title=auto?'当前为自动策略（点击恢复自动）':'恢复自动'; }
 }
@@ -2139,7 +2138,7 @@ async function thinkCommit(v){
     const r=await window.pywebview.api.set_reasoning_pref(meta.v);
     if(!r||!r.ok){ toast((r&&r.error)||'保存思考强度失败',3600); return; }
     _thinkLevel=meta.v; _thinkAuto=false; thinkPaint(idx,false);
-    toast(idx===3?'已开启持续模式':'思考强度：'+meta.l,2200);
+    toast(idx===3?'思考强度已拉满 · 将更快消耗额度':'思考强度：'+meta.l,2200);
   }catch(e){ toast('保存思考强度失败：'+e,3600); }
 }
 function thinkPick(i){

@@ -180,7 +180,7 @@ def main():
 
     # 前端静态检查
     html = open(os.path.join(BASE, "ui.html"), encoding="utf-8").read()
-    for needle in ("upd-fx", "uf-orb", "uf-sheen", "thinkStars", "thinkInf",
+    for needle in ("upd-fx", "uf-orb", "uf-sheen", "thinkStarFlow", "thinkGradFlow", "thinkInf",
                    "think-pill", "think-pop", "thinkRange", "reasoning_pref",
                    "wbCtxProbe", "wbCtxDetect", "cpOpts", "redetectCtx"):
         check(needle in html, "界面包含 " + needle)
