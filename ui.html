@@ -1875,6 +1875,7 @@ html[data-buddy="burst"] .swarm-card,html[data-buddy="burst"] .graph-modal{borde
   .upd-poster::after{content:"";position:absolute;right:38px;bottom:-58px;width:150px;height:150px;border-radius:38%;
     border:1px solid rgba(255,255,255,.14);transform:rotate(18deg);animation:updShapeSpin 16s linear infinite}
   .upd-fx{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:0}
+  .upd-fx .uf-canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   .upd-fx .uf-orb{position:absolute;border-radius:50%;filter:blur(18px);opacity:.55;mix-blend-mode:screen;will-change:transform}
   .upd-fx .uf-orb.o1{width:140px;height:140px;right:-28px;top:-48px;
     background:radial-gradient(circle,var(--uf-a),transparent 68%);animation:updOrbA 7s ease-in-out infinite alternate}
@@ -2415,6 +2416,7 @@ html[data-buddy="burst"] .swarm-card,html[data-buddy="burst"] .graph-modal{borde
   <div class="upd-card" id="updCard" role="dialog" aria-modal="true">
     <div class="upd-poster">
       <div class="upd-fx" aria-hidden="true">
+        <canvas class="uf-canvas" id="updCanvas"></canvas>
         <span class="uf-orb o1"></span><span class="uf-orb o2"></span><span class="uf-orb o3"></span>
         <span class="uf-grid"></span><span class="uf-sheen"></span>
         <span class="uf-spark s1"></span><span class="uf-spark s2"></span>
@@ -3185,6 +3187,70 @@ function parseUpdatePoints(u){
   if(!out.length) out.push('修复已知问题，优化整体使用体验');
   return out.slice(0,6);
 }
+let _updFxRaf=0;
+function stopUpdFx(){
+  if(_updFxRaf){ try{cancelAnimationFrame(_updFxRaf);}catch(e){} _updFxRaf=0; }
+}
+function _hexA(c,a){
+  const m=/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(c||'').trim());
+  if(!m) return 'rgba(125,211,252,'+a+')';
+  let s=m[1]; if(s.length===3) s=s[0]+s[0]+s[1]+s[1]+s[2]+s[2];
+  const n=parseInt(s,16);
+  return 'rgba('+((n>>16)&255)+','+((n>>8)&255)+','+(n&255)+','+a+')';
+}
+function startUpdFx(){
+  stopUpdFx();
+  const card=$('updCard'), poster=card?card.querySelector('.upd-poster'):null, cv=$('updCanvas');
+  if(!card||!poster||!cv) return;
+  const ctx=cv.getContext('2d'); if(!ctx) return;
+  const dpr=Math.min(2,window.devicePixelRatio||1);
+  let w=0,h=0;
+  function fit(){
+    const r=poster.getBoundingClientRect();
+    if(!r.width||!r.height) return false;
+    const nw=Math.round(r.width*dpr), nh=Math.round(r.height*dpr);
+    if(nw!==cv.width||nh!==cv.height){ cv.width=nw; cv.height=nh; }
+    w=r.width; h=r.height; return true;
+  }
+  fit();
+  const cs=getComputedStyle(poster);
+  const pick=function(n,d){ const v=(cs.getPropertyValue(n)||'').trim(); return v||d; };
+  const c1=pick('--uf-a','#7dd3fc'), c2=pick('--uf-b','#a78bfa'), c3=pick('--uf-c','#38bdf8');
+  const blobs=[
+    {x:.72,y:.30,rx:.22,ry:.24,sx:.45,sy:.36,ph:0,r:.95,c:c1,a:.60},
+    {x:.58,y:.92,rx:.30,ry:.26,sx:.34,sy:.42,ph:2.1,r:1.05,c:c2,a:.50},
+    {x:.14,y:.32,rx:.20,ry:.26,sx:.40,sy:.33,ph:4.2,r:.88,c:c3,a:.40}
+  ];
+  const t0=performance.now();
+  function frame(now){
+    if(!card.classList.contains('on')||!poster.offsetParent){ _updFxRaf=0; return; }
+    if(!fit()){ _updFxRaf=requestAnimationFrame(frame); return; }
+    const t=(now-t0)/1000;
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.clearRect(0,0,w,h);
+    ctx.globalCompositeOperation='lighter';
+    for(let i=0;i<blobs.length;i++){
+      const b=blobs[i];
+      const cx=(b.x+Math.sin(t*b.sx+b.ph)*b.rx)*w;
+      const cy=(b.y+Math.cos(t*b.sy+b.ph)*b.ry)*h;
+      const rad=Math.max(w,h)*b.r*(.9+.1*Math.sin(t*.5+b.ph));
+      const g=ctx.createRadialGradient(cx,cy,0,cx,cy,rad);
+      g.addColorStop(0,_hexA(b.c,b.a));
+      g.addColorStop(.55,_hexA(b.c,b.a*.35));
+      g.addColorStop(1,_hexA(b.c,0));
+      ctx.fillStyle=g; ctx.beginPath(); ctx.arc(cx,cy,rad,0,6.2832); ctx.fill();
+    }
+    const sx=((t*.11)%1)*1.6-.3;
+    const sg=ctx.createLinearGradient(w*sx-w*.18,0,w*sx+w*.18,h);
+    sg.addColorStop(0,'rgba(255,255,255,0)');
+    sg.addColorStop(.5,'rgba(255,255,255,.10)');
+    sg.addColorStop(1,'rgba(255,255,255,0)');
+    ctx.fillStyle=sg; ctx.fillRect(0,0,w,h);
+    ctx.globalCompositeOperation='source-over';
+    _updFxRaf=requestAnimationFrame(frame);
+  }
+  _updFxRaf=requestAnimationFrame(frame);
+}
 function showUpdateDialog(){
   const u=_latestRelease || _updateInfo;
   if(!u) return;
@@ -3231,6 +3297,7 @@ function showUpdateDialog(){
   }
   $('updMask')?.classList.add('on');
   $('updCard')?.classList.add('on');
+  startUpdFx();
   if(isUpdate){
     _shownUpdateVersion=latest;
     if(_updateDl && String(_updateDl.version||'') && String(_updateDl.version||'')!==latest){
@@ -3246,6 +3313,7 @@ function showUpdateDialog(){
 }
 function closeUpdateCard(ev){
   if(ev && ev.target && ev.target.id!=='updMask') return;
+  stopUpdFx();
   $('updMask')?.classList.remove('on');
   $('updCard')?.classList.remove('on');
 }
