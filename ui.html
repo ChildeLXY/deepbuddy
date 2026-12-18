@@ -339,10 +339,13 @@
   }
   @media(max-width:1500px){.peek{display:none}}
   .composer-card{
+    position:relative;
     background:var(--card);border:1px solid var(--border);border-radius:16px;
     padding:11px 13px 9px;box-shadow:var(--shadow);
     transition:border-color .15s,box-shadow .15s;
   }
+  /* 录音时允许语音状态条浮在卡片外侧，不挤动输入框 */
+  .composer-card.show-voice{overflow:visible}
   .composer-card:focus-within{
     border-color:color-mix(in srgb,var(--accent) 55%,var(--border));
     box-shadow:var(--shadow),0 0 0 3px var(--accent-soft);
@@ -382,86 +385,6 @@
     background:#26262a;color:#b9b9c0;cursor:pointer;font-variant-numeric:tabular-nums}
   .ctx-pop .cp-opt:hover{background:#343438;color:#fff}
   .ctx-pop .cp-opt.on{color:#34d399;border-color:rgba(52,211,153,.45);background:rgba(52,211,153,.09)}
-  /* 思考强度（Codex 风格：大标题 + 粗轨道 + 持续模式星轨） */
-  .think-pill{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;border-radius:9px;padding:5px 8px;
-    font-size:11.5px;color:var(--text2);background:var(--card2);cursor:pointer;white-space:nowrap;
-    transition:background .13s,color .13s}
-  .think-pill:hover{background:var(--accent-soft);color:var(--text)}
-  .think-pill .tp-dot{width:7px;height:7px;border-radius:50%;flex:0 0 7px;
-    background:linear-gradient(135deg,#60a5fa,#8b5cf6)}
-  .think-pill.max{color:#c4a7ff}
-  .think-pill.max .tp-dot{background:linear-gradient(135deg,#7c4de0,#b794f6);box-shadow:0 0 6px rgba(160,120,255,.45)}
-  .think-pill.max #thinkBtnText{color:#c4a7ff;font-weight:600}
-  .think-pop{width:316px;padding:14px 16px 16px;overflow:hidden;border-radius:18px}
-  .think-head{display:grid;grid-template-columns:32px 1fr 32px;align-items:center;gap:4px}
-  .think-ico{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:transparent;
-    color:#9a9ba3;cursor:default;transition:background .14s,color .14s}
-  .think-ico svg{width:19px;height:19px}
-  .think-ico#thinkAuto{cursor:pointer}
-  .think-ico#thinkAuto:hover{background:rgba(255,255,255,.07);color:#e4e4ea}
-  .think-ico#thinkAuto.dim{opacity:.38;cursor:pointer}
-  .think-ico#thinkAuto.dim:hover{opacity:.8}
-  .think-level{text-align:center;font-size:22px;font-weight:750;letter-spacing:.01em;line-height:1.25;
-    color:#3b93ff;transition:color .15s}
-  .think-pop.max .think-level{color:#b794f6}
-  .think-model{display:flex;align-items:center;justify-content:center;gap:4px;width:100%;margin-top:3px;
-    font-size:13px;color:#a5a5ad;line-height:1.4;background:transparent;border:0;padding:2px 0;cursor:pointer;
-    text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .think-model span{overflow:hidden;text-overflow:ellipsis;max-width:250px}
-  .think-model svg{width:12px;height:12px;flex:0 0 12px;opacity:.75}
-  .think-model:hover{color:#d8d8df}
-  .think-pop.max .think-model{color:#9c9ca5;cursor:default}
-  .think-pop.max .think-model svg{display:none}
-  .think-slider-row{display:flex;align-items:center;gap:11px;margin-top:15px}
-  .think-track-wrap{position:relative;flex:1 1 auto;min-width:0;height:30px;display:flex;align-items:center}
-  .think-pop input[type=range].think-range{position:relative;z-index:2;-webkit-appearance:none;appearance:none;
-    width:100%;height:28px;margin:0;border-radius:99px;outline:none;cursor:grab;accent-color:transparent;
-    background:
-      radial-gradient(circle at 14px 50%, rgba(255,255,255,.45) 0 2.4px, transparent 2.9px),
-      radial-gradient(circle at calc(14px + (100% - 28px) * .3333) 50%, rgba(255,255,255,.45) 0 2.4px, transparent 2.9px),
-      radial-gradient(circle at calc(14px + (100% - 28px) * .6666) 50%, rgba(255,255,255,.45) 0 2.4px, transparent 2.9px),
-      radial-gradient(circle at calc(100% - 14px) 50%, rgba(255,255,255,.45) 0 2.4px, transparent 2.9px),
-      linear-gradient(90deg,#2f7df6 0%,#3a9bff var(--p,100%),#2b2b31 var(--p,100%),#2b2b31 100%);
-    box-shadow:inset 0 0 0 1px rgba(255,255,255,.05);transition:background .15s}
-  .think-pop input[type=range].think-range:active{cursor:grabbing}
-  .think-pop input[type=range].think-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;
-    width:26px;height:26px;border-radius:50%;border:0;background:#fff;
-    box-shadow:0 2px 8px rgba(0,0,0,.38),0 0 0 1px rgba(0,0,0,.06);transition:transform .15s}
-  .think-pop input[type=range].think-range::-webkit-slider-thumb:hover{transform:scale(1.06)}
-  .think-stars{display:none;position:absolute;inset:0;z-index:3;border-radius:99px;pointer-events:none;overflow:hidden}
-  .think-stars i{position:absolute;top:var(--y,50%);left:-8%;width:var(--s,3px);height:var(--s,3px);border-radius:50%;
-    background:#fff;opacity:0;box-shadow:0 0 5px rgba(255,255,255,.75),0 0 2px rgba(255,255,255,.9);
-    animation:thinkStarFlow var(--d,6s) linear infinite;animation-delay:var(--dl,0s);will-change:left,opacity,transform}
-  .think-inf{flex:0 0 40px;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;cursor:pointer;
-    background:#26262b;border:1px solid rgba(255,255,255,.11);color:#d4d4db;font-size:25px;line-height:1;
-    padding-bottom:5px;transition:all .15s;font-family:"Segoe UI Symbol","Segoe UI",sans-serif}
-  .think-inf:hover{border-color:rgba(255,255,255,.22);background:#2f2f35;color:#fff}
-  .think-inf.on{background:#2a2438;border-color:rgba(183,148,246,.55);color:#c4a7ff;
-    box-shadow:0 0 0 3px rgba(139,92,246,.12)}
-  .think-pop.max input[type=range].think-range{
-    background:linear-gradient(90deg,#34145f 0%,#4b218c 28%,#6a36c4 58%,#8b54e8 82%,#a878f6 100%);
-    background-size:180% 100%;background-position:0% 50%;
-    animation:thinkGradFlow 5.2s ease-in-out infinite alternate;
-    will-change:background-position;
-    box-shadow:inset 0 0 0 1px rgba(255,255,255,.08),0 0 14px rgba(123,63,220,.16)}
-  .think-pop.max input[type=range].think-range::-webkit-slider-thumb{
-    background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.4),0 0 0 3px rgba(183,148,246,.22)}
-  .think-pop.max .think-stars{display:block}
-  .think-pop.max{border-color:rgba(183,148,246,.22);
-    box-shadow:0 16px 44px rgba(0,0,0,.5),0 0 0 1px rgba(139,92,246,.12)}
-  @keyframes thinkGradFlow{0%{background-position:0% 50%}100%{background-position:100% 50%}}
-  @keyframes thinkStarFlow{
-    0%{left:-8%;opacity:0;transform:translateY(0) scale(.55)}
-    12%{opacity:var(--o,.85)}
-    35%{transform:translateY(-2px) scale(1)}
-    70%{transform:translateY(2px) scale(.95)}
-    88%{opacity:var(--o,.85)}
-    100%{left:106%;opacity:0;transform:translateY(0) scale(1)}
-  }
-  @media (prefers-reduced-motion: reduce){
-    .think-pop.max *{animation:none!important}
-    .think-pop.max .think-stars{display:none}
-  }
   /* ===== 空闲页背景 ===== */
   .chat-bg{position:absolute;inset:0;z-index:0;pointer-events:none;background-size:cover;background-position:center;
     background-repeat:no-repeat;opacity:0;transform:scale(1.035);transition:opacity .38s ease,filter .22s ease;
@@ -577,6 +500,18 @@
   .ctx-ring.warn span{color:var(--warn)}
   .ctx-ring.full .ctx-fg{stroke:var(--err)}
   .ctx-ring.full span{color:var(--err)}
+  /* 缓存命中圈：本任务模型输入 token 中命中服务端缓存的比例 */
+  .cache-ring{position:relative;width:34px;height:34px;flex:0 0 34px;display:grid;place-items:center;
+    border-radius:50%;padding:0;background:transparent;border:0;transition:background .13s;cursor:default}
+  .cache-ring:hover{background:var(--accent-soft)}
+  .cache-ring svg{position:absolute;inset:0;width:34px;height:34px;transform:rotate(-90deg);pointer-events:none}
+  .cache-bg{fill:none;stroke:var(--border);stroke-width:2.4}
+  .cache-fg{fill:none;stroke:#2bbf9a;stroke-width:2.8;stroke-linecap:round;
+    transition:stroke-dashoffset .35s ease,stroke .2s}
+  .cache-ring span{position:relative;z-index:1;font-size:8.5px;font-weight:650;color:var(--muted);
+    font-variant-numeric:tabular-nums}
+  .cache-ring.hit .cache-fg{stroke:#3ddc97}
+  .cache-ring.hit span{color:#3ddc97}
   .box{
     display:flex;gap:10px;align-items:flex-end;padding:10px 10px 10px 14px;
     background:var(--card);border:1px solid var(--border);border-radius:16px;
@@ -610,6 +545,26 @@
   }
   .icon-btn:hover{color:var(--accent);border-color:var(--accent)}
   .icon-btn svg{width:16px;height:16px}
+  /* 语音输入：麦克风按钮 + 录音状态条 */
+  .mic-btn{position:relative}
+  .mic-btn.recording{background:rgba(255,77,94,.14);border-color:rgba(255,77,94,.65);color:#ff6b7a;box-shadow:0 0 0 3px rgba(255,77,94,.12)}
+  .mic-btn.recording:hover{color:#ff8a94;border-color:#ff6b7a}
+  .mic-btn.recording svg{animation:micPulse 1s ease-in-out infinite}
+  .mic-btn.busy{color:var(--accent);border-color:var(--accent);cursor:wait;opacity:.75}
+  .mic-btn.busy svg{animation:micSpin 1s linear infinite}
+  .voice-bar{position:absolute;left:12px;right:12px;bottom:calc(100% + 9px);z-index:5;
+    display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:12px;
+    background:rgba(255,244,245,.92);border:1px solid rgba(255,77,94,.3);color:#e5485b;
+    box-shadow:0 8px 24px rgba(20,20,18,.12);backdrop-filter:blur(12px);font-size:11.5px;line-height:1.2}
+  .voice-bar[hidden]{display:none}
+  .voice-bar .vb-dot{width:7px;height:7px;border-radius:50%;background:#ff5b6e;box-shadow:0 0 0 4px rgba(255,91,110,.14);
+    animation:pulse 1.2s ease-in-out infinite;flex:0 0 auto}
+  .voice-bar .vb-time{font:600 11px var(--mono);color:var(--text);font-variant-numeric:tabular-nums}
+  .voice-bar .vb-hint{margin-left:auto;color:var(--faint);font-size:10.5px;white-space:nowrap}
+  .voice-bar.busy{background:var(--card);color:var(--text2)}
+  .voice-bar.busy .vb-dot{background:var(--accent);animation:pulse 1s ease-in-out infinite}
+  @keyframes micPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}
+  @keyframes micSpin{to{transform:rotate(360deg)}}
   #atts{display:none;flex-wrap:wrap;gap:8px;padding:0 4px 8px;position:relative;z-index:1}
   #atts.on{display:flex}
   .att{
@@ -1376,7 +1331,7 @@
 </style>
 <style id="liquid-glass">
 /* ==========================================================================
-   DeepBuddy V1.3.2 · Liquid Glass 液态玻璃皮肤
+   DeepBuddy 1.4.0 · Liquid Glass 液态玻璃皮肤
    半透明磨砂 + 环境光折射 + 高光描边；所有面板/输入区/蜂群/图谱/弹层统一材质。
    ========================================================================== */
 :root{
@@ -2072,7 +2027,89 @@ html[data-buddy="burst"] .swarm-card,html[data-buddy="burst"] .graph-modal{borde
   html[data-buddy="burst"] .bot-modal{border-color:rgba(56,240,255,.35);
     box-shadow:0 0 0 1px rgba(56,240,255,.16),0 24px 80px rgba(0,0,0,.55)}
 </style>
-</head>
+<style>
+.composer-foot{container-type:inline-size;gap:5px}
+.effort-group{display:flex;align-items:center;min-width:0;border-radius:40px;background:rgba(140,140,145,.19);overflow:hidden;color:var(--text)}
+.effort-group button{display:flex;align-items:center;gap:4px;background:transparent;color:inherit;border:0;height:28px;padding:0 2px 0 9px;font-family:inherit;cursor:pointer;min-width:0}
+.effort-group button:hover,.effort-group button:focus-visible{background:#8882}
+#modelBtnName,#thinkModelName{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:195px;font-size:12px;font-weight:600}
+#thinkBtn{flex:none;padding:0 10px 0 2px;font-size:12px;font-weight:600}
+#thinkBtn.max,#thinkPop.max .think-level,#thinkPop.max .think-ico:first-child{color:#a672ff}
+html[data-theme=light] #thinkBtn.max{color:#7336d9}
+#ctxRing,#cacheRing{width:26px;height:28px;flex-basis:26px}
+#ctxRing svg,#cacheRing svg{width:16px;height:16px;inset:6px 5px}
+#ctxRing span{display:none}
+#cacheRing{width:34px;flex-basis:34px}
+#cacheRing svg{display:none}
+#cacheRing span{font-size:11px}
+#cacheRing.hit span{color:var(--accent)}
+#ctxPop .cp-big{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
+#cpNums{font-variant-numeric:tabular-nums}
+#ctxRing .ctx-bg,#cacheRing .cache-bg{stroke:#92929855;stroke-width:5}
+#ctxRing:not(.warn):not(.full) .ctx-fg{stroke:currentColor;stroke-width:5}
+#ctxPop,#thinkPop{max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);border-radius:18px!important}
+#thinkPop{width:256px;color:#f5f5f5!important;box-sizing:border-box;padding:10px 12px 11px;background:linear-gradient(#292929,#303030)!important;border:1px solid #ffffff0b!important;box-shadow:0 6px 22px #0002!important;overflow:hidden}
+#thinkPop[hidden],#ctxPop[hidden]{display:none!important}
+.think-head{display:grid;grid-template-columns:20px 1fr 20px;align-items:center;text-align:center;height:20px}
+.think-level{font-size:14px;font-weight:600;transition:color .2s}
+.think-ico,.think-model{display:flex;align-items:center;justify-content:center;background:none;border:0;padding:0;color:inherit;cursor:pointer}
+.think-ico{opacity:.75;width:20px;height:20px}
+.think-ico svg{width:18px;height:18px}
+.think-ico:first-child svg{fill:currentColor;stroke-width:2.3}
+.think-ico:first-child,.think-ico:hover{opacity:1}
+#thinkAuto:hover svg{transform:rotate(-45deg)}
+#thinkAuto svg{transition:transform .22s}
+.think-model{height:18px;width:100%;opacity:.72}
+.think-model:hover{opacity:1}
+.think-model svg{width:10px;height:10px}
+#thinkHint{text-align:center;opacity:.6;font-size:12px;font-weight:600;margin:9px 0 10px;line-height:17px}
+.think-track-wrap{position:relative;height:28px}
+.think-track-wrap:before,.think-stars{content:'';position:absolute;inset:2px 0;border-radius:24px;overflow:hidden;background:linear-gradient(90deg,#578cff,#9b64ff var(--fill),#8884 var(--fill))}
+.think-stars{display:none;pointer-events:none;background:radial-gradient(ellipse 55% 140% at 36% 0%,#ffffff80,transparent),linear-gradient(110deg,#2967fc,#9894ff 30%,#9851ff 57%,#432ac3 91%)}
+.max .think-stars{display:block}
+.think-stars i{position:absolute;top:var(--y);width:min(3px,var(--s));height:min(3px,var(--s));border-radius:100%;background:white;box-shadow:0 0 5px #fffd;animation:starDrift var(--d) linear var(--dl) infinite}
+@keyframes starDrift{0%{transform:translate(-4px,0);opacity:0}20%,80%{opacity:var(--o)}50%{transform:translate(115px,-2px);opacity:.35}100%{transform:translate(234px,0);opacity:0}}
+#thinkRange{appearance:none;position:relative;display:block;width:100%;height:28px;background:transparent!important;border:none;padding:0;margin:0;cursor:pointer;border-radius:24px}
+#thinkRange::-webkit-slider-thumb{appearance:none;width:28px;height:28px;border-radius:50%;background:white;box-shadow:0 1px 5px #0003;transition:transform .16s}
+#thinkRange:active::-webkit-slider-thumb{transform:scale(.91)}
+@container(max-width:540px){.cfoot-note{display:none}}
+@media(prefers-reduced-motion:reduce){#thinkPop,#thinkPop *{animation:none!important;transition:none!important}.think-stars i{display:none}}
+</style>
+<style>
+.dag{border:1px solid var(--border);border-radius:14px;overflow:hidden;margin:8px 0 12px;background:var(--card)}
+.dag header,.dag-info{display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:11px;color:var(--muted)}
+.dag header{padding:9px 10px;flex-wrap:wrap}
+.dag header strong{color:var(--text);font-size:12px}
+.dag header span,.swarm-card .sh-cnt,.dag-info span,.dag summary,.dag-node small{color:var(--text)!important;opacity:.8}
+.dag-node small{font-variant-numeric:tabular-nums}
+.dag-info button:disabled{opacity:.55}
+.dag-node[data-state=blocked]{border-style:dashed}
+.dag-node[data-state=cancelled]{opacity:.65}
+.dag-node[data-state=running]{box-shadow:0 0 12px #9278ff28}
+.dag-scroll{background:radial-gradient(circle,#94949c29 1px,transparent 1px) 0 0/14px 14px;overflow:auto;padding:8px 12px;max-height:230px}
+.dag-map{position:relative;margin:auto}
+.dag-map path{stroke:#98989e80;stroke-width:1.6;fill:none}
+.dag-map [data-state=success]{--ink:#21ac84}
+.dag-map [data-state=running]{--ink:#9583fc}\n.dag-map path[data-state=running]{stroke:#9583fc!important}
+.dag-map [data-state=failed],.dag-map [data-state=conflict],.dag-map [data-state=timeout]{--ink:#ef746a}
+.dag-map path[data-state=running]{stroke:var(--accent);stroke-dasharray:4 4;animation:dagFlow .75s linear infinite}
+.dag-map path[data-state=success]{stroke:var(--ink)}
+@keyframes dagFlow{to{stroke-dashoffset:-16}}
+@media(prefers-reduced-motion:reduce){.dag-map path[data-state=running]{animation:none}}
+.dag-node{position:absolute;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;width:116px;height:42px;padding:0 9px;gap:1px;background:var(--card2);color:var(--text);border:1px solid var(--ink,var(--border));border-radius:11px;cursor:pointer}
+.dag-node:hover{background:var(--card);border-color:var(--accent)}
+.dag-node b,.dag-info span{max-width:100%;white-space:nowrap;font-size:11px;text-overflow:ellipsis;overflow:hidden}
+.dag-node b:before{content:'';display:inline-block;border-radius:50%;width:6px;height:6px;background:var(--ink,var(--muted));margin-right:6px;vertical-align:2px}
+.dag-node small{font-size:10px;color:var(--muted);padding-left:12px}
+.dag-info{margin:5px 0 0}
+.dag-info button{cursor:pointer;border-radius:8px;color:var(--text);background:var(--card);border:1px solid var(--border);padding:2px 7px;font-size:11px;flex:none}
+.dag-info button[hidden]{display:none!important}
+.dag details{border-top:1px solid var(--border2);padding:7px 10px;font-size:11px;color:var(--muted)}
+.dag summary{cursor:pointer}
+.dag-log{overflow:auto;max-height:180px}
+.dag-log div{padding:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
+.dag-log b{display:block;color:var(--text)}
+</style></head>
 <body>
 <div class="app">
 
@@ -2102,6 +2139,11 @@ html[data-buddy="burst"] .swarm-card,html[data-buddy="burst"] .graph-modal{borde
       <button class="nav-item" id="navLibrary" onclick="openLibrary()" title="查看任务产物与工作区文件">
         <span class="ni"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3.2h4.2l1.2 1.4H14v8.2H2z"/><path d="M2 4.6h12"/></svg></span>
         <span>资料库</span>
+      </button>
+      <button class="nav-item" id="navRuntime" onclick="openRuntimeCenter()" title="Runtime 2.0 任务中心：运行记录、事件回放、产物库与预算成本">
+        <span class="ni"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="3" width="11.6" height="10" rx="1.8"/><path d="M4.6 6h6.8M4.6 8.5h4.2"/><circle cx="11.6" cy="11.1" r="1.1" fill="currentColor" stroke="none"/></svg></span>
+        <span>任务中心</span>
+        <span class="nav-badge" id="rtNavBadge" style="display:none">R2</span>
       </button>
       <button class="nav-item" id="navMore" onclick="toggleMoreMenu(event)" title="模型、主题、目录与工具说明">
         <span class="ni"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="3.2" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12.8" cy="8" r="1.1"/></svg></span>
@@ -2178,7 +2220,7 @@ html[data-buddy="burst"] .swarm-card,html[data-buddy="burst"] .graph-modal{borde
       </div>
       <button class="app-ver" id="appVer" type="button" onclick="onVersionClick()" title="检查更新">
         <span class="av-dot" id="avDot"></span>
-        <span id="avText">v1.3.2</span>
+        <span id="avText">v1.4.0</span>
         <span class="av-refresh">↻</span>
       </button>
     </div>
@@ -2217,10 +2259,19 @@ html[data-buddy="burst"] .swarm-card,html[data-buddy="burst"] .graph-modal{borde
           <button data-mode="ask" onclick="setMode('ask')" title="只问不碰：只读文件、查资料，不写不改不执行"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.2" width="10" height="7.8" rx="2"/><path d="M5.6 11v2.2l2.8-2.2M6 6.2h4M6 8.2h2.4"/></svg><span>只问不碰</span></button>
           <button data-mode="long" onclick="setMode('long')" title="长任务 / 无人值守：默认 8 小时预算，放宽步数并持续落盘检查点；适合构建、批量处理、整夜跑"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.2"/><path d="M8 5v3.2l2.2 1.3"/></svg><span>长任务</span></button>
         </div>
+        <div id="voiceBar" class="voice-bar" hidden>
+          <span class="vb-dot"></span>
+          <b id="voiceBarText">正在聆听…</b>
+          <span class="vb-time" id="voiceBarTime">0:00</span>
+          <span class="vb-hint" id="voiceBarHint">再次点击麦克风结束 · Esc 取消</span>
+        </div>
         <div id="atts"></div>
         <div class="composer-input">
           <button class="icon-btn" id="btnAttach" onclick="pickAttach()" title="添加附件（图片 / 文件，也可以直接拖进窗口或 Ctrl+V 粘贴）">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 7.2 8.1 12.6a3.2 3.2 0 0 1-4.5-4.5l5.4-5.4a2.1 2.1 0 1 1 3 3L6.6 11a1 1 0 1 1-1.4-1.4l4.8-4.8"/></svg>
+          </button>
+          <button class="icon-btn mic-btn" id="btnMic" type="button" onclick="toggleVoice()" aria-label="语音输入" title="语音输入（点击开始录音，再点结束并转成文字）">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.2" width="4" height="7.2" rx="2"/><path d="M3.6 7.4a4.4 4.4 0 0 0 8.8 0M8 11.8v2.2M5.6 14h4.8"/></svg>
           </button>
           <textarea id="input" rows="1" placeholder="今天想让我帮你做什么？比如：把 D:\资料 里的文档按修改时间重命名"></textarea>
         </div>
@@ -2228,12 +2279,12 @@ html[data-buddy="burst"] .swarm-card,html[data-buddy="burst"] .graph-modal{borde
           <span class="cfoot-note"><i class="dot ok"></i> 本地执行 · 文件不出网</span>
           <span class="grow"></span>
           <select id="model" title="当前模型"></select>
-          <button class="model-pill" id="modelBtn" type="button" onclick="toggleWbPick(event)" title="选择模型">
-            <span id="modelBtnName">模型</span>
-            <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>
-          </button>
-          <button class="think-pill" id="thinkBtn" type="button" onclick="toggleThinkPop(event)" title="调整思考强度（拉满触发彩虹思考）">
-            <span class="tp-dot"></span><span id="thinkBtnText">思考 · 极限</span>
+          <button class="cache-ring" id="cacheRing" type="button" title="本任务缓存命中率">
+            <svg viewBox="0 0 36 36" aria-hidden="true">
+              <circle class="cache-bg" cx="18" cy="18" r="15" pathLength="100"/>
+              <circle class="cache-fg" id="cacheArc" cx="18" cy="18" r="15" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
+            </svg>
+            <span id="cachePct">0%</span>
           </button>
           <button class="ctx-ring" id="ctxRing" type="button" onclick="openCtxPop(event)" title="上下文用量与实时检测">
             <svg viewBox="0 0 36 36" aria-hidden="true">
@@ -2242,6 +2293,10 @@ html[data-buddy="burst"] .swarm-card,html[data-buddy="burst"] .graph-modal{borde
             </svg>
             <span id="ctxPct">0%</span>
           </button>
+          <div class="effort-group">
+            <button id="modelBtn" type="button" onclick="toggleWbPick(event)" title="选择模型"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" style="flex:none"><path d="M9 1 2 9h5l-1 6 8-9H9l1-5Z" stroke="currentColor" stroke-linejoin="round"/></svg><span id="modelBtnName">模型</span></button>
+            <button id="thinkBtn" type="button" onclick="toggleThinkPop(event)" title="调整思考强度" aria-controls="thinkPop"><span id="thinkBtnText">自动</span></button>
+          </div>
           <button class="send" id="btnSend" onclick="send()" title="发送">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2L7.2 8.8M14 2l-4.1 12-2.7-5.2L2 6.1z"/></svg>
           </button>
@@ -2329,6 +2384,7 @@ html[data-buddy="burst"] .swarm-card,html[data-buddy="burst"] .graph-modal{borde
         <div class="mm-row">
           <label>模型文件</label>
           <select id="mmGguf" onchange="mmPickGguf()"></select>
+          <button type="button" class="btn" onclick="mmBrowseGguf()">浏览…</button>
         </div>
         <div class="mm-row">
           <label>视觉投影</label>
@@ -2430,7 +2486,7 @@ html[data-buddy="burst"] .swarm-card,html[data-buddy="burst"] .graph-modal{borde
       <div class="upd-vers">
         <span class="upd-old" id="updOld">v1.16</span>
         <span class="upd-arrow" id="updArrow">→</span>
-        <span class="upd-new" id="updNew">v1.3.2</span>
+        <span class="upd-new" id="updNew">v1.4.0</span>
       </div>
       <div class="upd-name" id="updName"></div>
     </div>
@@ -2477,7 +2533,7 @@ html[data-buddy="burst"] .swarm-card,html[data-buddy="burst"] .graph-modal{borde
     <span>图片交给模型看 · 文本读进上下文 · 其它文件给它路径自己处理</span></div></div>
   <div class="wb-pick" id="wbPick" hidden></div>
   <div class="ctx-pop" id="ctxPop" hidden>
-    <div class="cp-h"><b>上下文</b><span class="x" onclick="closeCtxPop(event)">&times;</span></div>
+    <div class="cp-h"><b>上下文窗口</b><span class="x" onclick="closeCtxPop(event)">&times;</span></div>
     <div class="cp-big"><b id="cpPct">0%</b><span id="cpNums"></span></div>
     <div class="cp-bar" id="cpBar"></div>
     <div class="cp-probe" id="cpProbeRow"><span id="cpDetect">打开后实时检测模型上下文…</span><button type="button" id="cpRedetect" onclick="redetectCtx(event)">重新检测</button></div>
@@ -2488,17 +2544,16 @@ html[data-buddy="burst"] .swarm-card,html[data-buddy="burst"] .graph-modal{borde
   </div>
   <div class="ctx-pop think-pop" id="thinkPop" hidden>
     <div class="think-head">
-      <span class="think-ico" title="思考强度"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2.5 4.8 11h4.4l-.9 6.5 6.9-9h-4.6z"/></svg></span>
+      <button class="think-ico" type="button" onclick="thinkInfinity(event)" title="切换高与 Ultra"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2.5 4.8 11h4.4l-.9 6.5 6.9-9h-4.6z"/></svg></button>
       <div class="think-level" id="thinkCur">思考强度</div>
       <button class="think-ico" id="thinkAuto" type="button" onclick="thinkReset()" title="恢复自动"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.5A6 6 0 1 1 4 12"/><path d="M4.5 3.5v4h4"/></svg></button>
     </div>
     <button class="think-model" id="thinkModel" type="button" onclick="thinkOpenModel(event)"><span id="thinkModelName">当前模型</span><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></button>
-    <div class="think-slider-row">
+    <div id="thinkHint"></div><div class="think-slider-row">
       <div class="think-track-wrap">
         <div class="think-stars" aria-hidden="true"><i style="--y:28%;--s:3px;--d:5.2s;--dl:-0.4s;--o:.95"></i><i style="--y:62%;--s:2px;--d:6.4s;--dl:-2.1s;--o:.7"></i><i style="--y:40%;--s:4px;--d:7s;--dl:-3.7s;--o:.85"></i><i style="--y:72%;--s:2.5px;--d:4.8s;--dl:-1.2s;--o:.65"></i><i style="--y:24%;--s:2px;--d:5.8s;--dl:-3s;--o:.8"></i><i style="--y:54%;--s:5px;--d:7.6s;--dl:-5.1s;--o:.8"></i><i style="--y:34%;--s:2.5px;--d:4.4s;--dl:-0.8s;--o:.75"></i><i style="--y:68%;--s:3.5px;--d:6.1s;--dl:-4.2s;--o:.9"></i><i style="--y:46%;--s:2px;--d:5.5s;--dl:-2.7s;--o:.65"></i><i style="--y:76%;--s:2px;--d:4.6s;--dl:-3.5s;--o:.6"></i><i style="--y:30%;--s:4.5px;--d:7.2s;--dl:-6s;--o:.75"></i><i style="--y:58%;--s:2px;--d:5s;--dl:-1.8s;--o:.7"></i><i style="--y:38%;--s:3px;--d:6.7s;--dl:-0.2s;--o:.85"></i><i style="--y:64%;--s:3px;--d:5.6s;--dl:-4.8s;--o:.75"></i><i style="--y:48%;--s:2.5px;--d:4.9s;--dl:-2.3s;--o:.8"></i><i style="--y:22%;--s:2px;--d:6s;--dl:-3.9s;--o:.65"></i></div>
-        <input type="range" class="think-range" id="thinkRange" min="0" max="3" step="1" value="3" oninput="thinkSlide(this.value)" onchange="thinkCommit(this.value)">
+        <input type="range" class="think-range" id="thinkRange" aria-label="思考强度" min="0" max="3" step="1" value="3" oninput="thinkSlide(this.value)" onchange="thinkCommit(this.value)">
       </div>
-      <button class="think-inf" id="thinkInf" type="button" onclick="thinkInfinity(event)" title="思考强度">∞</button>
     </div>
   </div>
   <div class="ctx-pop bg-pop" id="bgPop" hidden>
@@ -2889,7 +2944,7 @@ function renderCtxProbe(p){
 function renderCtxPop(c){
   const win=+c.window||0, parts=c.parts||{};
   $('cpPct').textContent=cpPctText(c.pct);
-  $('cpNums').textContent='已使用 '+fmtTok(c.used||0)+'/'+fmtTok(win);
+  $('cpNums').textContent=fmtTok(c.used||0)+' / '+fmtTok(win)+' tokens · 剩余 '+fmtTok(Math.max(0,win-(c.used||0)));
   const bar=$('cpBar'); bar.innerHTML='';
   CP_ROWS.forEach(function(r){ const v=+parts[r[0]]||0; if(!v||!win) return; const i=document.createElement('i'); i.style.width=(v/win*100)+'%'; i.style.background=r[2]; bar.appendChild(i); });
   const list=$('cpList'); list.innerHTML='';
@@ -2911,6 +2966,8 @@ function renderCtxPop(c){
 async function openCtxPop(ev){
   if(ev) ev.stopPropagation();
   const pop=$('ctxPop'), ring=$('ctxRing'); if(!pop||!ring) return;
+  if(!pop.hidden){closeCtxPop(ev);return;}
+  $('wbPick').hidden=true;
   const p0=$('ctxPop'); const tp=$('thinkPop'); if(tp) tp.hidden=true;
   p0.hidden=false;
   const r0=ring.getBoundingClientRect(), w0=p0.offsetWidth, h0=p0.offsetHeight;
@@ -2919,8 +2976,8 @@ async function openCtxPop(ev){
   const loading=$('cpDetect'); if(loading) loading.textContent='实时检测中…';
   const prow=$('cpProbeRow'); if(prow) prow.classList.remove('ok');
   try{
-    const c=await window.pywebview.api.context_info($('model').value, true);
-    if(c&&c.ok){ renderCtxPop(c); const r=ring.getBoundingClientRect(), w=pop.offsetWidth, h=pop.offsetHeight;
+    const c=await window.pywebview.api.context_info($('model').value, true, taskId||lastTaskId||'');
+    if(c&&c.ok){ updateCtxRing({used:c.used,pct:c.pct,window:c.window,budget:c.budget}); renderCtxPop(c); const r=ring.getBoundingClientRect(), w=pop.offsetWidth, h=pop.offsetHeight;
       pop.style.left=Math.max(12,Math.min(r.left-16, innerWidth-w-12))+'px';
       pop.style.top=Math.max(12, r.top-h-10)+'px'; }
   }catch(e){ const t=$('cpDetect'); if(t) t.textContent='实时检测失败（后端未响应）'; }
@@ -2951,8 +3008,8 @@ function redetectCtx(ev){
   const t=$('cpDetect'), row=$('cpProbeRow');
   if(row) row.classList.remove('ok');
   if(t) t.textContent='正在重新检测当前模型上下文…';
-  window.pywebview.api.context_info(model,true).then(function(c){
-    if(c&&c.ok){ renderCtxPop(c); }
+  window.pywebview.api.context_info(model,true,taskId||lastTaskId||'').then(function(c){
+    if(c&&c.ok){ updateCtxRing({used:c.used,pct:c.pct,window:c.window,budget:c.budget}); renderCtxPop(c); }
   }).catch(function(e){ if(t) t.textContent='检测失败：'+e; });
 }
 function ctxPick(n){
@@ -2965,7 +3022,7 @@ const THINK_LEVELS=[
   {v:'disabled', l:'关闭'},
   {v:'low',      l:'低'},
   {v:'high',     l:'高'},
-  {v:'max',      l:'思考强度'}
+  {v:'max',      l:'Ultra'}
 ];
 let _thinkLevel='', _thinkAuto=true;
 function thinkIdx(v){ const i=THINK_LEVELS.findIndex(x=>x.v===v); return i<0?3:i; }
@@ -2980,12 +3037,14 @@ function thinkPaint(idx, auto){
   if(range){ range.value=String(idx); range.style.setProperty('--p', Math.round(idx/3*100)+'%'); }
   if(pop){ pop.classList.toggle('max',max); pop.dataset.level=String(idx); }
   if(btn) btn.classList.toggle('max',max);
-  const txt=$('thinkBtnText'); if(txt) txt.textContent=max?'思考强度':'思考 · '+meta.l;
-  const cur=$('thinkCur'); if(cur) cur.textContent=max?'思考强度':meta.l;
-  const mbtn=$('thinkModel'), mname=$('thinkModelName');
-  if(mname) mname.textContent=max?'将更快消耗额度':thinkModelText();
-  if(mbtn) mbtn.title=max?'':'切换模型';
-  const inf=$('thinkInf'); if(inf){ inf.classList.toggle('on',max); inf.title=max?'关闭思考强度':'思考强度'; }
+  const label=auto?'自动':meta.l;
+  $('thinkBtnText').textContent=label;
+  $('thinkCur').textContent=label;
+  $('thinkModelName').textContent=thinkModelText();
+  $('thinkModel').title='切换模型';
+  $('thinkHint').textContent=auto?'由模型自动调整思考强度':['优先响应速度','适合日常问答','适合复杂任务','使用额度消耗更快'][idx];
+  range.setAttribute('aria-valuetext',label);
+  range.parentElement.style.setProperty('--fill',idx*100/3+'%');
   const autoBtn=$('thinkAuto');
   if(autoBtn){ autoBtn.classList.toggle('dim',auto); autoBtn.title=auto?'当前为自动策略（点击恢复自动）':'恢复自动'; }
 }
@@ -2997,17 +3056,22 @@ function thinkRender(level, auto){
 }
 function thinkSlide(v){
   const idx=Math.max(0,Math.min(3,+v||0));
-  thinkPaint(idx, _thinkAuto && !_thinkLevel && idx===3);
+  thinkPaint(idx,false);
 }
-async function thinkCommit(v){
-  const idx=Math.max(0,Math.min(3,+v||0));
-  const meta=THINK_LEVELS[idx];
-  try{
-    const r=await window.pywebview.api.set_reasoning_pref(meta.v);
-    if(!r||!r.ok){ toast((r&&r.error)||'保存思考强度失败',3600); return; }
-    _thinkLevel=meta.v; _thinkAuto=false; thinkPaint(idx,false);
-    toast(idx===3?'思考强度已拉满 · 将更快消耗额度':'思考强度：'+meta.l,2200);
-  }catch(e){ toast('保存思考强度失败：'+e,3600); }
+let thinkWrites=Promise.resolve(), thinkVersion=0;
+function thinkCommit(v){
+  const level=v===null?'':THINK_LEVELS[Number(v)].v;
+  const version=++thinkVersion;
+  thinkPaint(level?thinkIdx(level):3,!level);
+  thinkWrites=thinkWrites.then(async()=>{
+    try{
+      const r=await window.pywebview.api.set_reasoning_pref(level);
+      if(!r||!r.ok) throw Error(r?.error||'写入失败');
+      _thinkLevel=level; _thinkAuto=!level;
+    }catch(e){toast('保存思考强度失败：'+e,3600);}
+    if(version===thinkVersion) thinkRender(_thinkLevel,_thinkAuto);
+  });
+  return thinkWrites;
 }
 function thinkPick(i){
   const idx=Math.max(0,Math.min(3,+i||0));
@@ -3021,17 +3085,12 @@ function thinkInfinity(ev){
 }
 function thinkOpenModel(ev){
   if(ev&&ev.stopPropagation) ev.stopPropagation();
-  const r=$('thinkRange'); if(r&&(+r.value||0)===3) return;
   closeThinkPop(); openWbPick();
 }
-async function thinkReset(){
-  try{
-    const r=await window.pywebview.api.set_reasoning_pref('');
-    if(!r||!r.ok){ toast((r&&r.error)||'恢复自动失败',3600); return; }
-    _thinkLevel=''; _thinkAuto=true; thinkPaint(3,true);
-    toast('已恢复自动思考策略',2200);
-  }catch(e){ toast('恢复自动失败：'+e,3600); }
-}
+function thinkReset(){return thinkCommit(null);}
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!$('thinkPop').hidden){closeThinkPop();$('thinkBtn').focus();}
+});
 async function loadThinkPref(){
   try{
     const r=await window.pywebview.api.reasoning_pref();
@@ -3046,11 +3105,17 @@ function openThinkPop(){
   const cur=_thinkLevel?thinkIdx(_thinkLevel):3;
   thinkPaint(cur, _thinkAuto && !_thinkLevel);
   pop.hidden=false;
+  positionThinkPop();
+}
+function positionThinkPop(){
+  const pop=$('thinkPop'),btn=$('thinkBtn');
+  if(!pop||pop.hidden)return;
   const r=btn.getBoundingClientRect(), w=pop.offsetWidth, h=pop.offsetHeight;
-  pop.style.left=Math.max(12,Math.min(r.left-40,innerWidth-w-12))+'px';
+  pop.style.left=Math.max(12,Math.min(r.right-w+12,innerWidth-w-12))+'px';
   let top=r.top-h-10; if(top<12) top=Math.min(innerHeight-h-12,r.bottom+8);
   pop.style.top=top+'px';
 }
+window.addEventListener('resize',positionThinkPop);
 function closeThinkPop(ev){ if(ev&&ev.stopPropagation) ev.stopPropagation(); const p=$('thinkPop'); if(p) p.hidden=true; }
 function toggleThinkPop(ev){
   if(ev&&ev.stopPropagation) ev.stopPropagation();
@@ -3082,8 +3147,8 @@ function updateCtxRing(o){
   ring.classList.toggle('warn',pct>=75&&pct<95);
   ring.classList.toggle('full',pct>=95);
   const budget=ctxState.budget||0, window=ctxState.window||0, used=ctxState.used||0;
-  ring.title='上下文已用 '+Math.round(pct)+'% · '+fmtTok(used)+' / '+fmtTok(window)+' tok'+
-    (window?('（总窗口 '+fmtTok(window)+' tok）'):'');
+  ring.setAttribute('aria-label','上下文窗口 '+shown.textContent);
+  ring.title='上下文已用 '+Math.round(pct)+'% · '+fmtTok(used)+' / '+fmtTok(window||budget)+' tok';
 }
 function parseCtxStatus(text){
   const m=String(text||'').match(/上下文\s*(\d+)%\s*·\s*([\d,]+)\/([\d,]+)\s*tok/);
@@ -3094,8 +3159,44 @@ function parseCtxStatus(text){
 }
 async function refreshCtxBase(){
   try{
-    const c=await window.pywebview.api.context_info($('model').value);
+    const c=await window.pywebview.api.context_info($('model').value,false,taskId||lastTaskId||'');
     if(c&&c.ok) updateCtxRing({used:c.used||0,pct:c.pct||0,window:c.window,budget:c.budget,model:c.model});
+  }catch(e){}
+  refreshUsageStats();
+}
+
+/* ---------------- 缓存命中圈（本任务 API 输入缓存命中率） ---------------- */
+let usageState={calls:0,prompt_tokens:0,cached_tokens:0,completion_tokens:0,pct:0};
+function updateCacheRing(u){
+  if(!u) return;
+  const prompt=Number(u.prompt_tokens!=null?u.prompt_tokens:(u.prompt!=null?u.prompt:usageState.prompt_tokens))||0;
+  const cached=Number(u.cached_tokens!=null?u.cached_tokens:(u.cached!=null?u.cached:usageState.cached_tokens))||0;
+  const calls=Number(u.calls!=null?u.calls:usageState.calls)||0;
+  const comp=Number(u.completion_tokens!=null?u.completion_tokens:usageState.completion_tokens)||0;
+  let pct=u.cache_hit_pct!=null?Number(u.cache_hit_pct):(prompt>0?cached*100/prompt:0);
+  if(!isFinite(pct)) pct=0;
+  pct=Math.max(0,Math.min(100,pct));
+  usageState={calls:calls,prompt_tokens:prompt,cached_tokens:cached,completion_tokens:comp,pct:pct};
+  const ring=$('cacheRing'); if(!ring) return;
+  const arc=$('cacheArc');
+  if(arc) arc.style.strokeDashoffset=String(100-pct);
+  const shown=$('cachePct');
+  if(shown) shown.textContent = pct<=0 ? '0%' : (pct>=10 ? Math.round(pct)+'%' : pct.toFixed(1)+'%');
+  ring.classList.toggle('hit', pct>0);
+  ring.title = prompt>0
+    ? ('缓存命中 '+pct.toFixed(1)+'% · 命中 '+fmtTok(cached)+' / 输入 '+fmtTok(prompt)+' tok · '+calls+' 次模型调用')
+    : '缓存命中 0% · 本任务暂无模型用量数据';
+  if(u.unknown_calls){
+    if(!prompt && shown) shown.textContent='—';
+    ring.title=(prompt ? ring.title+' · ' : '')+u.unknown_calls+' 次调用用量未知';
+  }
+}
+async function refreshUsageStats(){
+  try{
+    if(!window.pywebview||!window.pywebview.api||!window.pywebview.api.usage_stats) return;
+    const tid=taskId||lastTaskId||'';
+    const u=await window.pywebview.api.usage_stats(tid);
+    if(u&&u.ok&&tid===(taskId||lastTaskId||'')) updateCacheRing(u);
   }catch(e){}
 }
 
@@ -3137,6 +3238,97 @@ function toast(msg,ms){
   t.classList.add('on');
   clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>t.classList.remove('on'),ms||2600);
+}
+
+/* ---------------- 语音输入：本地麦克风录音 + 离线转文字 ---------------- */
+let voiceState='idle';      /* idle | starting | recording | transcribing */
+let voiceTimer=null;
+let voiceStarted=0;
+let voiceMaxSec=60;
+
+function _voiceSetBtn(){
+  const b=$('btnMic'); if(!b) return;
+  const busy=voiceState==='starting'||voiceState==='transcribing';
+  b.classList.toggle('recording',voiceState==='recording');
+  b.classList.toggle('busy',busy);
+  b.disabled=busy;
+  b.title=voiceState==='recording'?'正在录音，点击结束并转文字':
+    (busy?'正在处理语音…':'语音输入（点击开始录音，再点结束并转成文字）');
+}
+function _voiceShowBar(busy,text,hint){
+  const bar=$('voiceBar'); if(!bar) return;
+  bar.hidden=false;
+  const card=bar.closest('.composer-card'); if(card) card.classList.add('show-voice');
+  bar.classList.toggle('busy',!!busy);
+  const t=$('voiceBarText'); if(t) t.textContent=text||'';
+  const h=$('voiceBarHint'); if(h) h.textContent=hint||'';
+  const tm=$('voiceBarTime'); if(tm && busy) tm.textContent='';
+}
+function _voiceHideBar(){
+  const bar=$('voiceBar'); if(!bar) return;
+  bar.hidden=true;
+  const card=bar.closest('.composer-card'); if(card) card.classList.remove('show-voice');
+}
+function _voiceInsert(text){
+  const ta=$('input'); if(!ta) return;
+  const start=(typeof ta.selectionStart==='number')?ta.selectionStart:ta.value.length;
+  const end=(typeof ta.selectionEnd==='number')?ta.selectionEnd:ta.value.length;
+  const before=ta.value.slice(0,start), after=ta.value.slice(end);
+  const lead=(before && /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(text))?' ':'';
+  const trail=(after && /[A-Za-z0-9]$/.test(text) && /^[A-Za-z0-9]/.test(after))?' ':'';
+  ta.value=before+lead+text+trail+after;
+  const pos=(before+lead+text).length;
+  ta.focus();
+  try{ ta.setSelectionRange(pos,pos); }catch(e){}
+  ta.dispatchEvent(new Event('input',{bubbles:true}));
+}
+async function toggleVoice(){
+  if(voiceState==='starting'||voiceState==='transcribing') return;
+  if(voiceState==='recording'){ await finishVoice(false); return; }
+  if(!window.pywebview||!window.pywebview.api){
+    toast('语音输入仅支持桌面客户端',3200); return;
+  }
+  voiceState='starting'; _voiceSetBtn();
+  _voiceShowBar(false,'正在打开麦克风…','');
+  const tm=$('voiceBarTime'); if(tm) tm.textContent='';
+  let r=null;
+  try{ r=await window.pywebview.api.voice_start(); }
+  catch(e){ r={ok:false,error:'无法启动录音：'+e}; }
+  if(!r||!r.ok){
+    voiceState='idle'; _voiceSetBtn(); _voiceHideBar();
+    toast((r&&r.error)||'无法打开麦克风',4500); return;
+  }
+  voiceState='recording';
+  voiceStarted=Date.now();
+  voiceMaxSec=Math.max(10,Math.min(120,Number(r.max_seconds)||60));
+  _voiceSetBtn();
+  _voiceShowBar(false,'正在聆听…','再次点击麦克风结束 · Esc 取消');
+  if(tm) tm.textContent='0:00';
+  clearInterval(voiceTimer);
+  voiceTimer=setInterval(()=>{
+    if(voiceState!=='recording'){ clearInterval(voiceTimer); voiceTimer=null; return; }
+    const sec=Math.floor((Date.now()-voiceStarted)/1000);
+    const et=$('voiceBarTime'); if(et) et.textContent=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+    if(sec>=voiceMaxSec) finishVoice(false);
+  },250);
+}
+async function finishVoice(cancel){
+  if(voiceState!=='recording') return;
+  clearInterval(voiceTimer); voiceTimer=null;
+  voiceState='transcribing'; _voiceSetBtn();
+  _voiceShowBar(true, cancel?'正在取消…':'正在本地识别语音…', cancel?'':'首次使用会先加载离线模型');
+  let r=null;
+  try{
+    r = cancel ? await window.pywebview.api.voice_cancel() : await window.pywebview.api.voice_stop();
+  }catch(e){ r={ok:false,error:'语音识别失败：'+e}; }
+  voiceState='idle'; _voiceSetBtn(); _voiceHideBar();
+  if(cancel) return;
+  if(!r||!r.ok){ toast((r&&r.error)||'语音识别失败',4500); return; }
+  const text=String(r.text||'').trim();
+  if(!text){ toast('没有识别到文字，请再试一次',3000); return; }
+  _voiceInsert(text);
+  const sec=r.elapsed?'，用时 '+r.elapsed+' 秒':'';
+  toast('语音已转成文字'+sec,2200);
 }
 
 /* ---------------- 左下角版本号 / 自动检查更新 ---------------- */
@@ -5049,7 +5241,7 @@ function swarmUpdateBar(r,it,total){
 }
 function swarmFinishRole(r,it,wall){
   if(!r||!r.el) return;
-  r.el.classList.remove('running');
+  r.el.classList.remove('running','done','bad');
   r.el.classList.add(it.ok?'done':'bad');
   if(it.wave) r.wave=it.wave;
   if(it.wave_total) r.wave_total=it.wave_total;
@@ -5076,6 +5268,7 @@ function swarmFinishRole(r,it,wall){
     out.classList.toggle('md',!!it.ok);
   }
   r.done=true;
+  dagUpdate(r,it,it.status||(it.ok?'success':'failed'));
 }
 function swarmUpdateHeader(){
   if(!CUR_SWARM||!CUR_SWARM.el) return;
@@ -5092,10 +5285,100 @@ function swarmUpdateHeader(){
     cnt.textContent=roles.length+' 个子 Agent · '+wv+'完成 '+(ok+bad)+'/'+roles.length+
       (bad?(' · 失败 '+bad):'')+aud+' · '+swarmFmtDur(CUR_SWARM.wall);
   }else{
-    cnt.textContent=roles.length+' 个子 Agent · '+wv+'运行 '+Math.max(running,1)+'/'+roles.length+
+    cnt.textContent=roles.length+' 个子 Agent · '+wv+'运行 '+running+'/'+roles.length+
       (ok?(' · 完成 '+ok):'')+aud;
   }
 }
+function mountDag(s,ev){
+  const box=document.createElement('section');
+  box.className='dag';
+  box.innerHTML='<header><strong>任务依赖</strong><span></span></header><div class="dag-scroll"><div class="dag-map"></div></div><details><summary>共享记录</summary><div class="dag-log"></div></details>';
+  s.el.querySelector('.swarm-roles').before(box);
+  s.key=ev.run_key;
+  s.tid=taskId;
+  s.board=box;
+  const map=box.querySelector('.dag-map'), groups=[];
+  for(const r of s.roles){
+    const col=Math.max(0, Math.min(15,r.wave-1))||0;
+    (groups[col]??=[]).push(r);
+  }
+  const h=Math.max(1,...groups.filter(Boolean).map(g=>g.length))*54;
+  map.style.width=(groups.length*144-28)+'px';
+  map.style.height=h+'px';
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('width','100%');svg.setAttribute('height','100%');map.append(svg);
+  groups.forEach((group,i)=>group.forEach((r,j)=>{
+    r.x=i*144;r.y=(j+.5)*h/group.length;
+    const btn=document.createElement('button');
+    btn.type='button';btn.className='dag-node';btn.title=r.name+' · '+r.focus;
+    btn.style.left=r.x+'px';btn.style.top=(r.y-21)+'px';
+    btn.innerHTML='<b></b><small>等待调度</small>';
+    btn.firstChild.textContent=r.name;
+    btn.onclick=()=>{r.el.classList.add('open');r.el.scrollIntoView({block:'nearest'});};
+    map.append(btn);r.node=btn;r.links=[];
+    const info=document.createElement('div');
+    info.className='dag-info';
+    info.innerHTML='<span></span><button type="button" hidden></button>';
+    r.el.querySelector('.sa-bar').after(info);
+    r.stats=info.firstChild;r.action=info.lastChild;
+    r.action.onclick=async()=>{
+      if(!s.key||s.finished||s.tid!==taskId) return;
+      r.action.disabled=true;
+      try{
+        const stop=r.phase==='running';
+        const ok=await window.pywebview.api.swarm_control(s.tid,s.key,r.id,stop?'stop':'retry');
+        if(!ok)r.action.disabled=false;
+        toast(ok?(stop?'已请求停止，等待当前操作退出':'已加入重试队列，本轮结束后执行'):'任务状态已变化，操作未执行');
+      }catch(e){toast('操作未完成 '+e);r.action.disabled=false;}
+    };
+  }));
+  s.roles.forEach(r=>r.depends_on.forEach(d=>{
+    const a=s.byId[d];if(!a)return;
+    const line=document.createElementNS(svg.namespaceURI,'path');
+    line.setAttribute('d','M'+(a.x+116)+' '+a.y+' C'+(a.x+136)+' '+a.y+' '+(r.x-20)+' '+r.y+' '+r.x+' '+r.y);
+    svg.append(line);r.links.push(line);
+  }));
+  dagSummary(s);
+}
+function dagSummary(s){
+  if(!s.board)return;
+  const count=p=>s.roles.filter(r=>r.phase===p).length;
+  const files=new Set(s.roles.flatMap(r=>r.changedFiles||[]));
+  const tokens=s.roles.reduce((n,r)=>n+(r.usage?.input||0)+(r.usage?.output||0),0);
+  s.board.querySelector('header span').textContent=(s.finished?(s.passed?'已完成':'待处理'):count('running')+' 运行')+' · '+count('success')+'/'+s.roles.length+' · '+(tokens?fmtTok(tokens)+' tok':'用量待报');
+  s.board.querySelector('summary').textContent='共享记录 · '+files.size+' 个文件 · '+s.board.querySelector('.dag-log').childElementCount+' 条';
+}
+function dagNote(s,title,body){
+  if(!s.board)return;
+  const row=document.createElement('div'),label=document.createElement('b');
+  label.textContent=title;row.append(label,document.createTextNode(String(body||'').slice(0,600)));
+  s.board.querySelector('.dag-log').append(row);
+  dagSummary(s);
+}
+function dagUpdate(r,e,phase){
+  const s=CUR_SWARM;if(!r?.node||!s)return;
+  if(phase){
+    r.phase=phase;
+    const txt=({running:'执行中',success:'完成',blocked:'依赖阻塞',timeout:'超时',failed:'失败',cancelled:'已停止',conflict:'文件冲突'})[phase]||phase;
+    r.node.dataset.state=phase;
+    r.node.lastChild.textContent=txt+(e.secs!=null?' · '+swarmFmtDur(e.secs):'');
+    r.links.forEach(l=>l.dataset.state=phase);
+    r.el.querySelector('.swarm-role-state').textContent=txt;
+    r.action.disabled=false;
+    r.action.hidden=!s.key||!s.tid||s.finished||!(phase==='running'||(['failed','cancelled','timeout','conflict'].includes(phase)&&(e.attempt||1)<3));
+    r.action.textContent=phase==='running'?'停止':'重试';
+  }
+  if(e.model)r.model=e.model;
+  if(e.lane)r.lane=e.lane;
+  if(e.attempt)r.attempt=e.attempt;
+  if(e.usage)r.usage=e.usage;
+  const u=r.usage||{};
+  const stat=u.calls&&u.unknown!==u.calls?'↑'+fmtTok(u.input)+'  ↓'+fmtTok(u.output)+' · 缓存 '+(u.input?Math.round(u.cached/u.input*100)+'%':'—')+(u.unknown?' · 部分用量缺失':''):'用量未报告';
+  r.stats.textContent=[r.lane,(r.model||'').replace(/#strata$/,' · Strata'),stat,r.attempt>1?'第 '+r.attempt+' 次':''].filter(Boolean).join(' · ');
+  r.stats.title=r.stats.textContent;
+  dagSummary(s);
+}
+
 function pushSwarmStart(ev){
   const box=$('steps');
   const empty=box.querySelector('.empty-steps'); if(empty) empty.remove();
@@ -5166,6 +5449,7 @@ function pushSwarmStart(ev){
   });
   d.querySelector('.sh-cnt').textContent=roles.length+' 个子 Agent · '+
     (waves>1?waves+' 波次 · ':'')+(ev.verify!==false?'含质量审计':'')+' · 规划完成';
+  mountDag(CUR_SWARM,ev);
   nSteps++; nTools++; bumpStats(); scrollSteps();
 }
 function swarmRoleChip(r){
@@ -5195,7 +5479,14 @@ function pushSwarmAgentStart(ev){
   if(!CUR_SWARM||!CUR_SWARM.el) return;
   const r=swarmFindRole(ev.id,ev.name);
   if(!r||!r.el) return;
+  r.done=false;r.usage=null;r.el.classList.remove('done','bad');
   r.el.classList.add('running');
+  dagUpdate(r,ev,'running');
+  if(ev.attempt>1){
+    r.el.querySelector('.sa-out').textContent='正在重新执行…';
+    r.el.querySelector('.sa-bar i').style.width='';
+  }
+  if(ev.reason)dagNote(CUR_SWARM,r.name+' · 返工',ev.reason);
   if(ev.wave){ r.wave=ev.wave; }
   if(ev.depends_on) r.depends_on=ev.depends_on;
   if(ev.icon) r.icon=ev.icon;
@@ -5215,6 +5506,7 @@ function pushSwarmAgentStep(ev){
   if(!CUR_SWARM||!CUR_SWARM.el) return;
   const r=swarmFindRole(ev.id,ev.name);
   if(!r||!r.el||r.done) return;
+  if(ev.usage)dagUpdate(r,ev);
   const phase=String(ev.phase||'done');
   r.el.classList.add('running');
   const state=r.el.querySelector('.swarm-role-state');
@@ -5248,11 +5540,15 @@ function pushSwarmAgentDone(ev){
   const r=swarmFindRole(ev.id,ev.name);
   if(!r||!r.el) return;
   swarmFinishRole(r,ev,CUR_SWARM.wall||ev.end_offset||ev.secs);
+  dagNote(CUR_SWARM,r.name+' · '+r.node.lastChild.textContent,[(ev.changed_files||[]).join(' · '),ev.text||ev.error].filter(Boolean).join('\n'));
   swarmUpdateHeader();
   scrollSteps();
 }
 function pushSwarmResult(ev){
   if(!CUR_SWARM||!CUR_SWARM.el) return;
+  CUR_SWARM.finished=true;
+  CUR_SWARM.roles.forEach(r=>{if(r.action)r.action.hidden=true;});
+  CUR_SWARM.passed=(ev.items||[]).every(x=>x.ok&&x.audit_ok!==false);
   if(ev.seconds!=null) CUR_SWARM.wall=ev.seconds;
   (ev.items||[]).forEach(function(it){
     const r=swarmFindRole(it.id,it.name);
@@ -5321,13 +5617,15 @@ function pushSwarmVerifyStep(ev){
 function pushSwarmVerifyDone(ev){
   if(!CUR_SWARM||!CUR_SWARM.el) return;
   const a=swarmEnsureAudit(); if(!a) return;
-  a.el.classList.remove('running');
+  dagNote(CUR_SWARM,'质量审计 · '+({pass:'通过',reject:'不通过',unknown:'待核实'}[ev.verdict]||'记录'),ev.text);
+  if(ev.verdict && ev.verdict!=='pass')ev={...ev,ok:false};
+  a.el.classList.remove('running','done','bad');
   a.el.classList.add(ev.ok?'done':'bad');
   CUR_SWARM.auditState=ev.ok?'done':'bad';
   CUR_SWARM.audit=Object.assign(CUR_SWARM.audit||{},ev);
   swarmPipe('audit','done');
   const state=a.el.querySelector('.sa2-state');
-  if(state) state.textContent=(ev.ok?'审计完成':'审计异常')+' · '+swarmFmtDur(ev.secs||0)+
+  if(state) state.textContent=(ev.ok?'审计完成':ev.verdict==='reject'?'审计不通过':ev.verdict==='unknown'?'审计待核实':'审计异常')+' · '+swarmFmtDur(ev.secs||0)+
     ((ev.tool_calls||0)?(' · 只读工具 '+(ev.tool_calls||0)+' 次'):'');
   const cnt=a.el.querySelector('.sa2-cnt');
   if(cnt) cnt.textContent=ev.confidence?('置信度 '+({high:'高',medium:'中',low:'低'}[ev.confidence]||ev.confidence)):'';
@@ -5389,6 +5687,7 @@ async function send(){
   $('btnSend').disabled=true; $('btnStop').disabled=false;
   setState('busy','运行中…'); setStatus('启动任务…',true);
   updateCtxRing({used:0,pct:0}); refreshCtxBase();
+  updateCacheRing({calls:0,prompt_tokens:0,cached_tokens:0,completion_tokens:0,cache_hit_pct:0});
   setPanel(true);
   $('steps').innerHTML='<div class="tree-root"><span class="tr-dot"></span><div><div class="tr-k">蜂群 · 当前任务</div><div class="tr-v">'+esc(ct)+'</div></div></div>';
   curStep=null; CUR_SWARM=null;
@@ -5416,6 +5715,7 @@ function attachRemoteTask(p){
   $('chatTitle').textContent=title;
   $('btnSend').disabled=true; $('btnStop').disabled=false;
   setState('busy','手机发来的任务'); setStatus('手机端已发送，运行中…',true);
+  updateCacheRing({calls:0,prompt_tokens:0,cached_tokens:0,completion_tokens:0,cache_hit_pct:0});
   setPanel(true);
   $('steps').innerHTML='<div class="tree-root"><span class="tr-dot"></span><div><div class="tr-k">蜂群 · 手机任务</div><div class="tr-v">'+esc(title)+'</div></div></div>';
   curStep=null; CUR_SWARM=null;
@@ -5739,12 +6039,19 @@ function toolResult(ev){
   }
 }
 
+let pollBusy=false, pendingNewTask=false, stoppingId=null;
 async function tick(){
-  if(!taskId) return;
+  if(!taskId||pollBusy) return;
   const tid=taskId;
   let r;
-  try{ r=await window.pywebview.api.poll(tid); }catch(e){ return; }
-  if(taskId!==tid) return;                 /* 期间已被停止/复位，丢弃这一批 */
+  pollBusy=true;
+  try{ r=await window.pywebview.api.poll(tid); }
+  catch(e){
+    if(taskId===tid) setStatus('等待后台响应，正在重试…',true);
+    return;
+  }finally{ pollBusy=false; }
+  if(taskId!==tid) return;
+  if(r.usage) updateCacheRing(r.usage);
   let stopped=false;
   (r.events||[]).forEach(ev=>{
     if(stopped) return;
@@ -5782,18 +6089,29 @@ async function tick(){
       attachTraceToMsg(aiMsg);
       hideConfirm();
       setStatus('完成',false); setState('ok','就绪');
-    }else if(ev.kind==='cancel'){ stopped=true; stopNow('已停止'); }
+    }else if(ev.kind==='cancel'){ stopped=true; stoppingId=tid; }
   });
-  if(stopped) return;
+  if(!r.done && stoppingId===tid){
+    setStatus('正在停止，等待当前操作结束…',true);
+    return;
+  }
   if(r.done){
-    clearInterval(polling); polling=null;
-    loadSessions();
-    if($('status').textContent.indexOf('完成')<0 && $('status').textContent.indexOf('已停止')<0) setStatus('结束',false);
-    reset();
+    const cancelled=stopped||r.cancelled;
+    stoppingId=null;
+    if(cancelled) stopNow('已停止');
+    else{
+      clearInterval(polling); polling=null;
+      loadSessions();
+      if(r.failed) setStatus('任务未完成，请查看错误信息',false);
+      else if(!$('status').textContent.includes('完成')) setStatus('结束',false);
+      refreshUsageStats();
+      reset(!!r.failed);
+    }
+    if(pendingNewTask){ pendingNewTask=false; newTask(); }
   }
 }
 
-/* 立即复位到可发新任务的状态（收到 cancel 事件 / 停止兜底时调用） */
+/* 只在后端确认收尾后，才允许继续发送。 */
 function stopNow(text){
   if(polling){ clearInterval(polling); polling=null; }
   if(typeof CUR_THINK!=='undefined'&&CUR_THINK) thinkEnd();
@@ -5833,13 +6151,18 @@ async function stopTask(){
   const tid=taskId;
   $('btnStop').disabled=true;              /* 防连点 */
   setStatus('正在停止…',true);
-  try{ await window.pywebview.api.cancel(tid); }catch(e){}
-  /* 兜底：即使 poll 这一环出错，1.2 秒后也强制复位，保证界面一定能恢复 */
-  setTimeout(()=>{ if(taskId===tid) stopNow('已停止'); },1200);
+  stoppingId=tid;
+  try{ await window.pywebview.api.cancel(tid); }
+  catch(e){
+    if(taskId===tid){
+      pendingNewTask=false; stoppingId=null; $('btnStop').disabled=false;
+      setStatus('停止请求未送达，请重试',true);
+    }
+  }
 }
 
 function newTask(){
-  if(taskId) stopTask();
+  if(taskId){ pendingNewTask=true; if(stoppingId!==taskId) stopTask(); return; }
   lastTaskId=null;
   ATT=[]; renderAtts();
   nSteps=0; nTools=0; bumpStats();
@@ -5847,6 +6170,7 @@ function newTask(){
   renderEmpty();
   planEl=null; planCard=null;
   const arts=$('arts'); if(arts) arts.remove();
+  updateCacheRing({calls:0,prompt_tokens:0,cached_tokens:0,completion_tokens:0,cache_hit_pct:0});
   $('steps').innerHTML='<div class="empty-steps">蜂群待命中。<br>发一条任务，主 Agent 会按需派发并发子 Agent 一起动手。</div>';
   traceReset();
   CUR_SWARM=null;
@@ -5953,8 +6277,12 @@ async function loadSessions(){
   filterSessions();
 }
 async function delSession(id){
-  try{ await window.pywebview.api.delete_session(id); }catch(e){}
-  loadSessions();
+  if(taskId===id){ setStatus('请先停止当前任务再删除会话',true); return; }
+  let ok=false;
+  try{ ok=await window.pywebview.api.delete_session(id); }catch(e){}
+  if(!ok){ setStatus('会话删除失败，请确认任务已结束且文件可写',!!taskId); return; }
+  if(lastTaskId===id && !taskId) newTask();
+  else loadSessions();
 }
 /* 从长任务检查点恢复：后端用 _long/<tid>.json 接着跑 */
 async function resumeLong(id){
@@ -6129,7 +6457,7 @@ async function openSession(id){
 /* ---------------- 启动 ---------------- */
 let _mmData=null, _mmErrShown=false;
 let _gwCfg=null, _gwAvailable=false;
-let _appVersion='1.3.2', _latestRelease=null, _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='', _pendingShowCard=false;
+let _appVersion='1.4.0', _latestRelease=null, _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='', _pendingShowCard=false;
 let _updateDl=null, _updateDlTimer=null;
 const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 
@@ -6217,6 +6545,11 @@ async function refreshModelPanel(){
     const active=(p.ggufs||[]).find(g=>g.active);
     if(active) gg.value=active.path;
     else if(last && (p.ggufs||[]).some(g=>g.path===last)) gg.value=last;
+    else if(last && (p.last.missing || (p.ggufs||[]).length)){
+      const hint=document.createElement('option');
+      hint.value=''; hint.textContent='上次使用的模型不可用，请重新选择 GGUF';
+      gg.prepend(hint); gg.value='';
+    }
     mmPickGguf();
     const mp=$('mmProj'); mp.innerHTML='';
     const none=document.createElement('option'); none.value=''; none.textContent='（不加载）';
@@ -6308,6 +6641,16 @@ async function gwToggle(key){
   }catch(e){ if(msg) msg.textContent='保存失败：'+e; }
 }
 
+async function mmBrowseGguf(){
+  try{
+    const path=await window.pywebview.api.pick_gguf();
+    if(!path) return;
+    const gg=$('mmGguf');
+    if(!Array.from(gg.options).some(o=>o.value===path)) gg.add(new Option(path,path));
+    gg.value=path;
+    mmPickGguf();
+  }catch(e){ setStatus('无法打开文件选择器，请重新选择 GGUF',false); }
+}
 function mmPickGguf(){
   const gg=$('mmGguf'); if(!gg) return;
   const opt=gg.options[gg.selectedIndex];
@@ -6757,6 +7100,8 @@ function updateModelBtn(){
   const meta=WB_META[base];
   const pname=apiM&&_apiNameById&&_apiNameById[apiM[1]];
   name.textContent=meta?meta.name:(base.replace(/#(cpp|cloud)$/,'').replace(/^wb\//,'')+(pname?' · '+pname:''));
+  $('thinkModelName').textContent=thinkModelText();
+  $('modelBtn').title='选择模型 · '+thinkModelText();
 }
 function buildWbPick(){
   const box=$('wbPick'), sel=$('model'); if(!box||!sel) return;
@@ -6872,6 +7217,7 @@ async function saveWbCtx(n){
   await refreshCtxBase();
 }
 async function openWbPick(){
+  closeThinkPop(); $('ctxPop').hidden=true;
   const pop=$('wbPick'), btn=$('modelBtn'); if(!pop||!btn) return;
   const tp=$('thinkPop'); if(tp) tp.hidden=true;
   const cp=$('ctxPop'); if(cp) cp.hidden=true;
@@ -6972,7 +7318,10 @@ async function boot(){
   const ta=$('input');
   document.addEventListener('keydown',e=>{
     const panel=$('modelPanel');
-    if((e.ctrlKey||e.metaKey)&&String(e.key).toLowerCase()==='m'){
+    if(e.key==='Escape'&&voiceState==='recording'){
+      e.preventDefault();
+      finishVoice(true);
+    }else if((e.ctrlKey||e.metaKey)&&String(e.key).toLowerCase()==='m'){
       e.preventDefault();
       if(panel&&panel.classList.contains('on')) closeModelPanel(); else openModelPanel();
     }else if(e.key==='Escape'&&panel&&panel.classList.contains('on')){
@@ -7073,5 +7422,596 @@ if(!window.pywebview) window.addEventListener('load',()=>{ setTimeout(()=>{ if(w
   });
 })();
 </script>
+<!-- RT_CENTER_V140 -->
+<style id="rtCenterStyle">
+.rt-mask{position:fixed;inset:0;background:rgba(0,0,0,.42);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);z-index:90;opacity:0;pointer-events:none;transition:opacity .18s}
+.rt-mask.on{opacity:1;pointer-events:auto}
+.rt-center{position:fixed;left:50%;top:50%;transform:translate(-50%,-48%) scale(.985);z-index:91;width:min(1100px,calc(100vw - 26px));height:min(790px,calc(100vh - 26px));display:flex;flex-direction:column;border-radius:20px;border:1px solid var(--border);background:var(--card);background:color-mix(in srgb,var(--card) 94%,var(--bg));backdrop-filter:blur(26px) saturate(1.25);-webkit-backdrop-filter:blur(26px) saturate(1.25);box-shadow:0 28px 80px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;overflow:hidden}
+.rt-center.on{opacity:1;pointer-events:auto;transform:translate(-50%,-50%)}
+.rt-head{display:flex;align-items:center;gap:12px;padding:14px 18px 11px;border-bottom:1px solid var(--border2);flex:0 0 auto}
+.rt-title{display:flex;align-items:center;gap:10px;min-width:0}
+.rt-logo{width:34px;height:34px;flex:0 0 34px;border-radius:11px;display:grid;place-items:center;font:800 12px/1 var(--mono);color:#fff;background:linear-gradient(135deg,var(--accent),var(--accent2,#8b5cf6));box-shadow:0 6px 16px var(--accent-soft)}
+.rt-title b{display:block;font-size:15px;line-height:1.25}
+.rt-title span{display:block;font-size:10.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rt-head-actions{margin-left:auto;display:flex;align-items:center;gap:7px;flex:0 0 auto}
+.rt-head-actions button{font-size:11px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card2);color:var(--text2);cursor:pointer;line-height:1.3}
+.rt-head-actions button:hover{color:var(--text);border-color:var(--border-h);background:var(--accent-soft)}
+.rt-head-actions .rt-x{width:28px;height:28px;padding:0;font-size:18px;line-height:1;display:grid;place-items:center}
+.rt-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;padding:11px 18px 9px;flex:0 0 auto}
+.rt-stat{border:1px solid var(--border);border-radius:12px;background:var(--card2);padding:8px 10px;min-width:0}
+.rt-stat span{display:block;font-size:9.5px;color:var(--faint);letter-spacing:.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rt-stat b{display:block;font-size:15px;font-weight:700;line-height:1.35;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rt-stat small{display:block;font-size:9px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.rt-tabs{display:flex;gap:4px;padding:0 18px;border-bottom:1px solid var(--border2);flex:0 0 auto}
+.rt-tabs button{font-size:11.5px;font-weight:600;padding:8px 11px;border:0;background:none;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+.rt-tabs button:hover{color:var(--text)}
+.rt-tabs button.on{color:var(--accent);border-bottom-color:var(--accent)}
+.rt-body{flex:1;min-height:0;display:flex;flex-direction:column;padding:11px 18px 16px;overflow:hidden}
+.rt-pane{display:none;flex:1;min-height:0;flex-direction:column;overflow:hidden}
+.rt-pane.on{display:flex}
+.rt-toolbar{display:flex;gap:7px;align-items:center;margin-bottom:9px;flex:0 0 auto}
+.rt-toolbar input,.rt-toolbar select{font-size:11px;padding:7px 9px;border-radius:8px;border:1px solid var(--border);background:var(--card2);color:var(--text);outline:none;min-width:0}
+.rt-toolbar input{flex:1}
+.rt-toolbar input:focus,.rt-toolbar select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.rt-toolbar button,.rt-btn{font-size:11px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card2);color:var(--text2);cursor:pointer;line-height:1.35;white-space:nowrap}
+.rt-toolbar button:hover,.rt-btn:hover{color:var(--text);border-color:var(--border-h);background:var(--accent-soft)}
+.rt-btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.rt-btn.primary:hover{filter:brightness(1.06);background:var(--accent);color:#fff}
+.rt-btn.danger{color:var(--err, #e5484d);border-color:color-mix(in srgb,var(--err, #e5484d) 35%,var(--border))}
+.rt-btn:disabled{opacity:.5;cursor:default}
+.rt-split{flex:1;min-height:0;display:grid;grid-template-columns:minmax(260px,38%) minmax(0,1fr);gap:11px}
+.rt-list{overflow:auto;display:flex;flex-direction:column;gap:7px;padding-right:3px;min-height:0}
+.rt-detail{overflow:auto;border:1px solid var(--border);border-radius:14px;background:var(--card2);padding:11px 12px;min-height:0}
+.rt-empty{display:grid;place-items:center;min-height:120px;height:100%;padding:22px;text-align:center;font-size:11.5px;color:var(--muted);line-height:1.7}
+.rt-run{border:1px solid var(--border);border-radius:12px;background:var(--card2);padding:9px 10px;cursor:pointer;transition:border-color .14s,background .14s,transform .14s;flex:0 0 auto}
+.rt-run:hover{border-color:var(--border-h);background:var(--card);transform:translateX(1px)}
+.rt-run.sel{border-color:color-mix(in srgb,var(--accent) 55%,var(--border));background:var(--card);box-shadow:0 0 0 2px var(--accent-soft)}
+.rt-run-top{display:flex;align-items:center;gap:6px;min-width:0}
+.rt-run-title{flex:1;min-width:0;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rt-badge{font-size:9px;font-weight:700;padding:1.5px 6px;border-radius:999px;border:1px solid var(--border);color:var(--muted);background:var(--card);white-space:nowrap;flex:0 0 auto}
+.rt-badge.done,.rt-badge.done *{color:var(--ok,#16a34a)}
+.rt-badge.running{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,var(--border));background:var(--accent-soft)}
+.rt-badge.failed{color:var(--err,#e5484d);border-color:color-mix(in srgb,var(--err,#e5484d) 45%,var(--border))}
+.rt-badge.interrupted,.rt-badge.cancelled{color:var(--warn,#d97706);border-color:color-mix(in srgb,var(--warn,#d97706) 45%,var(--border))}
+.rt-run-meta{display:flex;flex-wrap:wrap;gap:5px 8px;margin-top:5px;font-size:9.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+.rt-run-meta span{white-space:nowrap}
+.rt-run-meta b{color:var(--text2);font-weight:600}
+.rt-run-acts{display:flex;gap:5px;margin-top:7px;flex-wrap:wrap}
+.rt-run-acts button{font-size:9.5px;padding:3.5px 7px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text2);cursor:pointer;line-height:1.3}
+.rt-run-acts button:hover{color:var(--text);border-color:var(--border-h);background:var(--accent-soft)}
+.rt-run-acts button.primary{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,var(--border));font-weight:600}
+.rt-bar{height:4px;border-radius:4px;background:var(--card);border:1px solid var(--border2);overflow:hidden;margin-top:6px}
+.rt-bar i{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,var(--accent),var(--accent2,#8b5cf6));transition:width .3s}
+.rt-bar.over i{background:var(--err,#e5484d)}
+.rt-d-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:8px}
+.rt-d-head b{font-size:13.5px;line-height:1.35;word-break:break-word}
+.rt-d-sub{font-size:10px;color:var(--muted);margin-top:3px;word-break:break-word}
+.rt-d-acts{margin-left:auto;display:flex;gap:6px;flex:0 0 auto;flex-wrap:wrap;justify-content:flex-end}
+.rt-d-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}
+.rt-d-cell{border:1px solid var(--border);border-radius:9px;background:var(--card);padding:6px 8px;min-width:0}
+.rt-d-cell span{display:block;font-size:9px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rt-d-cell b{display:block;font-size:11.5px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.rt-sec{font-size:10px;font-weight:700;color:var(--muted);letter-spacing:.4px;margin:11px 0 5px;display:flex;align-items:center;gap:6px}
+.rt-sec:after{content:"";flex:1;height:1px;background:var(--border2)}
+.rt-route{border:1px dashed color-mix(in srgb,var(--accent) 32%,var(--border));border-radius:9px;padding:7px 9px;background:var(--card);font-size:10.5px;color:var(--text2);line-height:1.55}
+.rt-route .rt-badge{margin-left:4px}
+.rt-arts-list{display:flex;flex-direction:column;gap:6px}
+.rt-art{display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:9px;background:var(--card);padding:7px 9px;min-width:0}
+.rt-art-ic{width:26px;height:26px;flex:0 0 26px;border-radius:7px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);font:700 10px/1 var(--mono)}
+.rt-art-main{flex:1;min-width:0}
+.rt-art-name{font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rt-art-path{font:9.5px/1.4 var(--mono);color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rt-ev{display:flex;gap:7px;align-items:flex-start;padding:5px 8px;border-left:3px solid var(--kc,var(--border));border-radius:7px;background:var(--card);margin-bottom:4px;font-size:10.5px;line-height:1.5}
+.rt-ev-seq{flex:0 0 34px;font:9.5px/1.6 var(--mono);color:var(--faint);text-align:right;font-variant-numeric:tabular-nums}
+.rt-ev-kind{flex:0 0 74px;font:600 9px/1.75 var(--mono);color:var(--kc,var(--muted));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rt-ev-text{flex:1;min-width:0;color:var(--text2);white-space:pre-wrap;word-break:break-word}
+.rt-ev details{margin-top:2px;font-size:9.5px;color:var(--faint)}
+.rt-ev summary{cursor:pointer;color:var(--faint)}
+.rt-ev pre{margin:4px 0 0;white-space:pre-wrap;word-break:break-all;font:9.5px/1.5 var(--mono);color:var(--muted)}
+.rt-budget-wrap{overflow:auto;min-height:0;display:flex;flex-direction:column;gap:10px;padding-right:3px}
+.rt-card{border:1px solid var(--border);border-radius:14px;background:var(--card2);padding:12px 13px}
+.rt-card h4{margin:0 0 8px;font-size:12px;display:flex;align-items:center;gap:6px}
+.rt-card h4 small{font-weight:400;color:var(--faint);font-size:9.5px}
+.rt-form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.rt-field{display:flex;flex-direction:column;gap:3px;font-size:10px;color:var(--muted)}
+.rt-field input,.rt-field select{font-size:11px;padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);outline:none;box-sizing:border-box;width:100%}
+.rt-field input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.rt-check{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--text2);padding:6px 0;cursor:pointer}
+.rt-check input{accent-color:var(--accent);width:14px;height:14px}
+.rt-note{font-size:10px;color:var(--faint);line-height:1.6;margin-top:6px}
+.rt-budget-actions{display:flex;justify-content:flex-end;gap:7px;margin-top:9px}
+@media (max-width:900px){.rt-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.rt-split{grid-template-columns:1fr;grid-template-rows:minmax(140px,38%) minmax(0,1fr)}.rt-d-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.rt-form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+
+<div class="rt-mask" id="rtMask" onclick="closeRuntimeCenter(event)"></div>
+<aside class="rt-center" id="rtCenter" role="dialog" aria-modal="true" aria-label="任务中心">
+  <div class="rt-head">
+    <div class="rt-title">
+      <span class="rt-logo">R2</span>
+      <div><b>任务中心</b><span>Runtime 2.0 · 运行记录 / 事件回放 / Artifact Store / 预算与成本</span></div>
+    </div>
+    <div class="rt-head-actions">
+      <button type="button" onclick="rtRefresh()" title="刷新任务记录与统计">刷新</button>
+      <button type="button" class="rt-x" onclick="closeRuntimeCenter()" title="关闭">&times;</button>
+    </div>
+  </div>
+  <div class="rt-stats" id="rtStats"></div>
+  <div class="rt-tabs">
+    <button type="button" data-rt="runs" class="on" onclick="rtTab('runs')">任务记录</button>
+    <button type="button" data-rt="artifacts" onclick="rtTab('artifacts')">产物库</button>
+    <button type="button" data-rt="budget" onclick="rtTab('budget')">预算与成本</button>
+  </div>
+  <div class="rt-body">
+    <section class="rt-pane on" id="rtPaneRuns">
+      <div class="rt-toolbar">
+        <input id="rtQuery" placeholder="搜索任务标题 / 内容 / 模型…" oninput="rtLoadRuns()">
+        <select id="rtStatus" onchange="rtLoadRuns()">
+          <option value="">全部状态</option>
+          <option value="running">运行中</option>
+          <option value="done">已完成</option>
+          <option value="failed">失败</option>
+          <option value="cancelled">已停止</option>
+          <option value="interrupted">已中断</option>
+        </select>
+        <button type="button" onclick="rtLoadRuns()">刷新列表</button>
+      </div>
+      <div class="rt-split">
+        <div class="rt-list" id="rtRuns"><div class="rt-empty">正在读取任务记录…</div></div>
+        <div class="rt-detail" id="rtDetail"><div class="rt-empty">选择左侧任务查看事件回放、产物与预算<br>v1.4.0 · Runtime 2.0</div></div>
+      </div>
+    </section>
+    <section class="rt-pane" id="rtPaneArtifacts">
+      <div class="rt-toolbar"><span style="flex:1;font-size:10.5px;color:var(--muted)">Artifact Store：工具完整输出与任务产物索引（可打开或定位到文件夹）</span><button type="button" onclick="rtLoadArtifacts()">刷新产物</button></div>
+      <div class="rt-budget-wrap" id="rtArts"></div>
+    </section>
+    <section class="rt-pane" id="rtPaneBudget">
+      <div class="rt-budget-wrap" id="rtBudget"></div>
+    </section>
+  </div>
+</aside>
+<script>
+(function(){
+  if (window.__RT_CENTER__) return;
+  window.__RT_CENTER__ = true;
+  var RT = { open:false, tab:'runs', selected:'', timer:null, summary:null, detail:null };
+  var LABEL = { running:'运行中', queued:'排队中', resuming:'恢复中', done:'已完成', failed:'失败', cancelled:'已停止', interrupted:'已中断' };
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+  function api(name){
+    var a = window.pywebview && window.pywebview.api;
+    if (!a || typeof a[name] !== 'function') return Promise.reject(new Error('backend missing: '+name));
+    var args = Array.prototype.slice.call(arguments, 1);
+    return Promise.resolve().then(function(){ return a[name].apply(a, args); });
+  }
+  function toastMsg(msg){
+    try{ if(typeof window.toast==='function'){ window.toast(msg, 3200); return; } }catch(e){}
+    console.log('[Runtime]', msg);
+  }
+  function fmtTok(n){
+    n = Number(n||0);
+    if (n >= 1000000) return (n/1000000).toFixed(n>=10000000?0:2)+'M';
+    if (n >= 1000) return (n/1000).toFixed(n>=100000?0:1)+'k';
+    return String(n);
+  }
+  function fmtSize(n){
+    n = Number(n||0);
+    if(n>=1048576) return (n/1048576).toFixed(1)+' MB';
+    if(n>=1024) return (n/1024).toFixed(1)+' KB';
+    return n+' B';
+  }
+  function fmtSecs(s){
+    s = Math.max(0, Math.round(Number(s||0)));
+    if (s >= 3600) return Math.floor(s/3600)+'h'+String(Math.floor((s%3600)/60)).padStart(2,'0')+'m';
+    if (s >= 60) return Math.floor(s/60)+'m'+String(s%60).padStart(2,'0')+'s';
+    return s+'s';
+  }
+  function fmtTime(ts){
+    if (!ts) return '—';
+    try{ var d = new Date(Number(ts)*1000); var p=function(x){return String(x).padStart(2,'0')}; return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds()); }catch(e){ return '—'; }
+  }
+  function costText(run, runCost){
+    var c = run && run.cost || {};
+    if (!c.pricing_configured) return '未配置单价';
+    return '$' + Number(c.estimated||0).toFixed(4);
+  }
+  function statusBadge(st){
+    st = st || 'done';
+    return '<span class="rt-badge '+esc(st)+'">'+esc(LABEL[st]||st)+'</span>';
+  }
+  function kindColor(k){
+    if (k==='user') return '#3b82f6';
+    if (k==='route') return '#8b5cf6';
+    if (k==='tool') return '#0ea5e9';
+    if (k==='result') return '#14b8a6';
+    if (k==='final'||k==='done') return '#16a34a';
+    if (k==='error'||k==='failed') return '#e5484d';
+    if (k==='cancel') return '#d97706';
+    if (k.indexOf('swarm')===0) return '#f59e0b';
+    if (k==='artifact') return '#a855f7';
+    if (k==='status') return '#64748b';
+    return '#94a3b8';
+  }
+  function evSummary(ev){
+    var k = ev.kind || '';
+    var t = function(x,n){ x=String(x||'').replace(/\s+/g,' ').trim(); return x.length>n?x.slice(0,n)+'…':x; };
+    if (k==='user') return t(ev.text,300);
+    if (k==='route') return '决策：'+(ev.decision||'?')+'（score '+(ev.score==null?'-':ev.score)+'）'+(ev.reasons&&ev.reasons.length?' · '+ev.reasons.join('；'):'')+(ev.selected?' · 实际：'+ev.selected:'');
+    if (k==='status'||k==='error'||k==='final'||k==='cancel') return t(ev.text||ev.error,360);
+    if (k==='tool') return '调用 '+t(ev.tool,40)+' '+t(ev.args,180);
+    if (k==='result') return t(ev.tool,30)+' → '+t(ev.text,300);
+    if (k==='artifact') return t(ev.name,80)+' · '+t(ev.path,180);
+    if (k==='plan_propose') return t(ev.summary||'执行计划待确认',200)+(ev.steps&&ev.steps.length?'（'+ev.steps.length+' 步）':'');
+    if (k==='think_end') return '思考完成 '+(ev.secs||0)+'s';
+    if (k==='swarm') return '蜂群启动：'+(ev.roles||[]).length+' 个子 Agent / '+(ev.waves||1)+' 波'+(ev.planner?' · 规划器':'');
+    if (k==='swarm_wave') return '第 '+(ev.wave||'?')+'/'+(ev.total||'?')+' 波：'+((ev.names||[]).join('、'));
+    if (k==='swarm_agent_start') return '子 Agent「'+(ev.name||ev.id)+'」开始 · 第 '+(ev.wave||1)+' 波';
+    if (k==='swarm_agent_step') return '子 Agent '+ev.id+' · '+t(ev.note||ev.tool,160);
+    if (k==='swarm_agent_done') return '子 Agent「'+(ev.name||ev.id)+'」'+(ev.ok?'完成':'结束（有失败）')+' · '+(ev.tool_calls||0)+' 次工具 · '+(ev.secs||0)+'s';
+    if (k==='swarm_verify_start') return '质量审计开始';
+    if (k==='swarm_verify_done') return '质量审计'+(ev.ok?'通过':'有保留')+' · '+(ev.secs||0)+'s · '+t(ev.text,160);
+    if (k==='swarm_merge') return t(ev.text,260);
+    if (k==='swarm_result') return '蜂群汇总：'+(ev.items||[]).length+' 个子 Agent · '+(ev.seconds||0)+'s';
+    if (k==='confirm') return t(ev.text||ev.cmd||'等待确认',200);
+    if (k==='plan') return t(typeof ev.plan==='string'?ev.plan:JSON.stringify(ev.plan),220);
+    if (k==='policy_hit') return t(ev.text||ev.rule||ev.reason,200);
+    try{ return t(JSON.stringify(ev),220); }catch(e){ return ''; }
+  }
+  window.openRuntimeCenter = function(){
+    var m=document.getElementById('rtMask'), c=document.getElementById('rtCenter');
+    if(!c) return;
+    RT.open = true; m.classList.add('on'); c.classList.add('on');
+    try{ rtRefresh(); }catch(e){}
+    if (RT.timer) clearInterval(RT.timer);
+    RT.timer = setInterval(function(){ if (RT.open && RT.tab==='runs' && document.visibilityState!=='hidden') rtRefresh(true); }, 4500);
+  };
+  window.closeRuntimeCenter = function(ev){
+    if (ev && ev.target && ev.target.id !== 'rtMask') return;
+    RT.open = false;
+    var m=document.getElementById('rtMask'), c=document.getElementById('rtCenter');
+    if(m) m.classList.remove('on'); if(c) c.classList.remove('on');
+    if (RT.timer) { clearInterval(RT.timer); RT.timer = null; }
+  };
+  window.rtTab = function(name){
+    RT.tab = name;
+    document.querySelectorAll('.rt-tabs button').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-rt')===name); });
+    [['runs','rtPaneRuns'],['artifacts','rtPaneArtifacts'],['budget','rtPaneBudget']].forEach(function(p){
+      var el=document.getElementById(p[1]); if(el) el.classList.toggle('on', p[0]===name);
+    });
+    if (name==='artifacts') rtLoadArtifacts();
+    if (name==='budget') rtLoadBudget();
+    if (name==='runs') rtRefresh(true);
+  };
+  function renderStats(){
+    var box = document.getElementById('rtStats'); if(!box) return;
+    var s = (RT.summary && RT.summary.summary) || {};
+    var b = (RT.summary && RT.summary.budget) || {};
+    var budgetLimit = Number(b.max_tokens||0);
+    var costLimit = Number(b.max_cost_usd||0);
+    var budgetNote = budgetLimit>0 ? ('Token 上限 '+fmtTok(budgetLimit)) : (costLimit>0 ? ('费用上限 $'+costLimit) : '未设置上限');
+    var statuses = s.by_status || {};
+    var running = statuses.running || 0;
+    var cost = s.pricing_configured ? ('$'+Number(s.total_cost_usd||0).toFixed(4)) : '未配置单价';
+    box.innerHTML =
+      '<div class="rt-stat"><span>运行记录</span><b>'+Number(s.runs||0)+'</b><small>运行中 '+running+' · 完成 '+(statuses.done||0)+'</small></div>'+
+      '<div class="rt-stat"><span>累计 Token</span><b>'+fmtTok(s.total_tokens||0)+'</b><small>输入 '+fmtTok(s.prompt_tokens||0)+' · 输出 '+fmtTok(s.completion_tokens||0)+'</small></div>'+
+      '<div class="rt-stat"><span>缓存命中率</span><b>'+Number(s.cache_hit_pct||0).toFixed(1)+'%</b><small>命中 '+fmtTok(s.cached_tokens||0)+' tokens</small></div>'+
+      '<div class="rt-stat"><span>估算成本</span><b>'+esc(cost)+'</b><small>按预算页单价估算 · USD</small></div>'+
+      '<div class="rt-stat"><span>任务预算</span><b>'+esc(budgetNote)+'</b><small>超限 '+(b.enforce?'强制停止':'仅提示')+'</small></div>';
+  }
+  window.rtRefresh = function(soft){
+    if (!document.getElementById('rtCenter')) return;
+    return api('runtime_budget').then(function(r){
+      if (r && r.ok !== false) { RT.summary = r; renderStats(); }
+    }).catch(function(){}).then(function(){
+      return window.rtLoadRuns();
+    }).then(function(){
+      if (!soft && RT.selected) window.rtOpenRun(RT.selected, true);
+    });
+  };
+  window.rtLoadRuns = function(){
+    var qEl=document.getElementById('rtQuery'), sEl=document.getElementById('rtStatus');
+    var q=qEl?qEl.value.trim():'', st=sEl?sEl.value:'';
+    var box=document.getElementById('rtRuns'); if(!box) return Promise.resolve();
+    return api('runtime_runs', 80, st, q).then(function(r){
+      var runs=(r&&r.runs)||[];
+      if(!runs.length){ box.innerHTML='<div class="rt-empty">还没有任务记录。<br>发一条任务后，运行记录、事件回放与产物会自动出现在这里。</div>'; return; }
+      var html = runs.map(function(m){ return runCardHtml(m); }).join('');
+      box.innerHTML = html;
+      box.querySelectorAll('.rt-run').forEach(function(el){
+        el.addEventListener('click', function(){ rtOpenRun(el.getAttribute('data-id')); });
+      });
+      box.querySelectorAll('button[data-act]').forEach(function(btn){
+        btn.addEventListener('click', function(ev){
+          ev.stopPropagation();
+          var id=btn.getAttribute('data-id'), act=btn.getAttribute('data-act');
+          if(act==='open') rtOpenRun(id); else if(act==='resume') rtResume(id); else if(act==='delete') rtDelete(id);
+        });
+      });
+    }).catch(function(e){ box.innerHTML='<div class="rt-empty">读取任务记录失败：'+esc(e&&e.message||e)+'</div>'; });
+  };
+  function runCardHtml(m){
+    var st=m.status||'done', tok=m.tokens||{}, bud=m.budget||{}, route=m.route||{};
+    var lim=(bud.limits||{}), hasLimit=Number(lim.max_tokens||0)>0 || Number(lim.max_cost_usd||0)>0 || Number(lim.max_wall_secs||0)>0;
+    var pct=Math.max(0, Math.min(100, Number(bud.pct||0)));
+    var resumable = m.resumable && st!=='running' && st!=='queued' && st!=='resuming';
+    return '<div class="rt-run'+(m.run_id===RT.selected?' sel':'')+'" data-id="'+esc(m.run_id)+'">'+
+      '<div class="rt-run-top"><span class="rt-run-title">'+esc(m.title||m.run_id)+'</span>'+statusBadge(st)+'</div>'+
+      '<div class="rt-run-meta">'+
+        '<span><b>'+esc(m.mode||'agent')+'</b> / '+esc(m.expert||'general')+'</span>'+
+        '<span>'+esc((m.model||'').split('#').pop()||'默认模型')+'</span>'+
+        '<span>'+esc(fmtTime(m.started_at))+'</span>'+
+        '<span>'+fmtTok(tok.total_tokens||0)+' tok</span>'+
+        '<span>缓存 '+Number(tok.cache_hit_pct||0).toFixed(0)+'%</span>'+
+        '<span>'+fmtSecs(m.duration_secs||bud.used_wall_secs||0)+'</span>'+
+        (route.decision?'<span>路由 <b>'+esc(route.decision)+'</b></span>':'')+
+      '</div>'+
+      (hasLimit?'<div class="rt-bar'+(bud.over?' over':'')+'"><i style="width:'+pct+'%"></i></div>':'')+
+      '<div class="rt-run-acts">'+
+        '<button type="button" class="primary" data-act="open" data-id="'+esc(m.run_id)+'">查看回放</button>'+
+        (resumable?'<button type="button" class="primary" data-act="resume" data-id="'+esc(m.run_id)+'">恢复执行</button>':'')+
+        '<button type="button" data-act="delete" data-id="'+esc(m.run_id)+'">删除记录</button>'+
+      '</div>'+
+    '</div>';
+  }
+  window.rtOpenRun = function(rid, silent){
+    RT.selected = rid;
+    var box=document.getElementById('rtDetail'); if(!box) return Promise.resolve();
+    if(!silent) box.innerHTML='<div class="rt-empty">正在读取事件回放…</div>';
+    document.querySelectorAll('.rt-run').forEach(function(el){ el.classList.toggle('sel', el.getAttribute('data-id')===rid); });
+    return api('runtime_run', rid, 'tail', 300).then(function(d){
+      if(RT.selected!==rid) return;
+      if(!d || d.ok===false){ box.innerHTML='<div class="rt-empty">'+esc((d&&d.error)||'运行记录不存在')+'</div>'; return; }
+      RT.detail = d; renderDetail(d);
+    }).catch(function(e){ box.innerHTML='<div class="rt-empty">读取详情失败：'+esc(e&&e.message||e)+'</div>'; });
+  };
+  function renderDetail(d){
+    var box=document.getElementById('rtDetail'); if(!box) return;
+    var m=d.run||{}, tok=m.tokens||{}, bud=m.budget||{}, route=m.route||{}, tier=route.tiering||{};
+    var arts=d.artifacts||[], evs=d.events||[], total=d.events_total||evs.length;
+    var evsOld = Number(m.event_count||0);
+    var html = '';
+    html += '<div class="rt-d-head"><div style="min-width:0"><b>'+esc(m.title||m.run_id)+'</b>'+
+      '<div class="rt-d-sub">'+esc(m.run_id)+' · '+esc(m.mode||'agent')+' / '+esc(m.expert||'general')+' · '+esc(m.model||'')+'</div></div>'+
+      '<div class="rt-d-acts">'+
+        ((m.resumable && m.status!=='running' && m.status!=='queued' && m.status!=='resuming')?'<button type="button" class="rt-btn primary" onclick="rtResume(\''+esc(m.run_id)+'\')">恢复执行</button>':'')+
+        '<button type="button" class="rt-btn" onclick="rtCopyRunId(\''+esc(m.run_id)+'\')">复制 ID</button>'+
+        '<button type="button" class="rt-btn danger" onclick="rtDelete(\''+esc(m.run_id)+'\')">删除</button>'+
+      '</div></div>';
+    html += '<div>'+statusBadge(m.status)+' <span style="font-size:10px;color:var(--muted);margin-left:6px">开始 '+esc(fmtTime(m.started_at))+' · 用时 '+esc(fmtSecs(m.duration_secs||bud.used_wall_secs||0))+'</span></div>';
+    html += '<div class="rt-d-grid">'+
+      '<div class="rt-d-cell"><span>累计 Token</span><b>'+fmtTok(tok.total_tokens||0)+'</b></div>'+
+      '<div class="rt-d-cell"><span>缓存命中</span><b>'+Number(tok.cache_hit_pct||0).toFixed(1)+'%</b></div>'+
+      '<div class="rt-d-cell"><span>模型调用</span><b>'+Number(tok.calls||0)+' 次</b></div>'+
+      '<div class="rt-d-cell"><span>估算成本</span><b>'+esc(costText(m))+'</b></div>'+
+      '<div class="rt-d-cell"><span>输入 tokens</span><b>'+fmtTok(tok.prompt_tokens||0)+'</b></div>'+
+      '<div class="rt-d-cell"><span>命中 tokens</span><b>'+fmtTok(tok.cached_tokens||0)+'</b></div>'+
+      '<div class="rt-d-cell"><span>输出 tokens</span><b>'+fmtTok(tok.completion_tokens||0)+'</b></div>'+
+      '<div class="rt-d-cell"><span>预算使用</span><b>'+(Number(bud.pct||0)>0?Number(bud.pct).toFixed(1)+'%':'—')+'</b></div>'+
+    '</div>';
+    if (m.error) html += '<div class="rt-route" style="border-color:color-mix(in srgb,var(--err,#e5484d) 40%,var(--border));color:var(--err,#e5484d);margin-bottom:6px">'+esc(m.error)+'</div>';
+    html += '<div class="rt-sec">蜂群 5.0 路由 / 模型分级</div>';
+    html += '<div class="rt-route">'+(route.decision?('路由：<b>'+esc(route.decision)+'</b>（score '+(route.score==null?'-':route.score)+'）'+((route.reasons||[]).length?' · '+esc((route.reasons||[]).join('；')):'')):'尚未记录路由决策')+
+      '<br>模型分级：规划 / 审计 / 汇总 <b>'+esc(tier.planner||'main')+'</b> · 子 Agent <b>'+esc(tier.worker||tier.worker_model||'main')+'</b>'+(tier.enabled?'（轻量模型已启用）':'（主模型同档）')+'</div>';
+    if (m.checkpoint && m.checkpoint.available) html += '<div class="rt-note">检查点：第 '+Number(m.checkpoint.step||0)+' 步 · '+esc(fmtTime(m.checkpoint.saved_at))+'</div>';
+    html += '<div class="rt-sec">产物索引 <span style="font-weight:400;color:var(--faint)">('+arts.length+')</span></div>';
+    if (!arts.length) html += '<div class="rt-note">本次运行没有登记产物（写入的文件、落盘的完整工具输出会出现在这里）。</div>';
+    else html += '<div class="rt-arts-list">'+arts.map(artRowHtml).join('')+'</div>';
+    html += '<div class="rt-sec">事件回放 <span style="font-weight:400;color:var(--faint)">('+evs.length+' / '+total+' 条，按 seq 排序)</span></div>';
+    if (!evs.length) html += '<div class="rt-note">暂无事件记录。</div>';
+    else {
+      var show = evs.slice(-300);
+      if (total > show.length) html += '<div class="rt-note">事件较多，仅显示最近 '+show.length+' 条；可通过 runtime_replay API 分页读取全部。</div>';
+      html += show.map(function(ev){
+        var k=String(ev.kind||''), col=kindColor(k);
+        var raw=''; try{ raw=JSON.stringify(ev,null,2); }catch(e){}
+        return '<div class="rt-ev" style="--kc:'+col+'">'+
+          '<span class="rt-ev-seq">#'+esc(ev.seq==null?'':ev.seq)+'</span>'+
+          '<span class="rt-ev-kind" title="'+esc(k)+'">'+esc(k)+'</span>'+
+          '<div class="rt-ev-text">'+esc(evSummary(ev))+
+            '<details'+(k==='error'?' open':'')+'><summary>原始事件 · '+esc(ev.time||'')+'</summary><pre>'+esc(raw.slice(0,3000))+'</pre></details>'+
+          '</div></div>';
+      }).join('');
+    }
+    box.innerHTML = html;
+    box.scrollTop = 0;
+  }
+  function artRowHtml(a){
+    var size = fmtSize(a.size||0);
+    return '<div class="rt-art">'+
+      '<span class="rt-art-ic">'+esc((a.kind||'file').slice(0,4).toUpperCase())+'</span>'+
+      '<div class="rt-art-main"><div class="rt-art-name">'+esc(a.name||'产物')+' <span style="font-weight:400;color:var(--faint);font-size:9.5px">'+esc(size)+' · '+esc(a.tool||a.source||'')+'</span></div>'+
+      '<div class="rt-art-path" title="'+esc(a.path||'')+'">'+esc(a.path||'')+'</div></div>'+
+      '<button type="button" class="rt-btn" onclick="rtOpenPath(\''+esc(String(a.path||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'"))+'\')">打开</button>'+
+    '</div>';
+  }
+  window.rtOpenPath = function(p){
+    api('open_path', p).then(function(ok){ if(ok===false) toastMsg('文件不存在或无法打开'); }).catch(function(e){ toastMsg('打开失败：'+(e&&e.message||e)); });
+  };
+  window.rtCopyRunId = function(id){
+    try{ if(window.pywebview&&window.pywebview.api&&window.pywebview.api.copy_text){ api('copy_text', id).then(function(){ toastMsg('已复制运行 ID'); }); return; } }catch(e){}
+    try{ navigator.clipboard.writeText(id); toastMsg('已复制运行 ID'); }catch(e){}
+  };
+  window.rtResume = function(rid){
+    api('runtime_resume', rid).then(function(r){
+      if(!r || r.error){ toastMsg((r&&r.error)||'恢复失败'); return; }
+      toastMsg(r.from_checkpoint ? ('已从第 '+(r.step||0)+' 步检查点恢复') : '已重新启动该任务');
+      closeRuntimeCenter();
+      rtWatchTask(r.task_id || rid);
+      rtRefresh(true);
+    }).catch(function(e){ toastMsg('恢复失败：'+(e&&e.message||e)); });
+  };
+  window.rtWatchTask = function(tid){
+    try{
+      if (typeof taskId !== 'undefined' && taskId) { toastMsg('已有任务在运行，恢复的任务会在后台继续'); return; }
+      var attach = function(){
+        try{
+          if (typeof openSession === 'function') { try{ openSession(tid); }catch(e){} }
+          taskId = tid; lastTaskId = tid;
+          if (typeof setState === 'function') setState('busy','运行中…');
+          if (typeof setStatus === 'function') setStatus('已从任务中心恢复执行…', true);
+          var bs=document.getElementById('btnSend'), bt=document.getElementById('btnStop');
+          if(bs) bs.disabled=true; if(bt) bt.disabled=false;
+          if (typeof polling !== 'undefined') { try{ clearInterval(polling); }catch(e){} polling=setInterval(tick,250); }
+        }catch(e){}
+      };
+      setTimeout(attach, 180);
+    }catch(e){}
+  };
+  window.rtDelete = function(rid){
+    api('runtime_delete', rid).then(function(ok){
+      if(!ok){ toastMsg('这个运行还在执行中，删不掉'); return; }
+      if (RT.selected===rid) { RT.selected=''; var d=document.getElementById('rtDetail'); if(d) d.innerHTML='<div class="rt-empty">已删除该运行记录</div>'; }
+      rtRefresh(true);
+    }).catch(function(e){ toastMsg('删除失败：'+(e&&e.message||e)); });
+  };
+  window.rtLoadArtifacts = function(){
+    var box=document.getElementById('rtArts'); if(!box) return;
+    box.innerHTML='<div class="rt-empty">正在读取产物库…</div>';
+    api('runtime_artifacts', '', 150).then(function(r){
+      var arts=(r&&r.artifacts)||[];
+      if(!arts.length){ box.innerHTML='<div class="rt-empty">产物库还是空的。<br>任务写入文件或工具输出被落盘后，会登记到这里。</div>'; return; }
+      box.innerHTML='<div class="rt-arts-list">'+arts.map(function(a){
+        return '<div class="rt-art">'+
+          '<span class="rt-art-ic">'+esc((a.kind||'file').slice(0,4).toUpperCase())+'</span>'+
+          '<div class="rt-art-main"><div class="rt-art-name">'+esc(a.name||'产物')+' <span style="font-weight:400;color:var(--faint);font-size:9.5px">'+esc(fmtSize(a.size||0))+' · '+esc(a.source||'')+' · '+esc(a.run_title||'')+'</span></div>'+
+          '<div class="rt-art-path" title="'+esc(a.path||'')+'">'+esc(a.path||'')+'</div></div>'+
+          '<button type="button" class="rt-btn" onclick="rtOpenPath(\''+esc(String(a.path||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'"))+'\')">打开</button>'+
+        '</div>';
+      }).join('')+'</div>';
+    }).catch(function(e){ box.innerHTML='<div class="rt-empty">读取产物库失败：'+esc(e&&e.message||e)+'</div>'; });
+  };
+  window.rtLoadBudget = function(){
+    var box=document.getElementById('rtBudget'); if(!box) return;
+    box.innerHTML='<div class="rt-empty">正在读取预算配置…</div>';
+    api('runtime_budget').then(function(r){
+      RT.summary = r; renderStats();
+      var b=(r&&r.budget)||{}, s=(r&&r.summary)||{};
+      var prices=b.prices||{}, def=prices.default||{};
+      var statusRows = Object.keys(s.by_status||{}).map(function(k){ return esc(LABEL[k]||k)+' '+Number(s.by_status[k]||0); }).join(' · ')||'暂无';
+      box.innerHTML =
+        '<div class="rt-card"><h4>全局累计 <small>跨所有运行记录</small></h4>'+
+          '<div class="rt-d-grid" style="margin:0">'+
+            '<div class="rt-d-cell"><span>运行总数</span><b>'+Number(s.runs||0)+'</b></div>'+
+            '<div class="rt-d-cell"><span>累计 Token</span><b>'+fmtTok(s.total_tokens||0)+'</b></div>'+
+            '<div class="rt-d-cell"><span>缓存命中率</span><b>'+Number(s.cache_hit_pct||0).toFixed(1)+'%</b></div>'+
+            '<div class="rt-d-cell"><span>估算成本</span><b>'+(s.pricing_configured?('$'+Number(s.total_cost_usd||0).toFixed(4)):'未配置单价')+'</b></div>'+
+          '</div><div class="rt-note">状态分布：'+statusRows+'</div></div>'+
+        '<div class="rt-card"><h4>任务级预算 <small>超限时在任务中心标红并在事件流提示</small></h4>'+
+          '<div class="rt-form-grid">'+
+            '<label class="rt-field">Token 上限（0=不限）<input id="rtBMaxTok" type="number" min="0" step="1000" value="'+Number(b.max_tokens||0)+'"></label>'+
+            '<label class="rt-field">费用上限 USD（0=不限）<input id="rtBMaxCost" type="number" min="0" step="0.01" value="'+Number(b.max_cost_usd||0)+'"></label>'+
+            '<label class="rt-field">时长上限 秒（0=不限）<input id="rtBMaxWall" type="number" min="0" step="60" value="'+Number(b.max_wall_secs||0)+'"></label>'+
+          '</div>'+
+          '<label class="rt-check"><input id="rtBEnforce" type="checkbox"'+(b.enforce?' checked':'')+'> 超出预算时强制停止任务（默认只提示，不中断）</label>'+
+          '<div class="rt-note">预算进度按 Token / 估算费用 / 运行时长三者中最高占比计算；单价仅用于本地估算，不会上传任何数据。</div></div>'+
+        '<div class="rt-card"><h4>模型单价 <small>USD / 1M tokens；留 0 表示未配置</small></h4>'+
+          '<div class="rt-form-grid">'+
+            '<label class="rt-field">输入（未命中缓存）<input id="rtPriceIn" type="number" min="0" step="0.01" value="'+Number(def.input_per_m||0)+'"></label>'+
+            '<label class="rt-field">输入（缓存命中）<input id="rtPriceHit" type="number" min="0" step="0.01" value="'+Number(def.cached_input_per_m||0)+'"></label>'+
+            '<label class="rt-field">输出<input id="rtPriceOut" type="number" min="0" step="0.01" value="'+Number(def.output_per_m||0)+'"></label>'+
+          '</div><div class="rt-note">默认单价对所有模型生效；也可以按模型名单独配置（写入 runtime/budget.json 的 prices 字段，键为模型名或 default）。</div></div>'+
+        '<div class="rt-card"><h4>蜂群 5.0 预览 <small>自适应路由 + 模型分级</small></h4>'+
+          '<label class="rt-check"><input id="rtBAdaptive" type="checkbox"'+(b.swarm_adaptive!==false?' checked':'')+'> 启用自适应路由（简单任务单 Agent 直干，复杂任务才启动蜂群）</label>'+
+          '<div class="rt-form-grid" style="grid-template-columns:1fr">'+
+            '<label class="rt-field">蜂群工作模型（留空时云端和 API 主模型优先搭配本机 Strata）<input id="rtBWorker" type="text" list="dagWorkerChoices" placeholder="自动识别，也可输入模型 ID" value="'+esc(b.swarm_worker_model||'')+'"></label>'+
+          '</div><div class="rt-note"><datalist id="dagWorkerChoices"><option value="main">仅主模型</option><option value="strata">本机 Strata</option><option value="auto">优先本机，离线沿用主模型</option></datalist>输入 main 仅用主模型，strata 指定本机工作模型，auto 优先本机。规划、审计和汇总使用主模型。</div></div>'+
+        '<div class="rt-budget-actions"><button type="button" class="rt-btn" onclick="rtLoadBudget()">重新读取</button><button type="button" class="rt-btn primary" onclick="rtSaveBudget()">保存预算与蜂群配置</button></div>';
+    }).catch(function(e){ box.innerHTML='<div class="rt-empty">读取预算配置失败：'+esc(e&&e.message||e)+'</div>'; });
+  };
+  window.rtSaveBudget = function(){
+    var num=function(id,def){ var el=document.getElementById(id); if(!el) return def; var v=parseFloat(el.value); return isNaN(v)?def:Math.max(0,v); };
+    var chk=function(id){ var el=document.getElementById(id); return !!(el&&el.checked); };
+    var workerEl=document.getElementById('rtBWorker');
+    var cur=(RT.summary&&RT.summary.budget&&RT.summary.budget.prices)||{};
+    var prices={}; try{ Object.keys(cur).forEach(function(k){ prices[k]=cur[k]; }); }catch(e){}
+    prices.default={ input_per_m:num('rtPriceIn',0), cached_input_per_m:num('rtPriceHit',0), output_per_m:num('rtPriceOut',0) };
+    var payload={ max_tokens:Math.round(num('rtBMaxTok',0)), max_cost_usd:num('rtBMaxCost',0), max_wall_secs:Math.round(num('rtBMaxWall',0)),
+      enforce:chk('rtBEnforce'), prices:prices, swarm_adaptive:chk('rtBAdaptive'), swarm_worker_model:(workerEl?workerEl.value.trim():'') };
+    api('runtime_budget_set', payload).then(function(r){
+      if(!r || r.ok===false){ toastMsg((r&&r.error)||'保存失败'); return; }
+      toastMsg('预算与蜂群配置已保存');
+      rtLoadBudget(); rtRefresh(true);
+    }).catch(function(e){ toastMsg('保存失败：'+(e&&e.message||e)); });
+  };
+  document.addEventListener('keydown', function(e){ if(e.key==='Escape' && RT.open){ closeRuntimeCenter(); } });
+  console.log('[Runtime 2.0] 任务中心已加载（v1.4.0）');
+})();
+</script>
+<style>
+.brand[role]{cursor:pointer;border-radius:12px}
+.brand[role]:hover,#prefs button:hover,#prefs button[aria-pressed=true]{background:var(--accent-soft)}
+.brand[role]::after{content:"⚙";margin-left:auto;font-size:17px;color:var(--muted)}
+#prefs{padding:0;width:min(760px,94vw);border:1px solid var(--border);border-radius:20px;background:var(--card);color:var(--text);box-shadow:0 24px 80px #0004;font:14px "Microsoft YaHei UI",sans-serif}
+#prefs::backdrop{background:#10131b66;backdrop-filter:blur(5px)}
+#prefs[open]{display:flex;height:min(486px,88vh)}
+#prefs nav{padding:24px 12px;background:var(--rail);width:26%;overflow:auto}
+#prefs article{padding:24px 5%;flex:1;overflow:auto}
+#prefs button,#prefs select{font:inherit;color:inherit;border:0;background:transparent;border-radius:9px;cursor:pointer;padding:9px 11px}
+#prefs nav button{width:100%;text-align:left;margin:2px 0}
+#prefs select,#prefs .link{background:var(--card2);max-width:55%}
+#prefs h2{margin:0 0 18px;font-size:19px}
+#prefs label,#prefs .row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:15px 0;border-bottom:1px solid var(--border)}
+#prefs small{display:block;color:var(--muted);margin-top:6px;line-height:1.65}
+#prefs input{accent-color:#8874ed}
+#prefs .close{float:right;font-size:20px;padding:1px 9px}
+html.dbStill *,html.dbStill *::before,html.dbStill *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:0s!important;scroll-behavior:auto!important}
+html.dbTight #msgs .msg{margin-bottom:12px!important}
+html.dbTight #msgs .bubble{line-height:1.55!important}
+@media(max-width:600px){#prefs[open]{flex-direction:column}#prefs nav{width:auto;padding:6px;display:flex;flex-shrink:0}#prefs nav button{white-space:nowrap;width:auto}#prefs nav div{display:none}}
+</style>
+<dialog id="prefs" aria-label="工作台设置">
+<nav><div style="padding:6px 10px 24px"><img src="avatar_face.png" width="34" style="border-radius:50%;vertical-align:middle;margin-right:8px"><b>设置</b></div>
+<button>外观与阅读</button><button>模型与任务</button><button>连接与文件</button><button>关于</button></nav>
+<article><button class="close" aria-label="关闭设置">×</button>
+<section><h2>外观与阅读</h2>
+<label>主题<select id="wsTheme"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+<label>对话字号<select id="wsSize"><option>13</option><option>14</option><option>15</option><option>16</option><option>18</option><option>20</option></select></label>
+<label>正文栏宽度<select id="wsWidth"><option value="680">窄版</option><option value="816">标准</option><option value="1040">宽版</option><option value="full">铺满</option></select></label>
+<label>紧凑消息间距<input id="wsTight" type="checkbox"></label>
+<label>减少动画<input id="wsStill" type="checkbox"></label>
+<small id="wsNote" role="status">更改自动保存到本机</small><button id="wsReset">恢复阅读默认值</button></section>
+<section hidden><h2>模型与任务</h2><div class="row"><div>模型与上下文<small>模型选择、服务与上下文窗口</small></div><button class="link">管理模型 ↗</button></div>
+<div class="row"><div>蜂群与成本<small>任务预算、执行限制与子模型</small></div><button class="link">调整预算 ↗</button></div>
+<div class="row">任务记录与事件回放<button class="link">任务中心 ↗</button></div></section>
+<section hidden><h2>连接与文件</h2><div class="row">手机远程控制<button class="link">管理绑定 ↗</button></div><div class="row">当前工作目录<button class="link">打开目录 ↗</button></div></section>
+<section hidden><h2>关于 DeepBuddy</h2><div class="row">正式版 · v1.4.0<button class="link">检查更新 ↗</button></div><small>本地 AI 工作台<br>支持语音输入、蜂群协作、任务回放与阅读偏好设置。</small></section>
+</article></dialog>
+<script>
+(()=>{
+ const q=id=>document.getElementById(id),d=q('prefs'),brand=document.querySelector('.brand'),tabs=[...d.querySelectorAll('nav button')],root=document.documentElement;
+ const size=q('wsSize'),width=q('wsWidth'),tight=q('wsTight'),still=q('wsStill'),theme=q('wsTheme'),note=q('wsNote');
+ const rules=document.createElement('style');document.head.append(rules);
+ function paint(v={}){
+   size.value=['13','14','15','16','18','20'].includes(v?.size)?v.size:'15';
+   width.value=['680','816','1040','full'].includes(v?.width)?v.width:'816';
+   tight.checked=v?.tight===true;still.checked=v?.still===true;
+   root.classList.toggle('dbTight',tight.checked);root.classList.toggle('dbStill',still.checked);
+   rules.textContent='#msgs .bubble{font-size:'+size.value+'px!important}#msgs{max-width:'+(width.value==='full'?'100%':width.value+'px')+'!important}';
+ }
+ let seq=0,queue=Promise.resolve();
+ function save(){
+   const v={size:size.value,width:width.value,tight:tight.checked,still:still.checked},n=++seq;
+   paint(v);note.textContent='保存中…';
+   queue=queue.then(async()=>{try{
+     if(!await window.pywebview.api.set_pref('workbench_reading',v))throw Error();
+     if(n===seq)note.textContent='已保存到本机';
+   }catch{if(n===seq)note.textContent='保存失败，本次窗口仍然生效'}});
+ }
+ async function init(){try{const v=await window.pywebview.api.get_pref('workbench_reading');if(!seq&&v)paint(v)}catch{note.textContent='读取失败，使用默认布局'}}
+ if(window.pywebview?.api)init();else window.addEventListener('pywebviewready',init,{once:true});
+ for(const el of [size,width,tight,still])el.onchange=save;
+ q('wsReset').onclick=()=>{paint();save()};
+ theme.onchange=()=>setTheme(theme.value);
+ function tab(i){tabs.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));d.querySelectorAll('section').forEach((s,j)=>s.hidden=i!==j);d.querySelector('article').scrollTop=0}
+ tabs.forEach((b,i)=>b.onclick=()=>tab(i));
+ function open(){if(d.open)return;theme.value=themeMode;tab(0);d.showModal();tabs[0].focus()}
+ brand.setAttribute('role','button');brand.tabIndex=0;brand.title='工作台设置 (Ctrl+,)';brand.setAttribute('aria-label','打开工作台设置');brand.onclick=open;
+ brand.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();open()}};
+ window.addEventListener('keydown',e=>{if(e.ctrlKey&&e.key===','){e.preventDefault();open()}else if(d.open&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();d.close()}},true);
+ d.querySelector('.close').onclick=()=>d.close();
+ const links=[()=>openModelPanel(),()=>{openRuntimeCenter();rtTab('budget')},()=>{openRuntimeCenter();rtTab('runs')},()=>openBotModal(),()=>window.pywebview.api.open_work_dir(),()=>q('avText').closest('button').click()];
+ d.querySelectorAll('.link').forEach((b,i)=>b.onclick=()=>{d.close();links[i]()});
+})();
+</script>
+
 </body>
 </html>

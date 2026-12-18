@@ -92,7 +92,7 @@ class AgentLoop(object):
         prepared = self.ctxmgr.prepare(messages, tools_tokens=tools_t)
         try:
             bd = ctx_budget.usage_breakdown(prepared)
-            LAST_USAGE.update(system=bd.get("system", 0),
+            getattr(self, "usage", LAST_USAGE).update(system=bd.get("system", 0),
                               messages=(bd.get("user", 0) + bd.get("assistant", 0)
                                         + bd.get("tool", 0)),
                               tools=tools_t,
@@ -143,6 +143,9 @@ class AgentLoop(object):
                 else:
                     self._emit("error", text="模型调用失败：%s" % last)
                     return {"status": "error", "answer": "", "error": str(last)}
+            if cancel():
+                self._emit("cancel", text="已停止")
+                return {"status": "cancelled", "answer": ""}
             if not isinstance(resp, dict):
                 resp = {"content": ""}
 
@@ -157,12 +160,15 @@ class AgentLoop(object):
                     messages.append(fc.assistant_turn(content, calls, thinking))
                     fin = None
                     for c in calls:
+                        if cancel():
+                            self._emit("cancel", text="已停止")
+                            return {"status": "cancelled", "answer": ""}
                         name = c["name"]
                         if name == "finish":
                             fin = str((c["args"] or {}).get("answer") or "").strip()
                             self._emit("tool", tool="finish", args="收尾", ok=True)
-                            self._emit("result", tool="finish", text="任务已结束")
-                            messages.append(fc.tool_turn(c["id"], "finish", "任务已结束"))
+                            self._emit("result", tool="finish", text="正在核验结果")
+                            messages.append(fc.tool_turn(c["id"], "finish", "正在核验结果"))
                             continue
                         if c.get("parse_error"):
                             result = "【参数错误】%s %s" % (name, c["parse_error"])

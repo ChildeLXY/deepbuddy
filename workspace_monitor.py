@@ -48,14 +48,14 @@ class WorkspaceMonitor(threading.Thread):
         self.root = root
         self.emit = emit
         self.interval = max(1.0, float(interval))
-        self._stop = threading.Event()
+        self._stop_event = threading.Event()
         self._last = None
 
     def stop(self):
-        self._stop.set()
+        self._stop_event.set()
 
     def run(self):
-        while not self._stop.is_set():
+        while not self._stop_event.is_set():
             try:
                 snap = _snapshot(self.root)
                 sig = (len(snap), sum(m for m, _ in snap.values()))
@@ -71,7 +71,7 @@ class WorkspaceMonitor(threading.Thread):
                 self._last = snap
             except Exception:
                 pass
-            self._stop.wait(self.interval)
+            self._stop_event.wait(self.interval)
 
     def _push(self, snap, changed, removed, _):
         size_mb = sum(s for _, s in snap.values()) / 1048576.0

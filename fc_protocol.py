@@ -54,9 +54,9 @@ TOOL_DESC = {
             "带 context=2 会多给命中行前后各两行，通常看完就能直接改，不用再 read_file。"
             "大文件、日志、陌生代码库里找东西，第一步就用它定位，不要整文件翻页读。",
     "glob": "按文件名通配符查找文件（支持 ** 递归）。",
-    "swarm": "蜂群 v4：把复杂任务拆给 2–6 个子 Agent，未给 roles 时会先自动规划带依赖的子任务。"
-             "子 Agent 有独立上下文和工具，可读写文件、跑验证并落地改动；按 depends_on 分成"
-             "拓扑波次并发执行（下游会收到上游结果）。结束后质量审计 Agent 只读核对证据，"
+    "swarm": "蜂群 v4：把复杂任务拆给 2–16 个子 Agent，未给 roles 时会先自动规划带依赖的子任务。"
+             "子 Agent 有独立上下文和工具，可读写文件、跑验证并落地改动；按 depends_on 在"
+             "依赖满足后立即执行，最多4个同时运行（下游会收到上游结果）。结束后质量审计 Agent 只读核对证据，"
              "再 Markdown 汇总裁决。mode=\"work\" 执行，mode=\"advice\" 只读分析；verify 默认 true。"
              "适合可拆成 2+ 个子任务的复杂工作，即使有先后依赖也能用 depends_on 表达。",
     "write_docx": "生成 Word 文档（.docx）。长文档先写骨架，再用 append_docx 分次补。",
@@ -254,7 +254,7 @@ def schema_of(tool):
         # 子 Agent 要能分别指定名字、职责、只读/执行模式与依赖（DAG 波次）
         props["roles"] = {
             "type": "array",
-            "description": "2–6 个子 Agent；给 name（名字）、focus（子任务）、depends_on（上游子 Agent 名字，可空）",
+            "description": "2–16 个子 Agent；给 name（名字）、focus（子任务）、depends_on（上游子 Agent 名字，可空）",
             "items": {
                 "type": "object",
                 "properties": {
@@ -264,6 +264,8 @@ def schema_of(tool):
                              "description": "work=可读写执行；advice=只读参谋（可选，默认 work）"},
                     "icon": {"type": "string",
                              "description": "code/search/review/risk/write/data/plan/general"},
+                    "tier":{"type":"string","enum":["auto","main","worker"]},
+                    "priority":{"type":"integer","minimum":0,"maximum":9},
                     "depends_on": {"type": "array", "items": {"type": "string"},
                                    "description": "依赖的上游子 Agent 名字；为空则第一波并发执行"},
                 },

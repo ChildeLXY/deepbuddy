@@ -17,6 +17,10 @@ pyperclip>=1.8
 # --- 语音合成（TTS）---
 edge-tts>=7.0
 
+# --- 语音输入（本地离线转写，不联网）---
+faster-whisper>=1.1
+sounddevice>=0.5
+
 # --- Office 文档 ---
 python-docx>=1.1
 python-pptx>=1.0

@@ -78,28 +78,28 @@ tmp = tempfile.mkdtemp(prefix="db_upd_test_")
 
 try:
     # ---------- 版本号与直链解析 ----------
-    check("当前版本为 1.3.2", db.APP_VERSION == "1.3.2", db.APP_VERSION)
-    check("1.3.2 高于 1.3.1", db._version_tuple("1.3.2") > db._version_tuple("1.3.1"))
+    check("当前版本为 1.4.0", db.APP_VERSION == "1.4.0", db.APP_VERSION)
+    check("1.4.0 高于 1.3.4", db._version_tuple("1.4.0") > db._version_tuple("1.3.4"))
 
-    body = ("DeepBuddy V1.3.3 正式版\n"
+    body = ("DeepBuddy V1.4.1 正式版\n"
             "下载：\n"
-            "- 安装包直链：https://dabaifan.cn/download/DeepBuddy-v1.3.3.exe\n"
+            "- 安装包直链：https://dabaifan.cn/download/DeepBuddy-v1.4.1.exe\n"
             "SHA256: " + ("a" * 64) + "\n")
-    info = db._release_info({"tag_name": "v1.3.3", "name": "DeepBuddy V1.3.3", "body": body, "assets": []})
-    check("无附件时从正文提取 exe 直链", info["download_url"] == "https://dabaifan.cn/download/DeepBuddy-v1.3.3.exe", info)
+    info = db._release_info({"tag_name": "v1.4.1", "name": "DeepBuddy V1.4.1", "body": body, "assets": []})
+    check("无附件时从正文提取 exe 直链", info["download_url"] == "https://dabaifan.cn/download/DeepBuddy-v1.4.1.exe", info)
     check("标记为直接下载", info["direct_download"] is True, info)
     check("从正文提取 SHA256", info["sha256"] == "a" * 64, info)
     check("新版 tag 判定为有更新", info["has_update"] is True, info)
 
     info2 = db._release_info({
-        "tag_name": "v1.3.3", "body": "直链 https://dabaifan.cn/download/DeepBuddy-v1.3.3.exe。\nSHA-256：" + "b" * 64 + "。",
+        "tag_name": "v1.4.1", "body": "直链 https://dabaifan.cn/download/DeepBuddy-v1.4.1.exe。\nSHA-256：" + "b" * 64 + "。",
         "assets": [{"name": "DeepBuddy.exe", "browser_download_url": "https://gitee.com/x/DeepBuddy.exe"}]})
     check("有 exe 附件时优先用附件", info2["download_url"] == "https://gitee.com/x/DeepBuddy.exe", info2)
     check("附件 + 正文哈希同时解析", info2["sha256"] == "b" * 64, info2)
 
-    info3 = db._release_info({"tag_name": "v1.3.4", "body": "只有说明文字，没有安装包链接", "assets": [
-        {"name": "v1.3.4.zip", "browser_download_url": "https://gitee.com/x/v1.3.4.zip"}]})
-    check("无 exe 直链时退回发行版页面", info3["direct_download"] is False and info3["download_url"].endswith("/releases/tag/v1.3.4"), info3)
+    info3 = db._release_info({"tag_name": "v1.4.1", "body": "只有说明文字，没有安装包链接", "assets": [
+        {"name": "v1.4.1.zip", "browser_download_url": "https://gitee.com/x/v1.4.1.zip"}]})
+    check("无 exe 直链时退回发行版页面", info3["direct_download"] is False and info3["download_url"].endswith("/releases/tag/v1.4.1"), info3)
     check("正文链接过滤非 exe", db._extract_exe_url_from_text("看这里 https://dabaifan.cn/deepbuddy/index.html 和 https://dabaifan.cn/doc.txt") == "")
     check("正文链接去掉末尾标点", db._extract_exe_url_from_text("（https://dabaifan.cn/download/a.exe）") == "https://dabaifan.cn/download/a.exe")
 
@@ -248,7 +248,7 @@ try:
     for token in ('id="updProg"', 'id="updProgFill"', 'id="updProgPct"', "start_update_download",
                   "update_progress", "cancel_update_download", "apply_update", "重启安装", "取消下载",
                   "updateLaterAction", "syncUpdateDownloadUI", "renderUpdateSnapshot", "关掉弹窗也会继续下载",
-                  "v1.3.2"):
+                  "v1.4.0"):
         check("UI 含 " + token, token in html)
     i1 = html.find("async function doUpdateNow")
     i2 = html.find("async function applyUpdateNow")

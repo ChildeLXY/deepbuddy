@@ -129,7 +129,20 @@ def loop_chat(messages, model, cancel, timeout, tools=None):
 items3, _, _, _ = swarm.run("循环", [{"name": "查", "focus": "查"}], "", loop_chat,
                             "m", merge=False, tool_fn=lambda n, a: "hit",
                             schema=[{"type": "function"}])
-check("工具调用不超过上限", items3[0]["tool_calls"] == swarm.MAX_TOOL_CALLS,
+check("相同参数在第五次派发前被拦截", items3[0]["tool_calls"] == 4, items3[0]["tool_calls"])
+
+
+def distinct_chat(messages, model, cancel, timeout, tools=None):
+    reply = loop_chat(messages, model, cancel, timeout, tools)
+    for call in reply["tool_calls"]:
+        call["function"]["arguments"] = '{"pattern":"x%d"}' % seen2["n"]
+    return reply
+
+
+items3, _, _, _ = swarm.run("上限", [{"name": "查", "focus": "查"}], "", distinct_chat,
+                            "m", merge=False, tool_fn=lambda n, a: "hit",
+                            schema=[{"type": "function"}])
+check("不同参数可调用至上限", items3[0]["tool_calls"] == swarm.MAX_TOOL_CALLS,
       (items3[0]["tool_calls"], swarm.MAX_TOOL_CALLS))
 check("到上限后仍给结论", items3[0]["text"] == "强制结论", items3[0]["text"])
 

@@ -121,8 +121,8 @@ if os.path.isfile(path2):
 print("[5] finish 谎报成功拦截")
 check("真没产出时判为谎报",
       db._fake_finish_path("文档已创建，文件地址为：D:\\nope.docx", []) == "D:\\nope.docx")
-check("有产出时不算谎报",
-      db._fake_finish_path("文档已创建，文件地址为：D:\\nope.docx", ["D:\\real.docx"]) is None)
+check("其他产出不能证明目标已完成",
+      db._fake_finish_path("文档已创建，文件地址为：D:\\nope.docx", ["D:\\real.docx"]) == r"D:\nope.docx")
 check("普通答复不误伤",
       db._fake_finish_path("这个文件不存在，建议先检查 D:\\a.txt", []) is None)
 check("finish 不带路径不误伤",

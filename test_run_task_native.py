@@ -161,7 +161,7 @@ def main():
               for m in hist if m.get("role") == "assistant"), "坏参数原文保留在历史里")
 
     print("F. 防伪 finish：说生成了但文件不在 → 打回一次")
-    answer = "已生成文档：D:\\DeepBuddy\\workspace\\_not_exist.docx"
+    answer = "已生成文档：" + os.path.join(db.WORK_DIR, "_native_t.docx")
     script = Script([
         native("", [call("f1", "finish", {"answer": answer})]),
         native("", [call("d1", "write_docx", {"path": os.path.join(db.WORK_DIR, "_native_t.docx"),

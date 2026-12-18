@@ -15,14 +15,14 @@ def check(name, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + name + (("  -> " + str(detail)) if (detail and not cond) else ""))
 
 
-check("当前版本为 1.3.2", db.APP_VERSION == "1.3.2", db.APP_VERSION)
-check("版本元组可比较", db._version_tuple("v1.3.2") == (1, 3, 2), db._version_tuple("v1.3.2"))
-check("1.3.2 高于 1.3.1", db._version_tuple("1.3.2") > db._version_tuple("1.3.1"))
+check("当前版本为 1.4.0", db.APP_VERSION == "1.4.0", db.APP_VERSION)
+check("版本元组可比较", db._version_tuple("v1.3.4") == (1, 3, 4), db._version_tuple("v1.3.4"))
+check("1.3.4 高于 1.3.3", db._version_tuple("1.3.4") > db._version_tuple("1.3.3"))
 check("空版本不报错", db._version_tuple("") == (0,))
 
 fake = {
-    "tag_name": "v1.3.3",
-    "name": "DeepBuddy V1.3.3",
+    "tag_name": "v1.4.1",
+    "name": "DeepBuddy V1.4.1",
     "body": "新版本说明",
     "created_at": "2026-12-16T10:00:00+08:00",
     "assets": [
@@ -32,24 +32,24 @@ fake = {
 }
 info = db._release_info(fake)
 check("新 tag 判定为有更新", info["ok"] and info["has_update"], info)
-check("返回最新版本号", info["latest"] == "1.3.3", info)
+check("返回最新版本号", info["latest"] == "1.4.1", info)
 check("优先返回 exe 附件", info["download_url"].endswith("DeepBuddy.exe"), info)
-check("发行版页面地址", info["release_url"].endswith("/releases/tag/v1.3.3"), info)
+check("发行版页面地址", info["release_url"].endswith("/releases/tag/v1.4.1"), info)
 
-same = dict(fake, tag_name="v1.3.2")
+same = dict(fake, tag_name="v1.4.0")
 check("同版本不提示更新", db._release_info(same)["has_update"] is False)
 
-older = dict(fake, tag_name="v1.3.0")
+older = dict(fake, tag_name="v1.3.4")
 check("线上旧版本不提示更新", db._release_info(older)["has_update"] is False)
 
 check("bad release 不崩", db._release_info({})["ok"] is False)
 
 web_payload = {
     "release": {
-        "tag": {"name": "v1.3.3"},
+        "tag": {"name": "v1.4.1"},
         "release": {
-            "title": "DeepBuddy V1.3.3",
-            "description": "修复更新检测\n- 直链：https://dabaifan.cn/download/DeepBuddy-v1.3.3.exe\nSHA256: " + "c" * 64,
+            "title": "DeepBuddy V1.4.1",
+            "description": "修复更新检测\n- 直链：https://dabaifan.cn/download/DeepBuddy-v1.4.1.exe\nSHA256: " + "c" * 64,
             "created_at": "2026-12-17T10:00:00+08:00",
             "attach_files": [],
         },
@@ -57,10 +57,10 @@ web_payload = {
 }
 web_rel = db._release_from_web_payload(web_payload)
 web_info = db._release_info(web_rel) if web_rel else {}
-check("Gitee 网页版发行版数据可解析", web_rel and web_rel.get("tag_name") == "v1.3.3", web_rel)
+check("Gitee 网页版发行版数据可解析", web_rel and web_rel.get("tag_name") == "v1.4.1", web_rel)
 check("网页版发行版判定新版本", web_info.get("has_update") is True, web_info)
 check("网页版发行版能提取直链与哈希",
-      web_info.get("download_url", "").endswith("DeepBuddy-v1.3.3.exe") and web_info.get("sha256") == "c" * 64,
+      web_info.get("download_url", "").endswith("DeepBuddy-v1.4.1.exe") and web_info.get("sha256") == "c" * 64,
       web_info)
 check("网页版空数据不崩", db._release_from_web_payload({}) is None)
 
@@ -92,7 +92,7 @@ try:
 finally:
     db.urllib.request.urlopen = _old_urlopen
     db._UPDATE_CACHE["data"] = None
-check("API 403 自动回退网页版数据", fb.get("ok") and fb.get("latest") == "1.3.3", fb)
+check("API 403 自动回退网页版数据", fb.get("ok") and fb.get("latest") == "1.4.1", fb)
 check("回退请求了网页版地址", any("/releases/latest" in u and "/api/v5/" not in u for u in _calls), _calls)
 info_app = db.Api().app_info()
 check("app_info 返回版本", info_app.get("version") == db.APP_VERSION)

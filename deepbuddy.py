@@ -47,6 +47,7 @@ import computer_tools # 电脑键鼠接管（pyautogui）
 import loop_guard     # 死循环监控：重复动作 / 同结果 / 同错误 / 步数预算
 import workspace_monitor  # 工作区监控 Agent：文件变化 → 执行图谱节点
 import swarm              # 蜂群 v3：并发子 Agent（可执行子任务 + 汇总）
+import runtime as rt_runtime  # Runtime 2.0：Run / 事件流 / 检查点 / 产物索引 / 预算成本
 import apply_patch        # 补丁式多文件编辑（参考 openai/codex 的补丁格式）
 import project_doc        # 项目说明分层加载（DEEPBUDDY.md / AGENTS.md / CLAUDE.md）
 import execpolicy         # 命令前缀规则（破甲模式下只记录不拦）
@@ -55,6 +56,7 @@ import worktree_util      # git worktree 工作副本
 import remote_control     # 手机扫码远程控制（局域网控制页 + 二维码）
 import bot_channel        # 手机机器人通道（微信 / QQ 扫码绑定，聊天窗口远程控制）
 import app_updater        # 应用内更新（后台下载、校验、隐藏脚本替换重启）
+import voice_input        # 语音输入：本地麦克风录音 + faster-whisper 离线转写
 
 import webview
 
@@ -97,8 +99,13 @@ ATTACH_DIR = os.path.join(WORK_DIR, "_attachments")
 # 环境里会被清掉，所以除了 localStorage 再写一一份到磁盘做兜底。
 CONFIG_PATH = os.path.join(_DATA_BASE, "config.json")
 # 当前版本与更新检查：Gitee 发行版作为唯一更新源。
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.4.0"
 APP_REPO = "liu-xingyuec/deepbuddy"
+# Runtime 2.0 数据目录（runs / events / checkpoints / artifacts / budget.json）
+try:
+    rt_runtime.init(os.path.join(_DATA_BASE, "runtime"))
+except Exception:
+    pass
 APP_RELEASES_URL = "https://gitee.com/%s/releases" % APP_REPO
 OLLAMA = "http://localhost:11434"
 # Bonsai-2 必须跑在 PrismML 的 llama.cpp fork（llama-server）上：它的权重是三元 +
@@ -348,7 +355,7 @@ SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的
               按内容搜索，返回「文件:行号: 命中行」；glob 可限定文件类型，支持逗号分隔。
 - glob        {"pattern":"**/*.py","path":"目录"}   按文件名找文件（支持 ** 递归，按时间倒序）
 - swarm       {"goal":"总目标","mode":"work","roles":[{"name":"执行","focus":"完成改动并验证","icon":"code"},{"name":"审查","focus":"核对改动与遗漏","depends_on":["执行"]}],"context":"可选已知信息","verify":true,"max_workers":4}
-              蜂群 v4：把任务拆给 2–6 个子 Agent（没给 roles 时自动规划），可读写文件、
+              蜂群：自动规划或提供 2–16 个角色，最多4个并发。角色可指定 priority 0到9 和 tier=main/worker/auto。可读写文件、
               跑验证并回报改动；带 depends_on 的子任务会等上游完成并把上游结果交给下游；
               结束后质量审计 Agent 只读核对证据，再 Markdown 汇总裁决。
               mode="work"（默认）执行；mode="advice" 只读分析；verify 默认 true。
@@ -557,10 +564,18 @@ def _emit(tid, kind, **kw):
     kw["kind"] = kind
     kw["t"] = time.strftime("%H:%M:%S")
     with _LOCK:
+        if kind == "workspace" and tid not in TASKS:
+            return
         t = TASKS.setdefault(tid, {"events": [], "done": False, "cursor": 0,
                                    "cancel": threading.Event(), "confirm_event": None,
                                    "confirm_result": None, "step": 0,
                                    "started": ""})
+        if kind == "final":
+            if _is_cancelled(t.get("cancel")):
+                raise TaskCancelled()
+            t["closing"] = True
+        elif kind == "workspace" and (t.get("done") or t.get("closing")):
+            return
         # 执行图谱按「第几步」分层：工具可能在并发线程里 emit，所以步数存在
         # 任务对象上，而不是 thread-local，保证所有事件都带上正确的层号。
         kw.setdefault("step", int(t.get("step") or 0))
@@ -577,6 +592,11 @@ def _emit(tid, kind, **kw):
             rec = {k: (v[:600] if isinstance(v, str) else v)
                    for k, v in kw.items() if k not in ("kind", "t")}
             rollout.append_event(tid, kind, **rec)
+    except Exception:
+        pass
+    # Runtime 2.0 统一事件流：附 seq / run_id / ts / time，和 Rust 探索版共享同一协议
+    try:
+        rt_runtime.append_event(tid, kw)
     except Exception:
         pass
 
@@ -639,21 +659,11 @@ def _think_close():
 
 
 def _run_task_threaded(tid, *a, **kw):
-    """任务线程入口：把 tid 绑到 thread-local，思考链才知道推给谁。"""
-    _TL.tid = tid
-    _TL.think_buf, _TL.think_open, _TL.think_last = [], False, 0.0
-    mon = workspace_monitor.start(tid, WORK_DIR, _emit)
+    _TL.watch_workspace = True
     try:
         return run_task(tid, *a, **kw)
     finally:
-        try:
-            mon.stop()
-        except Exception:
-            pass
-        try:
-            _think_close()
-        finally:
-            _TL.tid = None
+        _TL.watch_workspace = False
 
 
 def _wait_confirm(tid, timeout=CONFIRM_TIMEOUT):
@@ -732,15 +742,26 @@ def _long_checkpoint(tid, messages, step, deadline, model, budget_secs, done=Fal
 
 
 def _maybe_long_checkpoint(tid, messages, step, deadline, model, mode, budget_secs):
-    """长任务每 10 步或每 60 秒落一次盘，避免频繁写大 JSON。"""
-    if mode != "long":
-        return
+    """长任务每 10 步或每 60 秒落一次盘，避免频繁写大 JSON。
+
+    Runtime 2.0：任意模式都按「每 5 步或 15 秒」写统一检查点（runtime/checkpoints/<tid>.json），
+    使普通任务也能在中断后从最近一步恢复；长任务继续保留 `_long` 检查点兼容旧逻辑。
+    """
     now = time.time()
     t = TASKS.get(tid) or {}
-    if step != 1 and step % 10 != 0 and now - float(t.get("_long_ckpt_ts") or 0) < 60:
-        return
-    t["_long_ckpt_ts"] = now
-    _long_checkpoint(tid, messages, step, deadline, model, budget_secs)
+    if mode == "long":
+        if step != 1 and step % 10 != 0 and now - float(t.get("_long_ckpt_ts") or 0) < 60:
+            pass
+        else:
+            t["_long_ckpt_ts"] = now
+            _long_checkpoint(tid, messages, step, deadline, model, budget_secs)
+    try:
+        if step == 1 or step % 5 == 0 or now - float(t.get("_rt_ckpt_ts") or 0) >= 15:
+            t["_rt_ckpt_ts"] = now
+            rt_runtime.save_checkpoint(tid, messages, step, model=model,
+                                       title=str(t.get("title") or ""))
+    except Exception:
+        pass
 
 
 def _save_session(tid):
@@ -975,7 +996,16 @@ def _ctx_for_model(model):
 
 def _apply_model_ctx(model):
     try:
-        ctx_budget.set_model_window(model, _ctx_for_model(model))
+        window = _ctx_for_model(model)
+        if model.endswith(CPP_SUFFIX) and os.path.isfile(model[:-len(CPP_SUFFIX)]):
+            status = _llama_status()
+            if (status.get("running") and status.get("n_ctx") and
+                    os.path.normcase(status.get("model") or "") == os.path.normcase(model[:-len(CPP_SUFFIX)])):
+                window = int(status["n_ctx"])
+        ctx_budget.set_model_window(model, window)
+        task = TASKS.get(getattr(_TL, "tid", None))
+        if task is not None:
+            task["context_window"] = window
     except Exception:
         pass
 
@@ -1844,7 +1874,7 @@ def _api_chat(messages, model, pid, num_predict=3000, timeout=300,
 
     def _call_stream(body):
         return _stream_chat(url, body, _LOCAL, timeout, cancel, "openai",
-                            headers=headers)
+                            headers=headers, include_usage=True)
 
     try:
         try:
@@ -1872,11 +1902,14 @@ def _api_chat(messages, model, pid, num_predict=3000, timeout=300,
         raise
     except Exception:
         pass   # 不支持流式的端点回退到普通请求
+    if _is_cancelled(cancel):
+        raise TaskCancelled()
     payload["stream"] = False
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers=headers)
     with _LOCAL.open(req, timeout=timeout) as r:
         out = json.loads(r.read().decode("utf-8"))
+    _record_usage(_response_usage(out))
     ch = (out.get("choices") or [{}])[0]
     msg = ch.get("message") or {}
     return _resp((msg.get("content") or "").strip(),
@@ -1900,6 +1933,152 @@ class TaskCancelled(Exception):
 
 def _is_cancelled(cancel):
     return cancel is not None and getattr(cancel, "is_set", lambda: False)()
+
+def _check_cancel(tid):
+    if _is_cancelled(TASKS.get(tid, {}).get("cancel")):
+        raise TaskCancelled()
+
+# ---------------- API 用量 / 缓存命中统计（输入框缓存圈） ----------------
+# 口径与云端 OpenAI 兼容接口一致：prompt_tokens 包含 cached_tokens，
+# 缓存命中率 = cached_tokens / prompt_tokens。每次用户任务开始时清零，
+# 统计本次任务内（含多步工具调用 / 蜂群子 Agent）全部模型请求的累计值。
+_USAGE_LOCK = threading.RLock()
+_USAGE_STATS = {
+    "calls": 0, "prompt_tokens": 0, "cached_tokens": 0,
+    "completion_tokens": 0, "last_prompt_tokens": 0,
+    "last_cached_tokens": 0, "last_completion_tokens": 0, "unknown_calls": 0,
+}
+
+
+def _usage_bucket(tid=None):
+    tid = tid if tid is not None else getattr(_TL, "usage_tid", None) or getattr(_TL, "tid", None)
+    if not tid:
+        return _USAGE_STATS
+    task = TASKS.get(tid)
+    if task is None:
+        return dict.fromkeys(_USAGE_STATS, 0)
+    return task.setdefault("usage", dict.fromkeys(_USAGE_STATS, 0))
+
+
+def _reset_usage_stats():
+    with _USAGE_LOCK:
+        _usage_bucket().update(dict.fromkeys(_USAGE_STATS, 0))
+
+
+def _response_usage(response):
+    usage = response.get("usage")
+    if _parse_usage_numbers(usage):
+        return usage
+    timings = response.get("timings")
+    if isinstance(timings, dict) and ("prompt_n" in timings or "predicted_n" in timings):
+        return {"prompt_tokens": timings.get("prompt_n"),
+                "completion_tokens": timings.get("predicted_n")}
+    if "prompt_eval_count" in response or "eval_count" in response:
+        return {"prompt_tokens": response.get("prompt_eval_count"),
+                "completion_tokens": response.get("eval_count")}
+    return None
+
+
+def _parse_usage_numbers(usage):
+    """从各家 OpenAI 兼容 usage 里提取 (prompt, completion, cached)。
+
+    兼容：
+      - OpenAI / 火山方舟：prompt_tokens_details.cached_tokens
+      - DeepSeek 官方：prompt_cache_hit_tokens / prompt_cache_miss_tokens
+      - 部分网关：input_tokens_details.cached_tokens、input_tokens/output_tokens
+    """
+    if not isinstance(usage, dict):
+        return None
+    def _i(v):
+        try:
+            if isinstance(v, bool):
+                return 0
+            return max(0, int(v or 0))
+        except (TypeError, ValueError):
+            return 0
+    prompt = usage.get("prompt_tokens")
+    if prompt is None:
+        prompt = usage.get("input_tokens")
+    completion = usage.get("completion_tokens")
+    if completion is None:
+        completion = usage.get("output_tokens")
+    hit = usage.get("prompt_cache_hit_tokens")
+    miss = usage.get("prompt_cache_miss_tokens")
+    if prompt is None and (hit is not None or miss is not None):
+        prompt = _i(hit) + _i(miss)
+    cached = None
+    for box_key in ("prompt_tokens_details", "input_tokens_details"):
+        box = usage.get(box_key)
+        if isinstance(box, dict) and box.get("cached_tokens") is not None:
+            cached = box.get("cached_tokens")
+            break
+    if cached is None:
+        cached = usage.get("cached_tokens")
+        if cached is None:
+            cached = hit
+    if cached is None:
+        cached = 0
+    p, c, k = _i(prompt), _i(completion), _i(cached)
+    if p <= 0 and c <= 0 and k <= 0:
+        return None
+    # 个别网关会把 cached 记成大于 prompt，按输入 token 封顶避免出现 >100%
+    if p > 0 and k > p:
+        k = p
+    return p, c, k
+
+
+def _record_usage(usage):
+    parsed = _parse_usage_numbers(usage)
+    p, c, k = parsed or (0, 0, 0)
+    usage_row = getattr(swarm.meter,"usage",None)
+    if usage_row is not None:
+        for key,val in (("input",p),("output",c),("cached",k),("calls",1),("unknown",int(not parsed))):
+            usage_row[key] += val
+    tid = getattr(_TL, "usage_tid", None) or getattr(_TL, "tid", None)
+    t = TASKS.get(tid)
+    # 在同一把锁内按顺序提交快照，防止慢请求用旧数值覆盖新值。
+    with _USAGE_LOCK:
+        stats = _usage_bucket(tid)
+        stats["calls"] += 1
+        stats["unknown_calls"] += int(not parsed)
+        stats["prompt_tokens"] += p
+        stats["completion_tokens"] += c
+        stats["cached_tokens"] += k
+        stats.update(last_prompt_tokens=p, last_completion_tokens=c, last_cached_tokens=k)
+        if not t or t.get("done"):
+            return
+        try:
+            model = getattr(_TL, "usage_model", None) or t.get("model") or DEFAULT_MODEL
+            row = t.setdefault("by_model", {}).setdefault(model, dict(
+                calls=0, prompt_tokens=0, completion_tokens=0, cached_tokens=0, unknown_calls=0))
+            row["calls"] += 1
+            row["unknown_calls"] += int(not parsed)
+            row["prompt_tokens"] += p
+            row["completion_tokens"] += c
+            row["cached_tokens"] += k
+            budget_state = rt_runtime.update_usage(tid, _usage_stats(tid), model=t.get("model"))
+        except Exception as exc:
+            print("用量保存失败", tid, exc)
+            return
+    if budget_state and budget_state.get("over") and budget_state.get("enforce"):
+        with _LOCK:
+            if TASKS.get(tid) is t and not t.get("done") and not t["cancel"].is_set():
+                t["cancel"].set()
+                _emit(tid, "status", text="任务预算已超出，按预算强制策略停止执行。")
+
+
+def _usage_stats(tid=None):
+    with _USAGE_LOCK:
+        snap = dict(_usage_bucket(tid))
+        task = TASKS.get(tid or getattr(_TL, "usage_tid", None) or getattr(_TL, "tid", None))
+        if task:
+            snap["by_model"] = {m: dict(row) for m, row in task.get("by_model", {}).items()}
+    prompt = int(snap.get("prompt_tokens") or 0)
+    cached = int(snap.get("cached_tokens") or 0)
+    pct = (cached * 100.0 / prompt) if prompt > 0 else 0.0
+    snap.update({"ok": True, "cache_hit_pct": round(pct, 1),
+                 "cache_hit_ratio": round(pct / 100.0, 4)})
+    return snap
 
 
 def _acc_tool_call(slots, idx, tc):
@@ -1925,7 +2104,8 @@ def _acc_tool_call(slots, idx, tc):
         slot["function"]["arguments"] += str(args)
 
 
-def _stream_chat(url, payload, opener, timeout, cancel, provider, headers=None):
+def _stream_chat(url, payload, opener, timeout, cancel, provider, headers=None,
+                 include_usage=False):
     """可中断的流式模型请求：逐段读取，每段之间检查 cancel。
 
     这是「停止」按钮能真正生效的关键——stream=False 时 urllib 会一直阻塞到
@@ -1936,12 +2116,19 @@ def _stream_chat(url, payload, opener, timeout, cancel, provider, headers=None):
     provider:
       'ollama'  — Ollama / 云端兼容代理，每行一个 JSON，message 里是增量片段
       'openai'  — OpenAI 兼容 SSE（llama-server），data: {...}，delta 里是增量
+    include_usage=True 时在 OpenAI 兼容流式请求里附带 stream_options，要求端点
+    在最后一个 chunk 返回 usage（含 cached_tokens），用于缓存命中统计。
     返回 (content, thinking, tool_calls)；流式若完全没吐内容（代理不支持 stream），
     调用方会回退到原来的非流式请求。
     """
     content_parts, think_parts, slots = [], [], {}
+    if _is_cancelled(cancel):
+        raise TaskCancelled()
     payload = dict(payload)
     payload["stream"] = True
+    if provider == "openai" and include_usage:
+        payload.setdefault("stream_options", {"include_usage": True})
+    last_usage = None
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     hdrs = {"Content-Type": "application/json"}
     if headers:
@@ -1955,18 +2142,22 @@ def _stream_chat(url, payload, opener, timeout, cancel, provider, headers=None):
                 line = raw.decode("utf-8", "ignore").strip() if isinstance(raw, bytes) else raw.strip()
                 if not line:
                     continue
-                if provider == "openai":
-                    if not line.startswith("data:"):
-                        continue
+                if provider != "openai" and line.startswith("data:"):
                     line = line[5:].strip()
+                if provider == "openai":
+                    if line.startswith("data:"):
+                        line = line[5:].strip()
+                    elif not line.startswith("{"):
+                        continue
                     if not line or line == "[DONE]":
                         break
                     try:
                         chunk = json.loads(line)
                     except Exception:
                         continue
+                    last_usage = _response_usage(chunk) or last_usage
                     ch = (chunk.get("choices") or [{}])[0]
-                    delta = ch.get("delta") or {}
+                    delta = ch.get("delta") or ch.get("message") or {}
                     if delta.get("content"):
                         content_parts.append(delta["content"])
                     piece = delta.get("reasoning_content") or delta.get("reasoning")
@@ -1981,7 +2172,9 @@ def _stream_chat(url, payload, opener, timeout, cancel, provider, headers=None):
                         chunk = json.loads(line)
                     except Exception:
                         continue
-                    m = chunk.get("message") or {}
+                    last_usage = _response_usage(chunk) or last_usage
+                    choice = (chunk.get("choices") or [{}])[0]
+                    m = chunk.get("message") or choice.get("delta") or choice.get("message") or {}
                     if m.get("content"):
                         content_parts.append(m["content"])
                     piece = m.get("thinking") or m.get("reasoning_content")
@@ -1995,6 +2188,8 @@ def _stream_chat(url, payload, opener, timeout, cancel, provider, headers=None):
                         break
     finally:
         _think_close()
+    if content_parts or think_parts or slots:
+        _record_usage(last_usage)
     return ("".join(content_parts).strip(), "".join(think_parts).strip(),
             [slots[k] for k in sorted(slots)])
 
@@ -2013,7 +2208,7 @@ def _cloud_chat(messages, model, num_predict=3000, timeout=300, json_mode=False,
     msgs = fc.to_ollama_messages(messages)
     payload = {"model": model, "messages": msgs,
                "options": {"temperature": 0.2, "num_predict": num_predict,
-                           "num_ctx": 8192}}
+                           "num_ctx": _ctx_for_model(model + CLOUD_SUFFIX)}}
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
@@ -2029,13 +2224,16 @@ def _cloud_chat(messages, model, num_predict=3000, timeout=300, json_mode=False,
         raise
     except Exception:
         pass   # 代理不支持流式：回退到原来的非流式请求
+    if _is_cancelled(cancel):
+        raise TaskCancelled()
     payload["stream"] = False
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data,
                                  headers={"Content-Type": "application/json"})
     with _LOCAL.open(req, timeout=timeout) as r:
         out = json.loads(r.read().decode("utf-8"))
-    msg = out.get("message") or {}
+    _record_usage(_response_usage(out))
+    msg = out.get("message") or (out.get("choices") or [{}])[0].get("message") or {}
     return _resp((msg.get("content") or "").strip(),
                  (msg.get("thinking") or "").strip(),
                  msg.get("tool_calls") or [])
@@ -2050,7 +2248,7 @@ def _plugin_chat(messages, model, num_predict=3000, timeout=300,
     msgs = fc.to_ollama_messages(messages)
     payload = {"model": model, "messages": msgs,
                "options": {"temperature": 0.2, "num_predict": num_predict,
-                           "num_ctx": 8192}}
+                           "num_ctx": _ctx_for_model(model + PLUGIN_SUFFIX)}}
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
@@ -2064,13 +2262,16 @@ def _plugin_chat(messages, model, num_predict=3000, timeout=300,
         raise
     except Exception:
         pass
+    if _is_cancelled(cancel):
+        raise TaskCancelled()
     payload["stream"] = False
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data,
                                  headers={"Content-Type": "application/json"})
     with _LOCAL.open(req, timeout=timeout) as r:
         out = json.loads(r.read().decode("utf-8"))
-    msg = out.get("message") or {}
+    _record_usage(_response_usage(out))
+    msg = out.get("message") or (out.get("choices") or [{}])[0].get("message") or {}
     return _resp((msg.get("content") or "").strip(),
                  (msg.get("thinking") or "").strip(),
                  msg.get("tool_calls") or [])
@@ -2093,19 +2294,22 @@ def _cpp_chat(messages, model, num_predict=3000, timeout=300, json_mode=False,
     url = LLAMA_CPP + "/v1/chat/completions"
     try:
         content, thinking, calls = _stream_chat(url, payload, _LOCAL, timeout,
-                                                cancel, "openai")
+                                                cancel, "openai", include_usage=True)
         if content or thinking or calls:
             return _resp(content, thinking, calls)
     except TaskCancelled:
         raise
     except Exception:
         pass   # 端点不支持流式：回退到原来的非流式请求
+    if _is_cancelled(cancel):
+        raise TaskCancelled()
     payload["stream"] = False
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data,
                                  headers={"Content-Type": "application/json"})
     with _LOCAL.open(req, timeout=timeout) as r:
         out = json.loads(r.read().decode("utf-8"))
+    _record_usage(_response_usage(out))
     ch = (out.get("choices") or [{}])[0]
     msg = ch.get("message") or {}
     content = (msg.get("content") or "").strip()
@@ -2132,6 +2336,8 @@ def chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
     cancel 是 threading.Event：流式读取期间一旦置位就抛 TaskCancelled，
     让用户点「停止」能立刻打断生成中的模型，而不是干等 300 秒超时。
     """
+    if _is_cancelled(cancel):
+        raise TaskCancelled()
     rv = str(reasoning or "").strip().lower()
     if rv not in REASONING_LEVELS:
         rv = ""
@@ -2221,7 +2427,9 @@ def _split_think(content, thinking):
 
 
 def ollama_chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
-                timeout=300, num_ctx=8192, json_mode=False, cancel=None, tools=None):
+                timeout=300, num_ctx=None, json_mode=False, cancel=None, tools=None):
+    if num_ctx is None:
+        num_ctx = _ctx_for_model(model)
     msgs = fc.to_ollama_messages(messages)
     payload = {"model": model, "messages": msgs,
                "options": {"temperature": 0.2, "num_predict": num_predict, "num_ctx": num_ctx}}
@@ -2241,13 +2449,16 @@ def ollama_chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
         raise
     except Exception:
         pass   # 老版本 Ollama 不支持流式：回退到非流式
+    if _is_cancelled(cancel):
+        raise TaskCancelled()
     payload["stream"] = False
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(OLLAMA + "/api/chat", data=data,
                                  headers={"Content-Type": "application/json"})
     with _LOCAL.open(req, timeout=timeout) as r:
         out = json.loads(r.read().decode("utf-8"))
-    msg = out.get("message") or {}
+    _record_usage(_response_usage(out))
+    msg = out.get("message") or (out.get("choices") or [{}])[0].get("message") or {}
     return _resp((msg.get("content") or "").strip(),
                  (msg.get("thinking") or "").strip(),
                  msg.get("tool_calls") or [])
@@ -4041,11 +4252,53 @@ _SWARM_PATH_LOCKS = {}
 _SWARM_PATH_LOCKS_GUARD = threading.Lock()
 
 
+class _LoopbackOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_STRATA_ROOT = "http://127.0.0.1:18300/v1/"
+_STRATA_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}), _LoopbackOnly())
+
+
+def _strata_model():
+    try:
+        with _STRATA_HTTP.open(_STRATA_ROOT+"models", timeout=.6) as response:
+            for entry in json.load(response).get("data",[]):
+                name = entry.get("id","")
+                if entry.get("owned_by")=="strata" and re.fullmatch(r"[\w./:-]{1,150}",name):
+                    return name+"#strata"
+    except Exception:
+        pass
+    return ""
+
+
+def _strata_worker(messages, model, cancel, timeout, tools):
+    if _is_cancelled(cancel):
+        raise TaskCancelled()
+    payload = dict(model=model.removesuffix("#strata"),messages=messages,temperature=.2,
+                   max_tokens=1600,stream=False,chat_template_kwargs={"enable_thinking":False})
+    if tools:
+        payload["tools"]=tools
+    request = urllib.request.Request(_STRATA_ROOT+"chat/completions",
+        data=json.dumps(payload,ensure_ascii=False).encode(),headers={"Content-Type":"application/json"})
+    with _STRATA_HTTP.open(request,timeout=timeout) as response:
+        data = json.load(response)
+    _record_usage(_response_usage(data))
+    if _is_cancelled(cancel):
+        raise TaskCancelled()
+    message = data["choices"][0]["message"]
+    return _resp(message.get("content") or "","",message.get("tool_calls") or [])
+
+
 def _swarm_chat(messages, model, cancel, timeout, tools=None):
-    # 子 Agent 默认 low 思考，速度和成本更稳；正文仍给足 1600 token
-    resp = chat(messages=messages, model=model or _LAST_MODEL, think=False,
+    if str(model).endswith("#strata"):
+        return _strata_worker(messages,model,cancel,timeout,tools)
+    # 审计和复杂判断由主模型执行，常规工作角色使用低推理档。
+    review = bool(messages and str(messages[0].get("content","")).startswith(("你是 DeepBuddy 蜂群的质量审计","你是蜂群汇总裁决")))
+    resp = chat(messages=messages, model=model or _LAST_MODEL, think=review,
                 num_predict=1600, timeout=timeout, cancel=cancel,
-                tools=tools, reasoning="low")
+                tools=tools, reasoning="high" if review else "low")
     return resp or {}
 
 
@@ -4083,21 +4336,243 @@ def _swarm_tool(name, args):
     lk = _swarm_write_lock(name, args)
     try:
         if lk is not None:
-            with lk:
-                return str(TOOLS[name](args))
-        return str(TOOLS[name](args))
+            with _SWARM_COMMIT, lk:
+                return _tracked_tool(_current_tid(), name, args, TOOLS[name])
+        return _tracked_tool(_current_tid(), name, args, TOOLS[name])
+    except TaskCancelled:
+        raise
     except Exception as e:
         return "工具执行失败：%s" % e
 
 
+# Worker-local copy-on-write files. Shell commands are explicit commit boundaries.
+_SWARM_COMMIT = threading.RLock()
+_SWARM_RUNS = {}
+
+
+def _swarm_hash(path):
+    import hashlib
+    if not os.path.lexists(path):
+        return None
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+class _WorkerFiles:
+    def __init__(self, tid, rid, ancestors, signal, owners, worker_tool):
+        import tempfile
+        self.tid, self.rid, self.signal = tid, rid, signal
+        self.allowed = ancestors | {rid}
+        self.owners, self.live = owners, worker_tool
+        self.tmp = tempfile.TemporaryDirectory(prefix="db-worker-",ignore_cleanup_errors=True)
+        self.base, self.stage, self.out, self.original = {}, {}, {}, {}
+        self.conflict = ""
+        self.error = ""
+        self.executed = False
+
+    def close(self):
+        self.tmp.cleanup()
+
+    def check(self):
+        _check_cancel(self.tid)
+        if self.signal.is_set():
+            raise RuntimeError("子任务已停止")
+
+    def path(self, name):
+        actual = os.path.realpath(_abs(name))
+        p = os.path.normcase(actual)
+        self.original.setdefault(p,actual)
+        return p
+
+    def shadow(self, name):
+        p = self.path(name)
+        if not name or _is_credential_path(p) or os.path.isdir(p):
+            raise ValueError("不可写入该目标")
+        if p not in self.stage:
+            with _SWARM_COMMIT:
+                self.base.setdefault(p, _swarm_hash(p))
+                dest = os.path.join(self.tmp.name,str(len(self.stage)),os.path.basename(p))
+                os.makedirs(os.path.dirname(dest),exist_ok=True)
+                if os.path.exists(p):
+                    shutil.copy2(p,dest)
+                self.stage[p] = dest
+        return self.stage[p]
+
+    def call(self, name, args):
+        self.check()
+        args, err = tool_args.normalize(name, dict(args or {}))
+        if err:
+            return "错误："+str(err)
+        if name in swarm.EXEC_TOOLS:
+            with _SWARM_COMMIT:
+                self.commit()
+                self.check()
+                self.executed = True
+                swarm.meter.outputs = self.out
+                try:
+                    return self.live(name,args)
+                finally:
+                    swarm.meter.outputs = None
+        if name == "read_file" and args.get("path"):
+            p = self.path(args["path"])
+            if p in self.stage:
+                return str(TOOLS[name](dict(args,path=self.stage[p]))).replace(self.stage[p],p)
+            if not _is_credential_path(p) and p not in self.base:
+                if os.path.isfile(p):
+                    self.base[p] = _swarm_hash(p)
+                elif not os.path.exists(p):
+                    self.base[p] = None
+        if name not in swarm.WRITE_TOOLS:
+            return self.live(name,args)
+        try:
+            if name == "apply_patch":
+                patch = str(args.get("patch") or "")
+                ops = apply_patch.parse_patch(patch)
+                paths = {v for op in ops for v in (op["path"],op.get("move_to")) if v}
+                mapping = {v:self.shadow(v) for v in paths}
+                patch = re.sub(r"(?m)^(\*\*\* (?:Add File|Update File|Delete File|Move to):[ \t]*)([^\r\n]+)",
+                               lambda m:m[1]+mapping[m[2].strip()],patch)
+                for op in apply_patch.parse_patch(patch):
+                    for v in (op["path"],op.get("move_to")):
+                        if v and v not in mapping.values():
+                            raise ValueError("补丁路径不一致")
+                args = dict(args,patch=patch)
+            else:
+                args = dict(args,path=self.shadow(args.get("path")))
+            self.check()
+            result = str(TOOLS[name](args))
+            for p,shadow in self.stage.items():
+                result = result.replace(shadow,p)
+            if not swarm._ok_result(result):
+                self.error = result[:250]
+                return result
+            return result+"（暂存，执行命令前或角色成功后合并）"
+        except Exception as e:
+            self.error = str(e)
+            raise
+
+    def commit(self):
+        import tempfile
+        with _SWARM_COMMIT:
+            self.check()
+            if self.error:
+                raise RuntimeError(self.error)
+            changes = {}
+            for p,shadow in self.stage.items():
+                if self.owners.get(p,self.rid) not in self.allowed or _swarm_hash(p)!=self.base[p]:
+                    self.conflict = "文件冲突，未覆盖 "+p
+                    raise RuntimeError(self.conflict)
+                digest = _swarm_hash(shadow)
+                if digest != self.base[p]:
+                    if digest and not _verified_artifact(shadow):
+                        raise RuntimeError("无法验收文件 "+p)
+                    changes[p] = digest
+            undo = {}
+            try:
+                for p,digest in changes.items():
+                    self.check()
+                    os.makedirs(os.path.dirname(p),exist_ok=True)
+                    backup = os.path.join(self.tmp.name,"undo-"+str(len(undo)))
+                    if self.base[p]:
+                        shutil.copy2(p,backup)
+                    if _swarm_hash(p)!=self.base[p]:
+                        raise RuntimeError("合并时原文件发生变化 "+p)
+                    if digest:
+                        fd,temp = tempfile.mkstemp(dir=os.path.dirname(p))
+                        os.close(fd)
+                        try:
+                            shutil.copy2(self.stage[p],temp)
+                            os.replace(temp,self.original[p])
+                        finally:
+                            if os.path.exists(temp):
+                                os.remove(temp)
+                    else:
+                        os.remove(p)
+                    undo[p] = backup
+                    if _swarm_hash(p)!=digest:
+                        raise RuntimeError("文件哈希验证失败")
+                self.check()
+            except Exception:
+                for p,backup in reversed(list(undo.items())):
+                    if _swarm_hash(p)==changes[p]:
+                        if os.path.exists(backup):
+                            shutil.copy2(backup,p)
+                        elif os.path.exists(p):
+                            os.remove(p)
+                raise
+            for p,digest in changes.items():
+                self.owners[p] = self.rid
+                self.out[p] = digest
+                self.base[p] = digest
+                if digest and self.tid in TASKS:
+                    with _LOCK:
+                        files = TASKS[self.tid].setdefault("files",[])
+                        if p not in files:
+                            files.append(p)
+                            _emit(self.tid,"artifact",path=p,name=os.path.basename(p))
+            for shadow in self.stage.values():
+                for old in (shadow,shadow+".dbak"):
+                    if os.path.isfile(old):
+                        os.remove(old)
+            self.stage.clear()
+
+    def complete(self, item):
+        try:
+            if item["ok"]:
+                planned = {p for p,digest in self.out.items() if digest}
+                for p,shadow in self.stage.items():
+                    if _swarm_hash(shadow) != self.base[p]:
+                        if os.path.isfile(shadow):
+                            planned.add(p)
+                        else:
+                            planned.discard(p)
+                if item["mode"]=="work":
+                    missing = _fake_finish_path(item["text"],planned,staged=self.stage)
+                    if missing:
+                        raise RuntimeError("缺少本轮文件交付证据："+missing)
+                if not self.out and not planned and not self.executed and item["mode"]=="work" and re.search(
+                        r"已(?:成功)?(?:生成|写入|创建|修改|保存|导出).{0,60}(?:文件|\.\w{1,8})",item["text"]):
+                    raise RuntimeError("缺少本轮文件交付证据")
+                self.commit()
+        except Exception as e:
+            item.update(ok=False,status="conflict" if self.conflict else "failed",text=str(e),error=str(e))
+        if not item["ok"] and self.out:
+            item["text"] += "\n命令执行前已合并部分文件，请复核："+"、".join(list(self.out)[:12])
+        item["changed_files"] = [self.original.get(k,k) for k in self.out]
+        item["evidence"] = dict(self.out)
+
+
+
 def tool_swarm(args):
-    """把任务拆给 2–6 个并发子 Agent 执行，可读可写可运行，最后汇总裁决。"""
+    """把任务拆给 最多16个子任务、4个并发子 Agent 执行，可读可写可运行，最后汇总裁决。"""
     args = args or {}
     goal = str(args.get("goal") or "").strip()
     if not goal:
         return "错误：swarm 需要 goal（要说清楚总目标）。"
     tid = _current_tid()
     t = TASKS.get(tid) or {}
+    task_model = t.get("model") or _LAST_MODEL
+
+    def worker_chat(*a, **kw):
+        _check_cancel(tid)
+        prev = getattr(_TL, "usage_tid", None)
+        previous_model = getattr(_TL, "usage_model", None)
+        _TL.usage_model = kw.get("model") or (a[1] if len(a) > 1 else task_model)
+        _TL.usage_tid = tid
+        try:
+            return _swarm_chat(*a, **kw)
+        finally:
+            _TL.usage_tid = prev
+            _TL.usage_model = previous_model
+
+    def worker_tool(name, arguments):
+        _check_cancel(tid)
+        previous_tid = _current_tid()
+        _TOOL_CTX.tid = tid
+        try:
+            return _swarm_tool(name, arguments)
+        finally:
+            _TOOL_CTX.tid = previous_tid
     task_mode = str(t.get("mode") or "agent").lower()
     mode_arg = str(args.get("mode") or args.get("execution") or "").strip().lower()
     if mode_arg in ("advice", "advise", "readonly", "read", "ro", "参谋", "分析"):
@@ -4110,14 +4585,39 @@ def tool_swarm(args):
     if task_mode in ("ask", "plan"):
         mode = "advice"
 
-    roles = swarm._norm_roles(args.get("roles") or [])
+    # 蜂群 5.0 预览：零额外模型调用的启发式自适应路由 + 模型分级
+    route = rt_runtime.swarm_route(goal, args.get("context") or "", mode=mode)
+    if isinstance(route, dict):
+        route["explicit_roles"] = bool(args.get("roles"))
+    try:
+        rt_runtime.set_route(tid, route)
+    except Exception:
+        pass
+    _emit(tid, "route", decision=route.get("decision"), score=route.get("score"),
+          reasons=route.get("reasons") or [], tiering=route.get("tiering") or {},
+          suggested_workers=route.get("suggested_workers", 1))
+    force = str(args.get("force") or "").lower() in ("1", "true", "yes", "on")
+    if (not args.get("roles") and not force and route.get("adaptive", True)
+            and route.get("decision") == "solo"):
+        return ("【蜂群 5.0 自适应路由】该目标复杂度较低（score=%s），"
+                "判定为单 Agent 直干，不启动蜂群以免浪费规划/审计/汇总 Token。"
+                "请主 Agent 直接完成，并在最终答复里说明已直干。"
+                % route.get("score", 0))
+
+    if len(args.get("roles") or []) > swarm.MAX_TASKS:
+        return "错误：单次最多16个子任务，请拆分计划。"
+    try:
+        roles = swarm._norm_roles(args.get("roles") or [])
+    except ValueError as exc:
+        return "错误：蜂群角色配置无效 "+str(exc)
     planner_used = False
     if not roles:
         if any(k in goal for k in ("拆", "调研", "分析", "实现", "开发", "优化", "修复", "写", "做")):
             _emit(tid, "status", text="蜂群规划器正在把目标拆成带依赖的子任务…")
+        plan_workers = swarm.MAX_TASKS
         planned = swarm.plan_roles(goal, str(args.get("context") or ""),
-                                   _swarm_chat, _LAST_MODEL, cancel=t.get("cancel"),
-                                   timeout=60, mode=mode, max_workers=swarm.MAX_WORKERS,
+                                   worker_chat, task_model, cancel=t.get("cancel"),
+                                   timeout=60, mode=mode, max_workers=plan_workers,
                                    root=WORK_DIR)
         if planned:
             roles = planned
@@ -4128,7 +4628,7 @@ def tool_swarm(args):
                 {"name": "风险", "focus": "列出风险、成本与前置条件", "mode": "advice"}]
                if mode == "advice" else
                [{"name": "执行", "focus": "完成核心落地步骤"},
-                {"name": "验证", "focus": "并行检查实现并运行验证"},
+                {"name": "验证", "focus": "检查实现并运行验证","depends_on":["执行"]},
                 {"name": "风险", "focus": "检查遗漏、风险与前置条件"}])
         roles = swarm._norm_roles(src)
     for r in roles:
@@ -4158,14 +4658,60 @@ def tool_swarm(args):
     verify = (str(verify_arg).lower() not in ("0", "false", "no", "off", "")
               if isinstance(verify_arg, str) else bool(verify_arg))
 
-    _emit(tid, "swarm",
+    tier = dict(route.get("tiering") or {})
+    worker_model = str(tier.get("worker") or "").strip()
+    configured = str(rt_runtime.load_budget().get("swarm_worker_model") or "").strip()
+    # Auto-discovery is loopback-only. Explicit model preferences take precedence.
+    if configured.lower() in ("auto","strata") or (not configured and
+            (task_model.endswith(CLOUD_SUFFIX) or API_SUFFIX in task_model)):
+        local = _strata_model()
+        if configured.lower()=="strata" and not local:
+            return "错误：未检测到本机 Strata，请启动服务或调整蜂群工作模型。"
+        worker_model = local or "main"
+    if worker_model in ("main","main_model","auto"):
+        worker_model = ""
+    tier.update(worker=worker_model or "main",worker_model=worker_model or "main",enabled=bool(worker_model))
+    route["tiering"]=tier
+    try:
+        rt_runtime.set_route(tid,route)
+    except Exception:
+        pass
+    control = swarm.Control()
+    owners = {}
+    def transaction(rid, ancestors, signal):
+        return _WorkerFiles(tid,rid,ancestors,signal,owners,worker_tool)
+
+    def verify_outputs(items):
+        expected = {}
+        for x in sorted(items,key=lambda x:x.get("wave",1)):
+            for path,digest in x.get("evidence",{}).items():
+                expected[path]=(x,digest)
+        for path,(x,digest) in expected.items():
+            try:
+                valid = _swarm_hash(path)==digest and (not digest or _verified_artifact(path))
+            except OSError:
+                valid = False
+            if not valid:
+                reason="交付前文件发生变化或无法读取："+path
+                x.update(ok=False,status="conflict",text=reason,error=reason)
+    transaction.verify_outputs = verify_outputs
+    def is_local(selected):
+        bare, pid = _api_split(selected)
+        if pid:
+            base = (_api_provider(pid) or {}).get("base_url","")
+            return urllib.parse.urlparse(base).hostname in ("127.0.0.1","localhost","::1")
+        return not selected.endswith((PLUGIN_SUFFIX,CLOUD_SUFFIX))
+    transaction.is_local = is_local
+    _emit(tid, "swarm", run_key=control.key,
           roles=[{"id": r["id"], "name": r["name"], "focus": r["focus"],
                   "icon": r["icon"], "mode": r["mode"],
                   "depends_on": list(r.get("depends_on") or []),
                   "wave": int(r.get("wave") or 1),
                   "wave_total": int(r.get("wave_total") or 1)} for r in roles],
           goal=goal[:300], mode=mode, max_workers=mw, merge=merge,
-          verify=verify, planner=planner_used, waves=len(waves))
+          verify=verify, planner=planner_used, waves=len(waves),
+          route={"decision": route.get("decision"), "score": route.get("score")},
+          tiering=tier)
 
     audit_box = {}
 
@@ -4182,15 +4728,22 @@ def tool_swarm(args):
         except Exception:
             pass
 
-    items, wall, merged, msec = swarm.run(
-        goal, roles, context, _swarm_chat, _LAST_MODEL, cancel=t.get("cancel"),
-        max_workers=mw, tool_fn=_swarm_tool, schema=schema,
-        root=WORK_DIR, merge=merge, mode=mode, event_fn=_swarm_event,
-        verify=verify)
+    with _LOCK:
+        _SWARM_RUNS[(tid,control.key)] = control
+    try:
+        items, wall, merged, msec = swarm.run(
+            goal, roles, context, worker_chat, task_model, cancel=t.get("cancel"),
+            max_workers=mw, tool_fn=worker_tool, schema=schema,
+            root=WORK_DIR, merge=merge, mode=mode, event_fn=_swarm_event,
+            verify=verify, worker_model=worker_model, control=control, transaction=transaction)
+    finally:
+        with _LOCK:
+            _SWARM_RUNS.pop((tid,control.key),None)
 
     _emit(tid, "swarm_result", seconds=wall, mode=mode, max_workers=mw,
           waves=len(waves), planner=planner_used,
-          items=[{"id": x.get("id"), "name": x["name"], "focus": x.get("focus", ""),
+          items=[{**{k:x.get(k) for k in ("status","usage","attempt","history","model","audit_ok","evidence")},
+                  "id": x.get("id"), "name": x["name"], "focus": x.get("focus", ""),
                   "icon": x.get("icon", "general"), "mode": x.get("mode", mode),
                   "ok": x["ok"], "secs": x["secs"],
                   "start_offset": x.get("start_offset", 0),
@@ -4467,10 +5020,12 @@ def _trim(messages, model=None, ctxmgr=None, tools_tokens=0):
 
 
 def _publish_usage(prepared, ctxmgr=None, tools_tokens=0):
-    """把本轮真实上下文构成写进 agent_loop.LAST_USAGE，供上下文面板读取。"""
+    """按任务保存本轮真实上下文构成，供上下文面板读取。"""
     try:
         bd = ctx_budget.usage_breakdown(prepared)
-        agent_loop.LAST_USAGE.update(
+        task = TASKS.get(getattr(_TL, "tid", None))
+        usage = task.setdefault("context_usage", {}) if task else agent_loop.LAST_USAGE
+        usage.update(
             system=bd.get("system", 0),
             messages=bd.get("user", 0) + bd.get("assistant", 0) + bd.get("tool", 0),
             tools=int(tools_tokens or 0),
@@ -4521,6 +5076,13 @@ def _spill_write(tool, text):
         with open(path, "w", encoding="utf-8", errors="replace") as f:
             f.write(data)
         _spill_gc()
+        # Artifact Store：把完整工具输出同时登记进当前 Run 的产物索引
+        try:
+            tid = getattr(_TL, "tid", None)
+            if tid:
+                rt_runtime.save_text_artifact(tid, tool, text, path=path)
+        except Exception:
+            pass
         return path
     except Exception:
         return ""
@@ -4765,16 +5327,97 @@ def _check_step(tid, index, status):
     return True, "已更新：第 %d 步 → %s" % (index, status)
 
 
-def _fake_finish_path(answer, produced):
-    """finish 里「宣称已生成」但实际没有产出的路径；没这类症状返回 None。"""
-    if produced:
+def _verified_artifact(path):
+    """检查产物仍可打开，Office 压缩包要有对应的主文档。"""
+    try:
+        if not os.path.isfile(path):
+            return False
+        with open(path, "rb") as f:
+            header = f.read(8)
+        ext = os.path.splitext(path)[1].lower()
+        if not header:
+            return False
+        if ext == ".pdf":
+            return header.startswith(b"%PDF-")
+        part = {".docx": "word/document.xml", ".pptx": "ppt/presentation.xml",
+                ".xlsx": "xl/workbook.xml"}.get(ext)
+        if part:
+            import zipfile
+            with zipfile.ZipFile(path) as archive:
+                with archive.open(part) as main:
+                    return bool(main.read(1))
+        return True
+    except Exception:
+        return False
+
+
+def _fake_finish_path(answer, produced, since_ns=None, staged=None):
+    """检查明确声称交付的文件。旧文件和其他文件不能代替目标。"""
+    text = str(answer or "")
+    claim = re.search(r"已(?:经)?(?:成功)?(?:生成|创建|写入|保存|导出|更新|制作|输出|追加|完成(?=文件|文档|报告|表格))"
+                      r"|(?:生成|保存|写入|导出)成功|(?:文件|文档|报告|表格)已完成|请下载"
+                      r"|\b(?:created|generated|saved|exported|wrote)\b", text, re.I)
+    if not claim and not re.search(r"(?:交付物|输出文件|下载链接|已完成[：:])", text):
         return None
-    if not re.search(r"已(生成|创建|写入|保存|完成)", answer or ""):
-        return None
-    for x in re.findall(r"[A-Za-z]:[\\/][^\s，。；;\"'）)]+", answer or ""):
-        if not os.path.exists(x):
-            return x
+    known = {os.path.normcase(_abs(p)): (staged or {}).get(p,p) for p in produced if p}
+    text = re.sub(r"https?://\S+", "", text)
+    absolute = re.compile(r"""(?i)(?:[a-z]:[\\/]|\.{1,2}[\\/])[^<>|?"'*\x60\r\n，。；、]+?\.[a-z0-9]{1,12}(?=$|[\s,，。；;、（）()<>！!?"'*\x60\]\u201d])""")
+    # Markdown 链接只取目标，显示名可能与真实文件名不同。
+    text = re.sub(r"\[[^\]]+\]\(([^)]+)\)", r"\1", text)
+    paths = absolute.findall(text)
+    remaining = absolute.sub(" ", text)
+    remaining = re.sub(r"(?:已(?:经)?(?:成功)?(?:生成|创建|保存|导出|写入|更新)了?|文件名为)", " ", remaining)
+    paths += re.findall(
+        r"""(?i)(?:^|[\s，、：,;；(\[\x60"'])((?:[\w.-]+[\\/])*[\w.-]+\."""
+        r"""(?:docx?|xlsx?|pptx?|pdf|txt|md|csv|json|html?|png|jpe?g|zip|mp4|mp3|py|js|svg|webp|wav|xml|log|exe))(?=$|[^\w])""",
+        remaining)
+    for candidate in paths:
+        key = os.path.normcase(_abs(candidate))
+        if not os.path.dirname(candidate) and key not in known:
+            matches = [k for k in known if os.path.basename(k) == os.path.normcase(candidate)]
+            if len(matches) == 1:
+                key = matches[0]
+        if key in known:
+            if not _verified_artifact(known[key]):
+                return candidate
+        else:
+            return candidate
+    if not paths:
+        if not known and re.search(r"(?:已(?:经)?(?:成功)?(?:生成|保存|导出|创建)了?\s*(?:Word|Excel|PPT|PDF)?\s*(?:文件|文档|表格)"
+                                   r"|(?:文件|文档|表格)已(?:经)?(?:生成|保存|导出|创建))", text, re.I):
+            return "（未提供可核验的文件路径）"
+        for path in known.values():
+            if not _verified_artifact(path):
+                return path
     return None
+
+
+class DeliveryError(Exception):
+    pass
+
+
+def _check_delivery(tid, text, messages=None, assistant=None):
+    _check_cancel(tid)
+    t = TASKS[tid]
+    files = t.get("files") or []
+    checks = t.setdefault("pending_delivery", [])
+    missing = next((p for p in files if not _verified_artifact(p)), None)
+    for claim in [*checks, text]:
+        missing = missing or _fake_finish_path(claim, files)
+    if missing and text not in checks:
+        checks.append(text)
+    if not missing:
+        return True
+    if messages is None or t.get("delivery_retry"):
+        raise DeliveryError("未完成：无法确认本轮已生成可读取的文件 %s" % missing)
+    t["delivery_retry"] = True
+    _emit(tid, "status", text="文件并不存在或未通过校验，正在要求模型重新核对…")
+    if assistant:
+        messages.append({"role": "assistant", "content": assistant})
+    messages.append({"role": "user", "content":
+        "【交付校验】本轮未确认文件 %s。请核对目标和工具结果，按原任务补做缺少的文件。"
+        "若无法完成，请明确说明未完成的原因，不要虚报成功。" % missing})
+    return False
 
 
 def _exec_protocol(tid, tool, args, mode):
@@ -4783,6 +5426,7 @@ def _exec_protocol(tid, tool, args, mode):
     返回给模型看的结果文本；不是协议动作时返回 None。
     只负责发 tool 事件，不负责发 result —— 与 _exec_tool 同口径，由调用方统一发。
     """
+    _check_cancel(tid)
     args = args if isinstance(args, dict) else {}
     if tool in ("propose_plan", "plan"):
         steps = [str(s) for s in (args.get("steps") or [])][:8]
@@ -4790,6 +5434,7 @@ def _exec_protocol(tid, tool, args, mode):
             summary = str(args.get("summary") or "").strip() or "执行计划"
             _emit(tid, "plan_propose", summary=summary, steps=steps)
             got = _wait_confirm(tid)
+            _check_cancel(tid)
             if got is None:
                 _emit(tid, "status", text="计划 %d 秒无人回应，视为搁置。" % CONFIRM_TIMEOUT)
                 got = False
@@ -4822,6 +5467,7 @@ def _exec_tool(tid, tool, args, mode, pol):
     返回给模型看的文本（含失败原因）。只发 tool / artifact / status 事件，
     result 事件由调用方统一发，保证 JSON 与原生两条路径的事件流一致。
     """
+    _check_cancel(tid)
     raw_args = args if isinstance(args, dict) else {}
     is_mcp = str(tool).startswith(mcp_client.MCP_PREFIX)
     reg = _tool_registry()
@@ -4878,22 +5524,27 @@ def _exec_tool(tid, tool, args, mode, pol):
                     "或用 finish 如实告知用户需要他自己手动执行。")
         _emit(tid, "status", text="用户已允许执行。")
 
+    _check_cancel(tid)
     blocked, block_text = _sandbox_gate(tid, tool, args, pol)
     if blocked:
         _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=False)
         return block_text
 
+    _check_cancel(tid)
     _emit(tid, "tool", tool=tool, args=_brief(tool, args), ok=True)
     prev_tid = getattr(_TOOL_CTX, "tid", "")
     _TOOL_CTX.tid = tid
     try:
+        _check_cancel(tid)
         if is_mcp:
             try:
                 result = _mcp_manager().call(tool, args)
             except Exception as e:
                 result = "MCP 调用失败：%s" % e
         else:
-            result = tool_obj.handler(args)
+            result = _tracked_tool(tid, tool, args, tool_obj.handler)
+    except TaskCancelled:
+        raise
     except Exception as e:
         # 工具自己抛异常不该炸掉整个循环：变成可读的工具结果，模型下一步自行改路线
         result = "工具执行异常：%s" % e
@@ -4901,21 +5552,61 @@ def _exec_tool(tid, tool, args, mode, pol):
         _TOOL_CTX.tid = prev_tid
     result = str(result)
 
-    # 产物追踪：写出的文件推给前端做卡片
-    if tool in ("write_file", "append_file", "write_docx", "append_docx",
-                "write_pptx", "make_video", "ai_video", "text_to_speech",
-                "browser_screenshot", "browser_download", "computer_screenshot") \
-            and "失败" not in result[:24] and "拦截" not in result[:24]:
-        p = _abs(args.get("path") or args.get("output") or "")
-        if not os.path.isfile(p):
-            m = re.search(r"(?:已生成(?: AI)? ?视频|已生成 PPT|已生成配音|已截图|已截屏|已下载)：([^\n]+)",
-                          result)
-            if m:
-                p = _abs(m.group(1).strip())
-        if os.path.isfile(p):
+    return result
+
+
+def _file_stamp(path):
+    try:
+        st = os.stat(path)
+        return st.st_ino, st.st_size, st.st_mtime_ns
+    except OSError:
+        return None
+
+
+def _tracked_tool(tid, tool, args, handler):
+    direct = tool in ("write_file", "append_file", "edit_file", "write_docx", "append_docx",
+                      "write_pptx", "make_video", "ai_video", "text_to_speech",
+                      "browser_screenshot", "browser_download", "computer_screenshot")
+    target = (args.get("path") or args.get("output")) if direct else None
+    path = _abs(target) if target else None
+    before = _file_stamp(path) if path else None
+    script = tool in ("run_python", "run_shell", "apply_patch")
+    snapshot = workspace_monitor._snapshot(WORK_DIR) if script else {}
+    _check_cancel(tid)
+    started = time.time_ns()
+    result = str(handler(args))
+    if not tid or tid not in TASKS or not (direct or script):
+        return result
+    if (result.startswith(("错误", "工具执行异常", "执行失败")) or "失败" in result[:16]
+            or "拦截" in result[:16] or "[退出码 " in result):
+        return result
+    outputs = []
+    if direct:
+        if not path or not os.path.isfile(path):
+            match = re.search(r"(?:已生成(?: AI)? ?视频|已生成 PPT|已生成配音|已截图|已截屏|已下载)：([^\n]+)", result)
+            path = _abs(match.group(1).strip()) if match else None
+        stamp = _file_stamp(path) if path else None
+        if stamp and stamp != before and (path == (_abs(target) if target else None)
+                                          or stamp[2] >= started - 10_000_000):
+            outputs.append(path)
+    elif script:
+        # 仅记录脚本调用期间、脚本明确提及的工作区变更，避免把其他任务的输出归给本轮。
+        source = str(args.get("code") or args.get("command") or args.get("patch") or "")
+        for rel, stamp in workspace_monitor._snapshot(WORK_DIR).items():
+            if (snapshot.get(rel) != stamp and os.path.basename(rel) in source
+                    and not rel.endswith(".dbak") and stamp[0] >= started / 1e9 - 0.01):
+                outputs.append(_abs(rel))
+    for path in outputs:
+        if _verified_artifact(path):
+            reported = getattr(swarm.meter,"outputs",None)
+            if reported is not None:
+                reported[os.path.normcase(os.path.realpath(path))] = _swarm_hash(path)
             with _LOCK:
-                TASKS[tid].setdefault("files", []).append(p)
-            _emit(tid, "artifact", path=p, name=os.path.basename(p))
+                files = TASKS[tid].setdefault("files", [])
+                if path in files:
+                    continue
+                files.append(path)
+            _emit(tid, "artifact", path=path, name=os.path.basename(path))
     return result
 
 
@@ -4937,6 +5628,7 @@ def _chat_tools(tid, messages, model, cancel, tools):
     last = None
     for attempt in range(1, MAX_API_RETRY + 1):
         try:
+            _check_cancel(tid)
             return chat(messages, model=model, think=fp["think"],
                         num_predict=fp["num_predict"], tools=tools,
                         cancel=cancel, reasoning=_reasoning_get())
@@ -4996,6 +5688,7 @@ _PARALLEL_WORKERS = 4
 
 def _exec_batch(tid, batch, mode, pol):
     """执行同一轮里的多个（只读）调用，保持返回顺序与 call 顺序一致。"""
+    _check_cancel(tid)
     if len(batch) == 1:
         c = batch[0]
         r = _exec_protocol(tid, c["name"], c["args"], mode)
@@ -5005,16 +5698,28 @@ def _exec_batch(tid, batch, mode, pol):
 
     def work(c):
         try:
+            _check_cancel(tid)
             r = _exec_protocol(tid, c["name"], c["args"], mode)
             if r is None:
                 r = _exec_tool(tid, c["name"], c["args"], mode, pol)
             return r
+        except TaskCancelled:
+            raise
         except Exception as e:
             return "工具执行异常：%s" % e
 
     with concurrent.futures.ThreadPoolExecutor(
             max_workers=min(_PARALLEL_WORKERS, len(batch))) as ex:
-        return list(ex.map(work, batch))
+        pending = []
+        try:
+            for call in batch:
+                _check_cancel(tid)
+                pending.append(ex.submit(work, call))
+            return [future.result() for future in pending]
+        except TaskCancelled:
+            for future in pending:
+                future.cancel()
+            raise
 
 
 def _long_task_hours():
@@ -5092,16 +5797,13 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
     ctxmgr = ctx_budget.ContextManager(model, reserve_tokens=reserve)
     reps = ctx_budget.RepeatTracker(threshold=2)
     bad = 0
-    fake_finish = 0
 
     limit = _step_limit_now(mode)
     long_mode = mode == "long"
     guard = (loop_guard.LoopGuard(max_steps=limit, long_mode=long_mode)
              if _guard_on() else None)
     for step in _step_numbers(limit):
-        if cancel.is_set():
-            _emit(tid, "cancel", text="已停止")
-            return
+        _check_cancel(tid)
         if time.time() > deadline:
             _emit(tid, "error", text="任务已运行超过 %s，为防止无人值守时空转，已暂停。"
                   "可以发「继续」接着做。" % _fmt_duration(budget_secs))
@@ -5130,8 +5832,7 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
         try:
             resp = _chat_tools(tid, prepared, model, cancel, schema)
         except TaskCancelled:
-            _emit(tid, "cancel", text="已停止")
-            return
+            raise
         except Exception as e:
             tip = ""
             low = str(e).lower()
@@ -5141,6 +5842,7 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
             _emit(tid, "error", text=_backend_hint(model, e) + tip)
             return
 
+        _check_cancel(tid)
         content = resp.get("content") or ""
         thinking = resp.get("thinking") or ""
         calls = fc.normalize_calls({"tool_calls": resp.get("tool_calls") or []})
@@ -5158,18 +5860,8 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
                     _emit(tid, "thought", text=str(obj["thought"]))
                 if tool == "finish":
                     answer = str((args or {}).get("answer") or "").strip() or "（模型没有给出答复）"
-                    if fake_finish < 1:
-                        fake = _fake_finish_path(answer, TASKS[tid].get("files") or [])
-                        if fake:
-                            fake_finish += 1
-                            _emit(tid, "status",
-                                  text="模型说文档已生成，但文件并不存在，要求它真的执行一次…")
-                            messages.append({"role": "assistant", "content": content or json.dumps(obj, ensure_ascii=False)})
-                            messages.append({"role": "user", "content":
-                                "【系统校验】你说文件已经生成，但 %s 并不存在，本次任务也没有任何产出。\n"
-                                "现在真的调用 write_docx（或 append_docx）把文件写出来，"
-                                "拿到工具结果确认成功后再 finish。" % fake})
-                            continue
+                    if not _check_delivery(tid, answer, messages, content or json.dumps(obj, ensure_ascii=False)):
+                        continue
                     if long_mode:
                         _long_checkpoint(tid, messages, step, deadline, model,
                                          budget_secs, done=True)
@@ -5179,6 +5871,16 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
                 # 这样即使后端不认 tool_calls，拼出来的对话依然合法
                 messages.append({"role": "assistant",
                                  "content": content or json.dumps(obj, ensure_ascii=False)})
+                if guard:
+                    decision, reason = guard.before(tool, args)
+                    if decision == "stop":
+                        _emit(tid, "error", text=reason)
+                        return
+                    if decision == "block":
+                        _emit(tid, "tool", tool=tool, args="已拦截", ok=False)
+                        _emit(tid, "result", tool=tool, text=reason, truncated=False)
+                        messages.append({"role": "user", "content": reason})
+                        continue
                 result = _exec_protocol(tid, tool, args, mode)
                 if result is None:
                     result = _exec_tool(tid, tool, args, mode, pol)
@@ -5193,6 +5895,8 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
                                  "content": "【工具 %s 的执行结果】\n%s" % (tool, note)})
                 continue
             if content.strip():
+                if not _check_delivery(tid, content.strip(), messages, content):
+                    continue
                 if long_mode:
                     _long_checkpoint(tid, messages, step, deadline, model,
                                      budget_secs, done=True)
@@ -5213,14 +5917,16 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
 
         fin = None
         idx = 0
+        deferred_check = None
         while idx < len(calls):
+            _check_cancel(tid)
             c = calls[idx]
             name, cid = c["name"], c["id"]
             if name == "finish":
                 fin = str((c["args"] or {}).get("answer") or "").strip() or "（模型没有给出答复）"
                 _emit(tid, "tool", tool="finish", args="收尾", ok=True)
-                _emit(tid, "result", tool="finish", text="任务已结束", truncated=False)
-                messages.append(fc.tool_turn(cid, "finish", "任务已结束"))
+                _emit(tid, "result", tool="finish", text="正在核验结果", truncated=False)
+                messages.append(fc.tool_turn(cid, "finish", "正在核验结果"))
                 idx += 1
                 continue
             if c.get("parse_error"):
@@ -5240,7 +5946,8 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
             # ---- 循环监控：执行前判重，重复动作直接拦下，不再浪费一轮 ----
             gv, gmsg = "ok", ""
             if guard is not None:
-                gv, gmsg = guard.before(name, c.get("args") or {})
+                gv, gmsg = deferred_check or guard.before(name, c.get("args") or {})
+                deferred_check = None
                 if gv == "stop":
                     _emit(tid, "status", text="循环监控：同一动作重复过多，正在终止…")
                     _abort_pending(tid, messages, calls[idx:], gmsg)
@@ -5259,11 +5966,14 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
                 kind = None
             if kind:
                 batch = [c]
+                checks = [(gv, gmsg)]
                 used = set()
                 if kind == "write":
-                    used.add(_abs((c.get("args") or {}).get("path") or ""))
+                    used.add(os.path.normcase(_abs((c.get("args") or {}).get("path") or "")))
                 j = idx + 1
-                while j < len(calls):
+                while j < len(calls) and len(batch) < _PARALLEL_WORKERS:
+                    if guard is not None and guard.hot():
+                        break
                     nxt = calls[j]
                     if nxt["name"] == "finish" or nxt.get("parse_error"):
                         break
@@ -5271,16 +5981,24 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
                     if k2 != kind:
                         break
                     if kind == "write":
-                        p2 = _abs((nxt.get("args") or {}).get("path") or "")
+                        p2 = os.path.normcase(_abs((nxt.get("args") or {}).get("path") or ""))
                         if p2 in used:          # 写同一个文件必须串行
                             break
                         used.add(p2)
+                    if guard is not None:
+                        decision = guard.before(nxt["name"], nxt.get("args") or {})
+                        if decision[0] in ("stop", "block"):
+                            deferred_check = decision
+                            break
+                        checks.append(decision)
+                    else:
+                        checks.append(("ok", ""))
                     batch.append(nxt)
                     j += 1
                 results = _exec_batch(tid, batch, mode, pol)
+                stop_reason = ""
                 for pos, (c2, res) in enumerate(zip(batch, results)):
-                    if pos > 0 and guard is not None:
-                        guard.before(c2["name"], c2.get("args") or {})
+                    gv, gmsg = checks[pos]
                     res = str(res)
                     _emit(tid, "result", tool=c2["name"], text=res[:4000],
                           truncated=len(res) > 4000)
@@ -5289,7 +6007,7 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
                                      c2["args"] if isinstance(c2["args"], dict) else {})
                     if hint:
                         body += "\n\n" + hint
-                    if pos == 0 and gv == "warn" and gmsg:
+                    if gv == "warn" and gmsg:
                         body += "\n\n" + gmsg
                     gv2, gnote = "ok", ""
                     if guard is not None:
@@ -5298,9 +6016,11 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
                             body += "\n\n" + gnote
                     messages.append(fc.tool_turn(c2["id"], c2["name"], body))
                     if gv2 == "stop":
-                        _emit(tid, "status", text="循环监控：检测到空转，正在终止…")
-                        _abort_pending(tid, messages, list(batch[pos + 1:]) + calls[j:], gnote)
-                        return
+                        stop_reason = stop_reason or gnote
+                if stop_reason:
+                    _emit(tid, "status", text="循环监控：检测到空转，正在终止…")
+                    _abort_pending(tid, messages, calls[j:], stop_reason)
+                    return
                 idx = j
                 continue
             result = _exec_protocol(tid, name, c["args"], mode)
@@ -5328,17 +6048,8 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
             idx += 1
 
         if fin is not None:
-            if fake_finish < 1:
-                fake = _fake_finish_path(fin, TASKS[tid].get("files") or [])
-                if fake:
-                    fake_finish += 1
-                    _emit(tid, "status",
-                          text="模型说文档已生成，但文件并不存在，要求它真的执行一次…")
-                    messages.append({"role": "user", "content":
-                        "【系统校验】你说文件已经生成，但 %s 并不存在，本次任务也没有任何产出。\n"
-                        "现在真的调用 write_docx（或 append_docx）把文件写出来，"
-                        "拿到工具结果确认成功后再 finish。" % fake})
-                    continue
+            if not _check_delivery(tid, fin, messages):
+                continue
             if long_mode:
                 _long_checkpoint(tid, messages, step, deadline, model,
                                  budget_secs, done=True)
@@ -5378,6 +6089,7 @@ class _LoopTools(object):
         self.tid = tid
         self.mode = mode
         self.pol = pol
+        self.guard = loop_guard.LoopGuard() if _guard_on() else None
 
     def has(self, name):
         if str(name).startswith(mcp_client.MCP_PREFIX):
@@ -5385,6 +6097,14 @@ class _LoopTools(object):
         return name in _known_tools()
 
     def call(self, name, args):
+        _check_cancel(self.tid)
+        if self.guard:
+            decision, reason = self.guard.before(name, args)
+            if decision in ("stop", "block"):
+                _emit(self.tid, "tool", tool=name, args="已拦截", ok=False)
+                if decision == "stop":
+                    TASKS[self.tid]["cancel"].set()
+                return reason
         return str(_exec_tool(self.tid, name, args, self.mode, self.pol))
 
 
@@ -5421,7 +6141,9 @@ def _run_loop_engine(tid, user_text, model, mode, pol, cancel, deadline, ex):
             _emit(tid, "result", tool=kw.get("tool"), text=text[:4000],
                   truncated=len(text) > 4000)
             return
-        if kind in ("thought", "error", "cancel", "status"):
+        if kind == "cancel":
+            cancel.set()
+        elif kind in ("thought", "error", "status"):
             _emit(tid, kind, **kw)
 
     def confirm(summary, steps):
@@ -5432,6 +6154,7 @@ def _run_loop_engine(tid, user_text, model, mode, pol, cancel, deadline, ex):
     loop = agent_loop.AgentLoop(_LoopTools(tid, mode, pol),
                                 _LoopRouter(model, cancel), cfg,
                                 on_event=on_event, confirm=confirm)
+    loop.usage = TASKS[tid].setdefault("context_usage", {})
     timer = threading.Timer(max(5, int(deadline - time.time())), cancel.set)
     timer.daemon = True
     timer.start()
@@ -5460,11 +6183,129 @@ def _history_content(turn):
     return str(c or "")
 
 
+def _begin_turn(t, model):
+    # 会话保留完整对话，每次发送只结算新增的事件和产物。
+    t.update(turn_start=len(t["events"]), turn_ns=time.time_ns(), delivery_retry=False,
+             files=[], by_model={}, context_usage={}, context_window=None, plan=None, pending_delivery=[], step=0, done=False, closing=False, status="running",
+             model=model or DEFAULT_MODEL, usage=dict.fromkeys(_USAGE_STATS, 0),
+             confirm_event=None, confirm_result=None)
+
+
+def _finish_turn(tid, err):
+    with _LOCK:
+        t = TASKS[tid]
+        t["closing"] = True
+        events = t["events"][t["turn_start"]:]
+        terminal = next((e for e in reversed(events)
+                         if e.get("kind") in ("error", "final", "cancel")), {})
+        answer = ""
+        if t["cancel"].is_set() or terminal.get("kind") == "cancel":
+            status = "cancelled"
+        elif not err and terminal.get("kind") == "final":
+            status = "done"
+            answer = str(terminal.get("text") or "")
+        else:
+            status = "failed"
+            err = err or terminal.get("text") or "任务未返回结果"
+            if terminal.get("kind") != "error":
+                _emit(tid, "error", text=err)
+    try:
+        rt_runtime.finish_run(tid, status=status, error=err, final_text=answer)
+    except Exception as exc:
+        print("运行记录保存失败", tid, exc)
+    finally:
+        # 在会话写回完成后才允许下一轮发送或删除。
+        with _LOCK:
+            if status == "cancelled" and terminal.get("kind") != "cancel":
+                _emit(tid, "cancel", text="已停止")
+            t["status"] = status
+            t["done"] = True
+            t["closing"] = False
+            _save_session(tid)
 def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
              resume=None):
+    """Runtime 2.0 包装层：开始/结束统一 Run，并捕获异常写入运行记录。"""
+    with _LOCK:
+        if TASKS[tid].get("done"):
+            TASKS[tid]["cancel"] = threading.Event()
+        _begin_turn(TASKS[tid], model)
+        # 保留用户明确列出的输出，模型收尾时省略文件名也需要验证。
+        for match in re.finditer(r"(?:生成|创建|导出|另存为|保存为|写入|输出到|create\b|export\b)\s*(?:文件)?[：:\s]*([^。\n；;]+)", str(user_text or ""), re.I):
+            target = re.split(r"(?:然后|并将|并且|用于|作为|参考|根据|读取|的内容)", match[1])[0]
+            if re.search(r"\.[a-zA-Z][a-zA-Z0-9]{0,9}(?:$|[\s、，,。)\x60])", target):
+                TASKS[tid]["pending_delivery"].append("已生成 " + target)
+    prev_tid = getattr(_TL, "tid", None)
+    _TL.tid = tid
+    _TL.think_buf, _TL.think_open, _TL.think_last = [], False, 0.0
+    parent = ""
+    attempt = 2 if resume else 1
+    try:
+        t0 = TASKS.get(tid) or {}
+        parent = str(t0.get("_runtime_parent") or "")
+        attempt = int(t0.get("_runtime_attempt") or attempt)
+    except Exception:
+        pass
+    att_paths = []
+    try:
+        if isinstance(atts, dict):
+            atts = [atts]
+        for a in (atts or []):
+            if isinstance(a, dict) and a.get("path"):
+                att_paths.append(str(a.get("path")))
+    except Exception:
+        pass
+    try:
+        route = rt_runtime.swarm_route(user_text or "", mode=mode)
+    except Exception:
+        route = {}
+    try:
+        rt_runtime.start_run(
+            tid, user_text=user_text or "", model=model or DEFAULT_MODEL,
+            mode=mode, expert=expert, workspace=WORK_DIR, title="",
+            parent_run_id=parent, attempt=attempt, route=route,
+            extra={"attachments": att_paths})
+        if resume:
+            try:
+                rt_runtime.append_event(tid, {"kind": "status",
+                                              "text": "从检查点第 %s 步恢复执行" % resume.get("step", 0)})
+            except Exception:
+                pass
+    except Exception:
+        pass
+    err = ""
+    mon = None
+    try:
+        _check_cancel(tid)
+        if getattr(_TL, "watch_workspace", False):
+            mon = workspace_monitor.start(tid, WORK_DIR, _emit)
+        return _run_task_impl(tid, user_text, model, atts=atts, mode=mode,
+                              expert=expert, resume=resume)
+    except DeliveryError as e:
+        _emit(tid, "error", text=str(e))
+    except TaskCancelled:
+        TASKS[tid]["cancel"].set()
+    except BaseException as e:
+        err = "%s: %s" % (type(e).__name__, e)
+        raise
+    finally:
+        try:
+            if mon is not None:
+                mon.stop()
+                mon.join()
+            _think_close()
+        finally:
+            try:
+                _finish_turn(tid, err)
+            finally:
+                _TL.tid = prev_tid
+
+
+def _run_task_impl(tid, user_text, model, atts=None, mode="agent", expert="general",
+                   resume=None):
     global _LAST_MODEL
+    _reset_usage_stats()
     _LAST_MODEL = model or DEFAULT_MODEL
-    _apply_model_ctx(_LAST_MODEL)
+    _apply_model_ctx(TASKS[tid]["model"])
     cancel = TASKS[tid]["cancel"]
     with _LOCK:
         TASKS[tid]["mode"] = mode if mode in _MODE_PROMPTS or mode == "agent" else "agent"
@@ -5543,11 +6384,12 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
     if engine == "loop":
         result = _run_loop_engine(tid, str(turn.get("content") or user_text),
                                   model, mode, pol, cancel, deadline, ex)
+        _check_cancel(tid)
         if result.get("status") == "done" and result.get("answer"):
+            _check_delivery(tid, str(result["answer"]))
             _emit(tid, "final", text=str(result["answer"]))
         return
     bad = 0
-    fake_finish = 0
     try:
         if proto == "native":
             _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
@@ -5555,10 +6397,9 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
             return
         limit = _step_limit_now(mode)
         ctxmgr = ctx_budget.ContextManager(model)
+        guard = loop_guard.LoopGuard(max_steps=limit, long_mode=mode == "long") if _guard_on() else None
         for step in _step_numbers(limit):
-            if cancel.is_set():
-                _emit(tid, "cancel", text="已停止")
-                break
+            _check_cancel(tid)
             if time.time() > deadline:
                 _emit(tid, "error", text="任务已运行超过 %s，为防止无人值守时空转，已暂停。"
                       "可以发「继续」接着做。" % _fmt_duration(budget_secs))
@@ -5583,6 +6424,7 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
                 last_err = None
                 for attempt in range(1, MAX_API_RETRY + 1):
                     try:
+                        _check_cancel(tid)
                         resp = chat(prepared, model=model, think=fp["think"],
                                     num_predict=fp["num_predict"], json_mode=True,
                                     cancel=cancel, reasoning=_reasoning_get())
@@ -5601,8 +6443,7 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
                 if resp is None:
                     raise last_err or RuntimeError("模型无响应")
             except TaskCancelled:
-                _emit(tid, "cancel", text="已停止")
-                break
+                raise
             except Exception as e:
                 if model.endswith(CLOUD_SUFFIX):
                     backend = ("云端兼容代理 %s（在大肥鱼AI 里开启「云端模型 ☁」并保存）"
@@ -5614,6 +6455,7 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
                 _emit(tid, "error", text="模型调用失败：%s\n（检查后端是否在运行：%s）" % (e, backend))
                 break
             # 思考型模型（r1）有时把 JSON 写在 thinking 里、content 反被截断，两边都试
+            _check_cancel(tid)
             obj = _extract_json(resp["content"]) or _extract_json(resp["thinking"])
             if obj is None:
                 bad += 1
@@ -5651,26 +6493,25 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
                 _emit(tid, "thought", text=thought)
             if tool == "finish":
                 answer = str((args or {}).get("answer") or "").strip() or "（模型没有给出答复）"
-                # 防「谎报成功」：嘴上说已生成/已创建，但本次任务一个文件都没产出、
-                # 而它报的路径也不存在 → 让它真的动手，别让用户收到一个假地址。
-                if fake_finish < 1:
-                    fake = _fake_finish_path(answer, TASKS[tid].get("files") or [])
-                    if fake:
-                        fake_finish += 1
-                        _emit(tid, "status", text="模型说文档已生成，但文件并不存在，要求它真的执行一次…")
-                        messages.append({"role": "assistant", "content":
-                            json.dumps(obj, ensure_ascii=False)})
-                        messages.append({"role": "user", "content":
-                            "【系统校验】你说文件已经生成，但 %s 并不存在，本次任务也没有任何产出。\n"
-                            "不要报告没发生的事。现在真的调用 write_docx（或 append_docx）把文件写出来，"
-                            "拿到工具结果确认成功后再 finish。" % fake})
-                        continue
+                if not _check_delivery(tid, answer, messages, json.dumps(obj, ensure_ascii=False)):
+                    continue
                 if mode == "long":
                     _long_checkpoint(tid, messages, step, deadline, model,
                                      budget_secs, done=True)
                 _emit(tid, "final", text=answer)
                 break
 
+            if guard:
+                verdict, reason = guard.before(tool, args)
+                if verdict == "stop":
+                    _emit(tid, "error", text=reason)
+                    return
+                if verdict == "block":
+                    _emit(tid, "tool", tool=tool, args="已拦截", ok=False)
+                    _emit(tid, "result", tool=tool, text=reason, truncated=False)
+                    messages.extend([{"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)},
+                                     {"role": "user", "content": reason}])
+                    continue
             # ---- 协议动作与真实工具统一走共用执行器 ----
             result = _exec_protocol(tid, tool, args, mode)
             if result is None:
@@ -5693,13 +6534,11 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
             if limit > 0:
                 _emit(tid, "error", text="已达到最大步数（%d 步），任务暂停。可以发「继续」接着做。" % limit)
     except TaskCancelled:
-        _emit(tid, "cancel", text="已停止")
+        raise
+    except DeliveryError as e:
+        _emit(tid, "error", text=str(e))
     except Exception as e:
         _emit(tid, "error", text="内部错误：%s" % e)
-    finally:
-        with _LOCK:
-            TASKS[tid]["done"] = True
-        _save_session(tid)
 
 
 # ---------------- 前端接口 ----------------
@@ -5751,19 +6590,26 @@ _WINDOW = None  # 由 main() 赋值，用于把标题栏也切成深色
 
 
 def _hwnd():
-    """拿窗口句柄：优先用 pywebview 的原生 Form，拿不到再退回按标题找。"""
-    try:
-        if _WINDOW is not None and getattr(_WINDOW, "native", None) is not None:
-            h = int(_WINDOW.native.Handle)
-            if h:
-                return h
-    except Exception:
-        pass
+    """仅查询本进程已创建的窗口，后台线程不读 WinForms 控件属性。"""
     try:
         import ctypes
-        return ctypes.windll.user32.FindWindowW(None, WINDOW_TITLE) or 0
+        from ctypes import wintypes
+        user = ctypes.WinDLL("user32")
+        find = user.FindWindowExW
+        find.argtypes = (wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR)
+        find.restype = wintypes.HWND
+        owner = wintypes.DWORD()
+        hwnd = None
+        while True:
+            hwnd = find(None, hwnd, None, WINDOW_TITLE)
+            if not hwnd:
+                break
+            user.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(owner))
+            if owner.value == os.getpid():
+                return hwnd
     except Exception:
-        return 0
+        pass
+    return 0
 
 
 def set_titlebar_dark(dark):
@@ -6108,7 +6954,7 @@ def _remote_host_get_state(tid="", since=0):
         busy = bool(t and not t.get("done"))
         return {"ok": True, "app": "DeepBuddy", "version": APP_VERSION,
                 "busy": busy, "task_id": k, "title": t.get("title") or "",
-                "model": _LAST_MODEL, "started": t.get("started") or "",
+                "model": t.get("model") or _LAST_MODEL, "started": t.get("started") or "",
                 "events": events, "total": total}
 
 
@@ -6171,7 +7017,7 @@ def _bot_host_get_final(tid):
     """读取任务最终结果全文（聊天机器人回传用，不走截断的 get_state）。"""
     with _LOCK:
         t = TASKS.get(tid) or {}
-        for ev in reversed(list(t.get("events") or [])):
+        for ev in reversed((t.get("events") or [])[t.get("turn_start", 0):]):
             kind = str(ev.get("kind") or "")
             if kind in ("final", "error", "cancel"):
                 return {"kind": kind, "text": str(ev.get("text") or "")}
@@ -6296,6 +7142,14 @@ class Api:
         contexts = cfg.get("model_contexts")
         contexts = contexts if isinstance(contexts, dict) else {}
         ggufs = _scan_gguf()
+        last = str(_llama_cfg().get("last_model") or "")
+        missing = bool(last and not os.path.isfile(last))
+        if last and not missing and not any(g["path"] == last for g in ggufs):
+            try:
+                ggufs.append({"path": last, "name": os.path.basename(last),
+                              "gb": round(os.path.getsize(last) / 1024**3, 2)})
+            except OSError:
+                missing = True
         for g in ggufs:
             key = g["path"] + CPP_SUFFIX
             g["ctx"] = int(contexts.get(key) or contexts.get(g["path"]) or 32768)
@@ -6326,7 +7180,7 @@ class Api:
                 "model_dirs": cfg.get("model_dirs") or [r"D:\models"],
                 "exe": _llama_exe(),
                 "exe_candidates": [p for p in LLAMA_EXE_CANDIDATES if os.path.isfile(p)],
-                "last": {"model": _llama_cfg().get("last_model") or "",
+                "last": {"model": last, "missing": missing,
                          "ctx": int(_llama_cfg().get("last_ctx") or 32768),
                          "mmproj": _llama_cfg().get("last_mmproj") or ""}}
 
@@ -6614,7 +7468,7 @@ class Api:
     def llama_status(self):
         return _llama_status()
 
-    def context_info(self, model=None, detect=False):
+    def context_info(self, model=None, detect=False, tid=None):
         """给输入框底部的上下文圈喂数据：总窗口、预算、分项已用。
 
         detect=True 时实时探测当前模型（云端 API 查 /models 元数据、Ollama
@@ -6623,7 +7477,9 @@ class Api:
         """
         model = str(model or "").strip() or DEFAULT_MODEL
         try:
-            window = int(_ctx_for_model(model))
+            active = TASKS.get(tid) or {}
+            window = int((active.get("context_window") if active.get("model") == model
+                          and not active.get("done") else None) or _ctx_for_model(model))
             ctx_budget.set_model_window(model, window)
             budget = int(ctx_budget.ctx_budget(model))
         except Exception:
@@ -6631,7 +7487,11 @@ class Api:
         parts = {"system": 0, "tools": 0, "messages": 0, "mcp": 0, "skills": 0}
         u = {}
         try:
-            u = dict(getattr(agent_loop, "LAST_USAGE", {}) or {})
+            task = TASKS.get(tid) or {}
+            if task.get("model") == model:
+                u = dict(task.get("context_usage") or {})
+            elif tid is None:
+                u = dict(getattr(agent_loop, "LAST_USAGE", {}) or {})
             sys_t = int(u.get("system") or 0)
             if sys_t <= 0:
                 sys_t = ctx_budget.count_tokens([{"role": "system", "content": SYSTEM_PROMPT_FC}])
@@ -6747,29 +7607,30 @@ class Api:
             expert = "general"
         tid = str(tid or "").strip()
         reuse = False
-        if re.fullmatch(r"[0-9a-f]{12}", tid):
-            if tid not in TASKS:
-                d = self.load_session(tid)
-                if d:
-                    evs = list(d.get("events") or [])
-                    TASKS[tid] = {"events": evs, "done": True, "cursor": len(evs),
-                                  "cancel": threading.Event(), "confirm_event": None,
-                                  "confirm_result": None, "plan": None, "files": [],
-                                  "mode": d.get("mode") or "agent",
-                                  "expert": d.get("expert") or "general",
-                                  "title": d.get("title") or "",
-                                  "started": d.get("started") or "",
-                                  "history": list(d.get("history") or [])}
-            t = TASKS.get(tid)
-            if t:
-                if not t.get("done"):
-                    return {"error": "这个会话还在跑，等它结束或点「停止」再发。"}
-                reuse = True
-        if not reuse:
-            tid = _new_task()
-        else:
-            with _LOCK:
-                TASKS[tid]["done"] = False
+        with _LOCK:
+            if re.fullmatch(r"[0-9a-f]{12}", tid):
+                if tid not in TASKS:
+                    d = self.load_session(tid)
+                    if d:
+                        evs = list(d.get("events") or [])
+                        TASKS[tid] = {"events": evs, "done": True, "cursor": len(evs),
+                                      "cancel": threading.Event(), "confirm_event": None,
+                                      "confirm_result": None, "plan": None, "files": [],
+                                      "mode": d.get("mode") or "agent",
+                                      "expert": d.get("expert") or "general",
+                                      "title": d.get("title") or "",
+                                      "started": d.get("started") or "",
+                                      "history": list(d.get("history") or [])}
+                t = TASKS.get(tid)
+                if t:
+                    if not t.get("done"):
+                        return {"error": "这个会话还在跑，等它结束或点「停止」再发。"}
+                    reuse = True
+            if not reuse:
+                tid = _new_task()
+            else:
+                _begin_turn(TASKS[tid], model)
+                TASKS[tid]["cursor"] = len(TASKS[tid]["events"])
                 TASKS[tid]["cancel"] = threading.Event()
         threading.Thread(target=_run_task_threaded,
                          args=(tid, text, model or DEFAULT_MODEL, atts, mode, expert),
@@ -6838,11 +7699,23 @@ class Api:
         sid = str(sid or "")
         if not re.fullmatch(r"[0-9a-f]{12}", sid):
             return False
-        try:
-            os.remove(os.path.join(SESSIONS_DIR, "%s.json" % sid))
-            return True
-        except Exception:
-            return False
+        with _LOCK:
+            task = TASKS.get(sid)
+            if task and not task.get("done"):
+                return False
+            try:
+                os.remove(os.path.join(SESSIONS_DIR, "%s.json" % sid))
+            except OSError:
+                return False
+            TASKS.pop(sid, None)
+            global _REMOTE_PENDING
+            if (_REMOTE_PENDING or {}).get("tid") == sid:
+                _REMOTE_PENDING = None
+        with _BOT_LOCK:
+            for key, value in list(_BOT_SESSIONS.items()):
+                if value == sid:
+                    _BOT_SESSIONS.pop(key, None)
+        return True
 
     # ---------- 长任务断点（rollout 恢复入口） ----------
     def long_checkpoints(self):
@@ -6898,10 +7771,9 @@ class Api:
             t = TASKS.get(sid)
             if t and not t.get("done"):
                 return {"error": "这个任务正在运行中，无需恢复"}
-        if sid not in TASKS:
-            d = self.load_session(sid) or {}
-            evs = list(d.get("events") or [])
-            with _LOCK:
+            if sid not in TASKS:
+                d = self.load_session(sid) or {}
+                evs = list(d.get("events") or [])
                 TASKS[sid] = {
                     "events": evs, "done": True, "cursor": len(evs),
                     "cancel": threading.Event(), "confirm_event": None,
@@ -6911,8 +7783,8 @@ class Api:
                     "started": d.get("started") or time.strftime("%Y-%m-%d %H:%M:%S"),
                     "history": list(d.get("history") or []), "step": 0,
                 }
-        with _LOCK:
-            TASKS[sid]["done"] = False
+            _begin_turn(TASKS[sid], data.get("model") or _LAST_MODEL)
+            TASKS[sid]["cursor"] = len(TASKS[sid]["events"])
             TASKS[sid]["mode"] = "long"
             TASKS[sid]["cancel"] = threading.Event()
             TASKS[sid]["step"] = int(data.get("step") or 0)
@@ -6924,6 +7796,41 @@ class Api:
         return {"task_id": sid, "resumed": True, "step": int(data.get("step") or 0)}
 
     # ---------- 附件 ----------
+    def pick_gguf(self):
+        if not _WINDOW:
+            return ""
+        files = _WINDOW.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=False,
+                                           file_types=("GGUF (*.gguf)",))
+        path = files[0] if files else ""
+        return path if path.lower().endswith(".gguf") and os.path.isfile(path) else ""
+
+    def voice_start(self):
+        """语音输入：打开默认麦克风开始录音。"""
+        return voice_input.start_recording()
+
+    def voice_stop(self):
+        """语音输入：停止录音并用本地 faster-whisper 转成文字。"""
+        vc = {}
+        try:
+            raw = _load_cfg().get("voice_input")
+            if isinstance(raw, dict):
+                vc = raw
+        except Exception:
+            vc = {}
+        try:
+            return voice_input.stop_and_transcribe(
+                language=str(vc.get("language", "zh") or "zh"),
+                model_dir=str(vc.get("model_dir", "") or ""),
+                initial_prompt=str(vc.get("initial_prompt", "") or ""),
+            )
+        except Exception as e:
+            _LOG.write("voice_stop failed: %r\n" % (e,))
+            return {"ok": False, "error": "语音识别失败：%s" % e}
+
+    def voice_cancel(self):
+        """语音输入：取消本次录音，不转写。"""
+        return voice_input.cancel_recording()
+
     def pick_files(self):
         """回形针按钮：弹系统文件选择框，返回附件记录列表（取消返回 []）。"""
         files = None
@@ -6986,15 +7893,106 @@ class Api:
         with _LOCK:
             t = TASKS.get(tid)
             if not t:
-                return {"events": [], "done": True}
+                return {"events": [], "done": True, "usage": _usage_stats(tid)}
             events = t["events"][t["cursor"]:]
             t["cursor"] = len(t["events"])
-            return {"events": events, "done": t["done"]}
+            return {"events": events, "done": t["done"], "usage": _usage_stats(tid),
+                    "cancelled": t.get("status") == "cancelled", "failed": t.get("status") == "failed"}
+
+    def usage_stats(self, tid=None):
+        """输入框缓存命中圈的数据源：本任务累计 prompt / cached / 命中率。"""
+        return _usage_stats(tid)
+
+    # ---------- Runtime 2.0：任务中心 / 回放 / 恢复 / 产物 / 预算 ----------
+    def runtime_runs(self, limit=50, status="", query=""):
+        try:
+            return {"ok": True, "runs": rt_runtime.list_runs(limit, status, query)}
+        except Exception as e:
+            return {"ok": False, "error": str(e), "runs": []}
+
+    def runtime_run(self, rid, offset=0, limit=1000):
+        try:
+            d = rt_runtime.get_run_detail(rid, offset=offset, limit=limit)
+            return d or {"ok": False, "error": "运行记录不存在"}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def runtime_replay(self, rid, offset=0, limit=1000):
+        try:
+            return {"ok": True, "run_id": str(rid or ""),
+                    "events": rt_runtime.read_events(rid, offset=offset, limit=limit),
+                    "total": rt_runtime.count_events(rid)}
+        except Exception as e:
+            return {"ok": False, "error": str(e), "events": []}
+
+    def runtime_artifacts(self, rid="", limit=100):
+        try:
+            return {"ok": True, "artifacts": rt_runtime.list_artifacts(rid, limit)}
+        except Exception as e:
+            return {"ok": False, "error": str(e), "artifacts": []}
+
+    def runtime_budget(self):
+        try:
+            return rt_runtime.budget_summary()
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def runtime_budget_set(self, data):
+        try:
+            return {"ok": True, "budget": rt_runtime.set_budget(data or {})}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def runtime_delete(self, rid):
+        try:
+            return bool(rt_runtime.delete_run(rid))
+        except Exception:
+            return False
+
+    def runtime_resume(self, rid):
+        """从任务中心恢复一次运行：有检查点则接着断点消息继续，否则按原输入重跑。"""
+        rid = str(rid or "").strip()
+        meta = rt_runtime.get_run(rid)
+        if not meta:
+            return {"error": "运行记录不存在"}
+        t = TASKS.get(rid)
+        if t and not t.get("done"):
+            return {"error": "这个运行还在执行中，先停止再恢复"}
+        mode = meta.get("mode") if meta.get("mode") in ("agent", "plan", "ask", "long") else "agent"
+        expert = meta.get("expert") if meta.get("expert") in EXPERTS else "general"
+        model = meta.get("model") or _LAST_MODEL or DEFAULT_MODEL
+        user_text = str(meta.get("user_text") or "")
+        ckpt = rt_runtime.load_checkpoint(rid)
+        atts = [{"path": p} for p in (meta.get("attachments") or []) if p]
+        if not user_text and not ckpt and not atts:
+            return {"error": "运行记录缺少原始输入，无法恢复"}
+        new_tid = _new_task()
+        with _LOCK:
+            TASKS[new_tid]["mode"] = mode
+            TASKS[new_tid]["expert"] = expert
+            TASKS[new_tid]["title"] = str(meta.get("title") or "")[:24]
+            TASKS[new_tid]["_runtime_parent"] = rid
+            TASKS[new_tid]["_runtime_attempt"] = int(meta.get("attempt") or 1) + 1
+        threading.Thread(
+            target=_run_task_threaded,
+            args=(new_tid, user_text, model, atts, mode, expert),
+            kwargs={"resume": ckpt},
+            daemon=True).start()
+        return {"task_id": new_tid, "resumed_from": rid,
+                "from_checkpoint": bool(ckpt),
+                "step": int((ckpt or {}).get("step") or 0)}
+
+    def swarm_control(self, tid, key, rid, action):
+        if not all(isinstance(v,str) for v in (tid,key,rid,action)):
+            return False
+        with _LOCK:
+            ctl = _SWARM_RUNS.get((tid,key))
+        return bool(ctl and ctl.command(rid,action))
 
     def cancel(self, tid):
         with _LOCK:
             t = TASKS.get(tid)
-            if not t:
+            if not t or t.get("done") or t.get("closing"):
                 return True
             already = t["cancel"].is_set()
             t["cancel"].set()
@@ -7002,10 +8000,8 @@ class Api:
             if t.get("confirm_event"):
                 t["confirm_result"] = False
                 t["confirm_event"].set()
-            # 立即发一条 cancel 事件，前端下一轮 poll（250ms）就能复位 UI，
-            # 不必等模型调用返回。任务线程结束时还会再发一条，前端做幂等处理。
-            if not already and not t["done"]:
-                _emit(tid, "cancel", text="已停止")
+            if not already:
+                _emit(tid, "status", text="正在停止，等待当前操作结束…")
         return True
 
     def confirm(self, tid, allow):
@@ -7201,6 +8197,9 @@ class Api:
         return _bot_channel().qq_unbind()
 
 
+def _window_event(phase):
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), "window", phase,
+          "pid", os.getpid(), "thread", threading.get_native_id())
 def main():
     global _WINDOW
     os.makedirs(WORK_DIR, exist_ok=True)
@@ -7224,6 +8223,7 @@ def main():
         ui_path = os.path.join(sys._MEIPASS, "ui.html")
     else:
         ui_path = os.path.join(APP_DIR, "ui.html")
+    _window_event("creating")
     _WINDOW = webview.create_window(
         WINDOW_TITLE,
         url=ui_path,
@@ -7241,7 +8241,15 @@ def main():
                 return
             time.sleep(0.1)
 
-    webview.start(func=_sync_titlebar, debug=False, storage_path=profile)
+    _WINDOW.events.loaded += lambda: _window_event("loaded")
+    _WINDOW.events.closing += lambda: _window_event("closing")
+    _WINDOW.events.shown += lambda: _window_event("shown")
+    _WINDOW.events.closed += lambda: _window_event("closed")
+    _window_event("starting")
+    try:
+        webview.start(func=_sync_titlebar, debug=False, storage_path=profile)
+    finally:
+        _window_event("loop exited")
 
 
 if __name__ == "__main__":
