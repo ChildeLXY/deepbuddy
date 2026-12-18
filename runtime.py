@@ -493,6 +493,10 @@ def update_usage(run_id, usage, model=""):
                "prompt_tokens": p, "cached_tokens": k,
                "completion_tokens": c, "total_tokens": p + c,
                "cache_hit_pct": round(k * 100.0 / p, 1) if p > 0 else 0.0}
+        obs = int(usage.get("cache_observed",p) or 0)
+        tok.update(cache_observed=obs,cache_known=bool(obs),
+                   cache_hit_pct=round(k*100.0/obs,1) if obs else 0.0,
+                   request_tps=usage.get("request_tps"),decode_tps=usage.get("decode_tps"))
         meta["tokens"] = tok
         m = str(model or meta.get("model") or "")
         if model:
@@ -512,7 +516,7 @@ def update_usage(run_id, usage, model=""):
                         "pricing_configured": est is not None and (not breakdown or None not in costs)}
         meta["budget"] = _budget_state(meta, cfg)
         _save_meta(meta)
-        return meta["budget"]
+        return dict(meta["budget"],cost=dict(meta["cost"]))
 
 
 def finish_run(run_id, status="done", error="", final_text=""):
@@ -810,14 +814,17 @@ def list_artifacts(run_id="", limit=100):
 def budget_summary():
     cfg = load_budget()
     runs = list_runs(limit=200)
-    total_tokens = total_cached = total_prompt = total_completion = 0
+    total_observed = total_tokens = total_cached = total_prompt = total_completion = 0
     total_cost = 0.0
     by_status = {}
     pricing_any = False
     for m in runs:
         tok = m.get("tokens") or {}
         total_tokens += int(tok.get("total_tokens") or 0)
-        total_cached += int(tok.get("cached_tokens") or 0)
+        observed = int(tok.get("cache_observed",0) or 0)
+        if observed:
+            total_observed += observed
+            total_cached += int(tok.get("cached_tokens") or 0)
         total_prompt += int(tok.get("prompt_tokens") or 0)
         total_completion += int(tok.get("completion_tokens") or 0)
         cost = m.get("cost") or {}
@@ -836,7 +843,8 @@ def budget_summary():
             "cached_tokens": total_cached,
             "completion_tokens": total_completion,
             "total_tokens": total_tokens,
-            "cache_hit_pct": round(total_cached * 100.0 / total_prompt, 1) if total_prompt > 0 else 0.0,
+            "cache_known":bool(total_observed),"cache_observed":total_observed,
+            "cache_hit_pct": round(total_cached * 100.0 / total_observed, 1) if total_observed else 0.0,
             "total_cost_usd": round(total_cost, 6),
             "pricing_configured": pricing_any,
         },

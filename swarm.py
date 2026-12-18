@@ -1050,6 +1050,25 @@ def run(goal, roles, context, chat_fn, model, cancel=None, max_workers=MAX_WORKE
                      schema,root,global_mode,event_fn,cap,worker_model,verify,merge,control,transaction)
 
 
+def compact_report(items, audit):
+    """Only shorten the parent handoff. Full reports stay in events for replay."""
+    lines = ["蜂群交接，主 Agent 核实后收尾。"]
+    for item in items:
+        ok = item.get("ok") and item.get("audit_ok") is not False
+        result = item.get("text") or item.get("error") or ""
+        if ok:
+            result = _clip_mid(result,360)
+        files = "、".join(map(str,item.get("changed_files") or []))
+        lines.append(f"{item.get('id','')} {item.get('name','')} [{'通过' if ok else '未通过'}] {result}")
+        if files:
+            lines.append("文件 "+files)
+    if audit and audit.get("text"):
+        lines.append("审计 "+audit["text"])
+    if not items or any(not x.get("ok") or x.get("audit_ok") is False for x in items):
+        lines.append("未通过验收，不得宣称完成。")
+    return "\n".join(lines)
+
+
 def render(items, wall, merged="", merge_secs=0.0, audit=None):
     ok = sum(1 for x in items if x.get("ok"))
     lines = ["【蜂群结果：%d/%d 个子 Agent 成功，并发耗时 %.1fs】" % (ok, len(items), wall)]

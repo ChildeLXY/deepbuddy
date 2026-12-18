@@ -142,11 +142,11 @@ with sync_playwright() as p:
                  qr:'data:image/png;base64,iVBORw0KGgo=', platforms:['wechat']}});
     """)
     pg.wait_for_timeout(100)
-    check("主板绑定卡位于检查更新上方", pg.evaluate("""
+    check("绑定卡位于连接设置，保留检查更新入口", pg.evaluate("""
       (function(){
         const rb=document.getElementById('railBind'), av=document.getElementById('appVer');
         if(!rb||!av) return false;
-        return !!(rb.compareDocumentPosition(av)&Node.DOCUMENT_POSITION_FOLLOWING);
+        return !!rb.closest('#connectPrefs') && !av.closest('#connectPrefs');
       })()
     """))
     check("二维码卡片显示主板二维码",

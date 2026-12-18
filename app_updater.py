@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import hashlib
+import sys
+import uuid
 import os
 import re
 import subprocess
@@ -241,78 +243,152 @@ def _ps_quote(s):
     return "'" + str(s).replace("'", "''") + "'"
 
 
-def build_install_script(source_exe, target_exe, wait_pid=None, log_path=None, relaunch=True):
-    """生成隐藏执行的替换脚本（PowerShell）。"""
-    src = os.path.abspath(str(source_exe))
-    dst = os.path.abspath(str(target_exe))
-    log = os.path.abspath(str(log_path or (src + ".update.log")))
-    pid = int(wait_pid or 0)
-    relaunch_ps = "$true" if relaunch else "$false"
-    return """$ErrorActionPreference = 'Stop'
+def notify_window_ready(version):
+    """Acknowledge only the independent instance launched by the updater."""
+    token = os.environ.pop("DEEPBUDDY_UPDATE_TOKEN", "")
+    if not re.fullmatch("[a-f0-9]{32}", token):
+        return
+    path = os.path.join(tempfile.gettempdir(), "db-ready-" + token)
+    try:
+        with open(path + ".tmp", "x", encoding="utf8") as f:
+            f.write(f"version={version} pid={os.getpid()} parent={os.getppid()} MEI={getattr(sys, '_MEIPASS', '')}")
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
+
+
+def build_install_script(source_exe, target_exe, wait_pid=None, log_path=None, relaunch=True,
+                         old_version="", new_version="", sha256=""):
+    src, dst = map(os.path.abspath, (source_exe, target_exe))
+    if os.path.normcase(src) == os.path.normcase(dst):
+        raise ValueError("安装包路径与运行文件冲突")
+    log = os.path.abspath(log_path or src + ".update.log")
+    token = uuid.uuid4().hex
+    ready = os.path.join(tempfile.gettempdir(), "db-ready-" + token)
+    return r"""$ErrorActionPreference = 'Stop'
 $oldPid = %d
 $src = %s
 $dst = %s
 $log = %s
 $relaunch = %s
+$token = %s
+$ready = %s
+$expected = %s
+$versions = %s
+$stage = "$dst.$token.pending"
+$backup = "$dst.$token.bak"
+$dir = [IO.Path]::GetDirectoryName($dst)
+$name = [IO.Path]::GetFileNameWithoutExtension($dst)
 function Write-Log($m) {
-  try { Add-Content -LiteralPath $log -Value ("[" + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + "] " + $m) -Encoding UTF8 } catch {}
+  try { Add-Content -LiteralPath $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $m" -Encoding UTF8 } catch {}
 }
-try {
-  Write-Log "等待旧进程退出 pid=$oldPid"
-  $deadline = (Get-Date).AddSeconds(45)
-  while ($oldPid -gt 0) {
-    $p = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
-    if (-not $p) { break }
-    if ((Get-Date) -gt $deadline) {
-      Write-Log "旧进程超时未退出，尝试结束"
-      try { Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue } catch {}
-      Start-Sleep -Milliseconds 600
-      break
-    }
-    Start-Sleep -Milliseconds 200
-  }
-  Start-Sleep -Milliseconds 600
-  $ok = $false
-  for ($i = 0; $i -lt 20; $i++) {
+function File-Hash($path) {
+  $stream = [IO.File]::OpenRead($path)
+  $algo = [Security.Cryptography.SHA256]::Create()
+  try { return [BitConverter]::ToString($algo.ComputeHash($stream)).Replace('-','') }
+  finally { $stream.Dispose(); $algo.Dispose() }
+}
+function Instances {
+  Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $dst }
+}
+function Restart-App {
+  $env:PYINSTALLER_RESET_ENVIRONMENT = '1'
+  $p = Start-Process -FilePath $dst -WorkingDirectory $dir -PassThru
+  Write-Log "独立启动 pid=$($p.Id)"
+  return $p
+}
+function Swap-File($file, $save) {
+  $limit = [Diagnostics.Stopwatch]::StartNew()
+  do {
     try {
-      Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop
-      $ok = $true
-      break
+      $ids = @((Instances) | ForEach-Object { $_.Id })
+      if ($old -and !$old.HasExited -and $old.Path -eq $dst) { throw "等待旧进程退出 pid=$oldPid" }
+      if ($ids.Count) { throw "仍在运行 pid=$ids" }
+      $handle = [IO.File]::Open($dst,'Open','ReadWrite','None')
+      $handle.Dispose()
+      [IO.File]::Replace($file,$dst,$save)
+      Write-Log "同路径进程已退出，文件锁已释放，覆盖成功"
+      return
     } catch {
-      if ($i -eq 19) { Write-Log ("覆盖失败: " + $_.Exception.Message) }
+      $reason = $_.Exception.Message
+      if ($lastReason -ne $reason) { Write-Log $reason; $lastReason = $reason }
       Start-Sleep -Milliseconds 500
     }
-  }
-  if ($ok) {
-    Write-Log "覆盖成功，准备启动新版本"
-    if ($relaunch) {
-      Start-Sleep -Milliseconds 900
-      try { Start-Process -FilePath $dst } catch { Write-Log ("启动失败: " + $_.Exception.Message) }
-    }
-    try { Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue } catch {}
-  } else {
-    Write-Log "更新失败，重新启动原版本"
-    if ($relaunch) {
-      try { Start-Process -FilePath $dst } catch {}
-    }
-  }
-} catch {
-  Write-Log ("更新脚本异常: " + $_.Exception.Message)
-  if ($relaunch) {
-    try { Start-Process -FilePath $dst } catch {}
-  }
+  } while ($limit.Elapsed.TotalSeconds -lt 60)
+  throw "替换超时 $reason"
 }
-try { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue } catch {}
-""" % (pid, _ps_quote(src), _ps_quote(dst), _ps_quote(log), relaunch_ps)
+$swapped = $false
+$committed = $false
+$child = $null
+Remove-Item Env:DEEPBUDDY_UPDATE_TOKEN -ErrorAction SilentlyContinue
+try {
+  Write-Log "版本=$versions 更新器=$PID 父进程=$oldPid 关联进程=$((Instances).Id)"
+  if ($oldPid -gt 0) {
+    $old = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
+    Write-Log "旧进程存活=$([bool]$old)"
+  }
+  [IO.File]::Copy($src,$stage)
+  $hash = File-Hash $stage
+  if (!$expected) { $expected = File-Hash $src }
+  if ($hash -ne $expected) { throw 'SHA256 不匹配' }
+  Write-Log "校验通过 SHA256=$hash 备份=$backup"
+  Swap-File $stage $backup
+  $swapped = $true
+  if ($relaunch) {
+    $env:DEEPBUDDY_UPDATE_TOKEN = $token
+    $child = Restart-App
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while (!(Test-Path -LiteralPath $ready)) {
+      if ($child.HasExited) { throw "新版提前退出 exit=$($child.ExitCode)" }
+      if ($timer.Elapsed.TotalSeconds -gt 90) { throw '新版初始化超时' }
+      Start-Sleep -Milliseconds 250
+    }
+    Write-Log "主窗口加载 $([IO.File]::ReadAllText($ready))"
+    if ($child.WaitForExit(3000)) { throw "新版异常退出 exit=$($child.ExitCode)" }
+    Write-Log '新版初始化成功'
+  }
+  $committed = $true
+  Remove-Item -LiteralPath $backup,$src -ErrorAction SilentlyContinue
+} catch {
+  Write-Log "更新失败 $_"
+  Remove-Item Env:DEEPBUDDY_UPDATE_TOKEN -ErrorAction SilentlyContinue
+  try {
+    if ($swapped -and !$committed) {
+      if ($child -and !$child.HasExited) {
+        foreach ($proc in (Instances)) {
+          if ($proc.MainWindowHandle -and $proc.StartTime -ge $child.StartTime) {
+            if ((Get-CimInstance Win32_Process -Filter "ProcessId=$($proc.Id)").ParentProcessId -eq $child.Id) {
+              [void]$proc.CloseMainWindow()
+            }
+          }
+        }
+      }
+      Swap-File $backup $stage
+      Write-Log '回滚成功'
+      $swapped = $false
+    }
+    if ($relaunch -and !$swapped -and !(Instances)) { $null = Restart-App }
+  } catch { Write-Log "回滚或重启失败 $_" }
+  if ($relaunch) {
+    $msg = if ($swapped) { "自动回滚未完成。关闭 DeepBuddy 后请从备份恢复：$backup" } else { '已保留原版本。请关闭所有 DeepBuddy 窗口并检查文件占用后再试。' }
+    (New-Object -ComObject WScript.Shell).Popup("$msg 日志：$log",30,'DeepBuddy 更新失败',48) | Out-Null
+  }
+  exit 1
+} finally {
+  Remove-Item -LiteralPath $stage,$ready,$PSCommandPath -ErrorAction SilentlyContinue
+}
+""" % (int(wait_pid or 0), _ps_quote(src), _ps_quote(dst), _ps_quote(log),
+       "$true" if relaunch else "$false", _ps_quote(token), _ps_quote(ready),
+       _ps_quote(sha256 or ""), _ps_quote(f"{old_version} -> {new_version}"))
 
 
-def launch_installer(source_exe, target_exe, wait_pid=None, log_path=None, relaunch=True):
+def launch_installer(source_exe, target_exe, wait_pid=None, log_path=None, relaunch=True, **metadata):
     """把替换脚本写到临时目录并以无窗口方式启动，返回脚本路径。"""
     if not os.path.isfile(source_exe):
         raise FileNotFoundError("安装包不存在")
-    script = build_install_script(source_exe, target_exe, wait_pid, log_path, relaunch)
+    script = build_install_script(source_exe, target_exe, wait_pid, log_path, relaunch, **metadata)
     script_dir = os.path.dirname(os.path.abspath(str(source_exe))) or tempfile.gettempdir()
-    script_path = os.path.join(script_dir, "apply_update.ps1")
+    script_path = os.path.join(script_dir, f"apply_update_{uuid.uuid4().hex}.ps1")
     with open(script_path, "w", encoding="utf-8-sig", newline="\r\n") as f:
         f.write(script)
     flags = CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -321,5 +397,6 @@ def launch_installer(source_exe, target_exe, wait_pid=None, log_path=None, relau
          "-WindowStyle", "Hidden", "-File", script_path],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=flags, close_fds=True,
+        env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"),
     )
     return script_path

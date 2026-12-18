@@ -74,7 +74,7 @@ def _qr_data_url(text):
     """生成二维码 PNG 的 data URL。"""
     import qrcode
     qr = qrcode.QRCode(version=None, error_correction=qrcode.constants.ERROR_CORRECT_M,
-                       box_size=8, border=2)
+                       box_size=8, border=4)
     qr.add_data(text)
     qr.make(fit=True)
     img = qr.make_image(fill_color="black", back_color="white")

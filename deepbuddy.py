@@ -849,7 +849,7 @@ def _llama_status():
         with _LOCAL.open(req, timeout=3) as r:
             props = json.loads(r.read().decode("utf-8"))
         gen = props.get("default_generation_settings") or {}
-        info["n_ctx"] = int(gen.get("n_ctx") or 0)
+        info["n_ctx"] = int(gen.get("n_ctx") or props.get("n_ctx_per_seq") or props.get("n_ctx") or 0)
         if props.get("model_path"):
             info["model"] = str(props["model_path"])
     except Exception:
@@ -1325,11 +1325,8 @@ def _cloud_models():
             "id": name,
             "vision": bool(m.get("cloud_vision")),
             "thinking": bool(m.get("cloud_thinking")),
-            "ctx": int(m.get("cloud_context") or m.get("context_length") or
-                       m.get("max_context_length") or m.get("context_window") or 0)
-            if str(m.get("cloud_context") or m.get("context_length") or
-                   m.get("max_context_length") or m.get("context_window") or "").replace(".", "", 1).isdigit()
-            else 0,
+            "ctx": _ctx_number_from_obj(m),
+            "hint": _nonnegative(m.get("context")) or 0,
         })
     return out
 
@@ -1600,15 +1597,19 @@ def _ctx_number_from_obj(obj):
         return 0
     keys = ("cloud_context", "context_length", "max_context_length", "context_window",
             "max_input_tokens", "input_token_limit", "max_model_len",
-            "n_ctx", "context_size", "max_context_tokens")
+            "n_ctx", "context_size", "max_context_tokens", "max_position_embeddings", "max_seq_len", "max_sequence_length")
     for k in keys:
         v = obj.get(k)
-        if isinstance(v, (int, float)) and int(v) >= 512:
+        if isinstance(v, (int, float)) and 512 <= v < 1e12:
             return int(v)
-        if isinstance(v, str) and v.strip().isdigit() and int(v) >= 512:
-            return int(v)
+        if isinstance(v,str):
+            match = re.fullmatch(r"(\d{1,10})(?:\.0+)?([Kk]?)",v.strip().replace(",",""))
+            if match:
+                val = int(match[1])*(1024 if match[2] else 1)
+                if val>=512:
+                    return val
     # 嵌套的 capabilities / limits / model_info
-    for k in ("capabilities", "limits", "model_info", "metadata", "architecture"):
+    for k in ("capabilities", "limits", "model_info", "modelinfo", "metadata", "architecture", "config", "top_provider"):
         sub = obj.get(k)
         if isinstance(sub, dict):
             n = _ctx_number_from_obj(sub)
@@ -1645,6 +1646,9 @@ def _ollama_ctx_limit(model):
                             vals.append(n)
                     except Exception:
                         pass
+            arch = info.get("general.architecture")
+            if arch and _nonnegative(info.get(str(arch)+".context_length")):
+                return int(info[str(arch)+".context_length"])
             if vals:
                 return max(vals)
         return _ctx_number_from_obj(data)
@@ -1675,12 +1679,14 @@ def _api_ctx_limit(base, key, bare):
     return 0
 
 
-def _cloud_ctx_limit(model):
+def _cloud_ctx_limit(model, hints=None):
     """从云端模型清单里找兼容代理暴露的上下文元数据。"""
     want = str(model or "").strip()
     for m in _cloud_models():
         if str(m.get("id") or "") == want:
             try:
+                if hints is not None:
+                    hints["proxy_hint"] = int(m.get("hint") or 0)
                 n = int(m.get("ctx") or 0)
                 if n >= 512:
                     return n
@@ -1720,6 +1726,7 @@ def _probe_model_context(model, force=False):
     window = int(_ctx_for_model(model))
     default = int(_default_ctx(model))
     detected = 0
+    hints = {}
     source = ""
     note = ""
     if model.endswith(CPP_SUFFIX):
@@ -1728,7 +1735,7 @@ def _probe_model_context(model, force=False):
         active = str(st.get("model") or "").replace("/", "\\").lower()
         want = bare.replace("/", "\\").lower()
         if st.get("running") and st.get("n_ctx") and active and (
-                active == want or active.endswith(want) or want.endswith(active)):
+                active == want or active.endswith("\\"+want) or want.endswith("\\"+active)):
             detected = int(st.get("n_ctx") or 0)
             source = "llama.cpp /props（运行中）"
             note = "当前服务实际加载的 n_ctx；拖动保存后需要重启 llama.cpp 才换窗口。"
@@ -1755,17 +1762,35 @@ def _probe_model_context(model, force=False):
                 note = "端点上下文检测失败（%s），按模型族默认值估算；可手动调整。" % str(e)[:90]
     elif model.endswith(CLOUD_SUFFIX):
         bare = model[:-len(CLOUD_SUFFIX)]
-        detected = _cloud_ctx_limit(bare)
+        detected = _cloud_ctx_limit(bare,hints)
+        if bare.lower()=="kvmem-polystrata-qwen4":
+            try:
+                with _STRATA_HTTP.open(_STRATA_ROOT+"models",timeout=.7) as response:
+                    entries=[e for e in json.load(response).get("data",[]) if e.get("owned_by")=="strata"]
+                    if len(entries)==1:
+                        hints["strata_window"]=_ctx_number_from_obj(entries[0])
+            except Exception:
+                pass
         if detected:
             source = "云端模型清单"
             note = "兼容代理的模型清单返回了上下文上限；可拖动保存为当前窗口。"
         else:
             source = "云端默认（代理未返回上限）"
-            note = "兼容代理没有返回上下文元数据，按默认 128k；可手动调整。"
+            note = "代理未确认实际窗口。"
+            if hints.get("proxy_hint"):
+                note += "代理标注 {:,}，可能为占位值。".format(hints["proxy_hint"])
     elif model.endswith(PLUGIN_SUFFIX):
         source = "模型网关默认"
         note = "插件网关未暴露上下文元数据，按默认 32k；可手动调整。"
     else:
+        try:
+            with _LOCAL.open(OLLAMA+"/api/ps",timeout=1) as response:
+                for info in json.load(response).get("models",[]):
+                    if model in (info.get("name"),info.get("model")):
+                        hints["loaded_window"] = _nonnegative(info.get("context_length")) or 0
+                        break
+        except Exception:
+            pass
         detected = _ollama_ctx_limit(model)
         if detected:
             source = "Ollama /api/show"
@@ -1774,7 +1799,7 @@ def _probe_model_context(model, force=False):
             source = "Ollama 默认（未读取到上限）"
             note = "Ollama 没有返回模型上下文信息，按默认 8k；可手动调整。"
     if detected:
-        detected = max(512, min(int(detected), CTX_MAX))
+        detected = int(detected) if int(detected)>=512 else 0
     options = list(CTX_PRESETS)
     if detected:
         options.append(int(detected))
@@ -1783,7 +1808,7 @@ def _probe_model_context(model, force=False):
     options = sorted({int(x) for x in options if 512 <= int(x) <= CTX_MAX})
     res = {
         "ok": True, "model": model, "window": window, "default": default,
-        "manual": manual, "detected": bool(detected),
+        **hints, "manual": manual, "detected": bool(detected),
         "detected_window": int(detected or 0), "source": source, "note": note,
         "min": CTX_MIN, "max": CTX_MAX, "options": options,
         "checked_at": time.strftime("%H:%M:%S"),
@@ -1907,9 +1932,10 @@ def _api_chat(messages, model, pid, num_predict=3000, timeout=300,
     payload["stream"] = False
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers=headers)
+    started = time.perf_counter()
     with _LOCAL.open(req, timeout=timeout) as r:
         out = json.loads(r.read().decode("utf-8"))
-    _record_usage(_response_usage(out))
+    _record_usage(_response_usage(out), started)
     ch = (out.get("choices") or [{}])[0]
     msg = ch.get("message") or {}
     return _resp((msg.get("content") or "").strip(),
@@ -1944,6 +1970,9 @@ def _check_cancel(tid):
 # 统计本次任务内（含多步工具调用 / 蜂群子 Agent）全部模型请求的累计值。
 _USAGE_LOCK = threading.RLock()
 _USAGE_STATS = {
+    "cache_observed":0, "cache_calls":0, "decode_tps":0, "request_tps":0,
+    "swarm_input":0, "swarm_output":0, "swarm_calls":0, "cost":0,
+    "request_seconds":0, "last_model":"", "actual_prompt":0,
     "calls": 0, "prompt_tokens": 0, "cached_tokens": 0,
     "completion_tokens": 0, "last_prompt_tokens": 0,
     "last_cached_tokens": 0, "last_completion_tokens": 0, "unknown_calls": 0,
@@ -1965,18 +1994,53 @@ def _reset_usage_stats():
         _usage_bucket().update(dict.fromkeys(_USAGE_STATS, 0))
 
 
-def _response_usage(response):
-    usage = response.get("usage")
-    if _parse_usage_numbers(usage):
-        return usage
-    timings = response.get("timings")
-    if isinstance(timings, dict) and ("prompt_n" in timings or "predicted_n" in timings):
-        return {"prompt_tokens": timings.get("prompt_n"),
-                "completion_tokens": timings.get("predicted_n")}
-    if "prompt_eval_count" in response or "eval_count" in response:
-        return {"prompt_tokens": response.get("prompt_eval_count"),
-                "completion_tokens": response.get("eval_count")}
+def _nonnegative(v):
+    try:
+        return int(v) if not isinstance(v,bool) and str(v).isdigit() else None
+    except (TypeError,ValueError,OverflowError):
+        return None
+
+
+def _cache_value(u):
+    for key in ("prompt_tokens_details","input_tokens_details"):
+        d = u.get(key)
+        if isinstance(d,dict) and d.get("cached_tokens") is not None:
+            return _nonnegative(d["cached_tokens"])
+    for key in ("cached_tokens","prompt_cache_hit_tokens","prompt_cache_count","cache_read_input_tokens","cache_tokens"):
+        if u.get(key) is not None:
+            return _nonnegative(u[key])
     return None
+
+
+def _response_usage(response):
+    u = dict(response["usage"]) if isinstance(response.get("usage"),dict) else {}
+    t = response.get("timings")
+    t = t if isinstance(t,dict) else {}
+    if not any(u.get(k) is not None for k in ("prompt_tokens","input_tokens","prompt_cache_hit_tokens")):
+        if response.get("prompt_eval_count") is not None:
+            u["prompt_tokens"] = response["prompt_eval_count"]
+        elif t.get("prompt_n") is not None:
+            u["prompt_tokens"] = (_nonnegative(t["prompt_n"]) or 0) + (_nonnegative(t.get("cache_n")) or 0)
+    if not u.get("prompt_tokens") and _nonnegative(response.get("prompt_eval_count")):
+        u["prompt_tokens"] = int(response["prompt_eval_count"])
+    if u.get("completion_tokens") is None and u.get("output_tokens") is None:
+        value = response.get("eval_count",t.get("predicted_n"))
+        if value is not None:
+            u["completion_tokens"] = value
+    if _cache_value(u) is None:
+        val = _cache_value(response)
+        if val is None and t.get("prompt_n") is not None:
+            val = _nonnegative(t.get("cache_n"))
+        if val is not None:
+            u["cached_tokens"] = val
+    ns = _nonnegative(response.get("eval_duration"))
+    if ns and _nonnegative(response.get("eval_count")):
+        u["_decode_tps"] = int(response["eval_count"])*1e9/ns
+    elif _nonnegative(t.get("predicted_n")) and isinstance(t.get("predicted_ms"),(float,int)) and t["predicted_ms"]>0:
+        u["_decode_tps"] = int(t["predicted_n"])*1000/t["predicted_ms"]
+    elif isinstance(t.get("predicted_per_second"),(int,float)) and 0<t["predicted_per_second"]<1e9:
+        u["_decode_tps"] = t["predicted_per_second"]
+    return u or None
 
 
 def _parse_usage_numbers(usage):
@@ -2004,32 +2068,32 @@ def _parse_usage_numbers(usage):
         completion = usage.get("output_tokens")
     hit = usage.get("prompt_cache_hit_tokens")
     miss = usage.get("prompt_cache_miss_tokens")
-    if prompt is None and (hit is not None or miss is not None):
+    if prompt is None and hit is not None and miss is not None:
         prompt = _i(hit) + _i(miss)
-    cached = None
-    for box_key in ("prompt_tokens_details", "input_tokens_details"):
-        box = usage.get(box_key)
-        if isinstance(box, dict) and box.get("cached_tokens") is not None:
-            cached = box.get("cached_tokens")
-            break
-    if cached is None:
-        cached = usage.get("cached_tokens")
-        if cached is None:
-            cached = hit
-    if cached is None:
-        cached = 0
+    cached = _cache_value(usage)
+    if usage.get("prompt_tokens") is None and usage.get("input_tokens") is not None and (
+            "cache_creation_input_tokens" in usage or "cache_read_input_tokens" in usage):
+        prompt = _i(prompt)+_i(usage.get("cache_creation_input_tokens"))+_i(usage.get("cache_read_input_tokens"))
     p, c, k = _i(prompt), _i(completion), _i(cached)
-    if p <= 0 and c <= 0 and k <= 0:
+    if p <= 0 and c <= 0:
         return None
     # 个别网关会把 cached 记成大于 prompt，按输入 token 封顶避免出现 >100%
-    if p > 0 and k > p:
+    if k > p:
         k = p
     return p, c, k
 
 
-def _record_usage(usage):
+def _record_usage(usage, started=None):
+    elapsed = time.perf_counter()-started if started is not None else 0
+    u = usage if isinstance(usage,dict) else {}
     parsed = _parse_usage_numbers(usage)
     p, c, k = parsed or (0, 0, 0)
+    raw = _cache_value(u)
+    known = p>0 and raw is not None and raw<=p and (
+        u.get("prompt_tokens") is not None or u.get("input_tokens") is not None or
+        _nonnegative(u.get("prompt_cache_miss_tokens")) is not None)
+    if not known:
+        k = 0
     usage_row = getattr(swarm.meter,"usage",None)
     if usage_row is not None:
         for key,val in (("input",p),("output",c),("cached",k),("calls",1),("unknown",int(not parsed))):
@@ -2039,6 +2103,17 @@ def _record_usage(usage):
     # 在同一把锁内按顺序提交快照，防止慢请求用旧数值覆盖新值。
     with _USAGE_LOCK:
         stats = _usage_bucket(tid)
+        model = getattr(_TL,"usage_model",None) or (t or {}).get("model") or DEFAULT_MODEL
+        stats["cache_observed"] = stats.get("cache_observed",0)+(p if known else 0)
+        stats["cache_calls"] = stats.get("cache_calls",0)+int(known)
+        stats.update(last_model=model,decode_tps=round(u.get("_decode_tps",0),2),
+                     request_seconds=round(elapsed,4),request_tps=round(c/elapsed,2) if elapsed>0 and c else 0)
+        if t and model==t.get("model") and not getattr(_TL,"usage_tid",None):
+            stats["actual_prompt"] = p
+        if tid and getattr(_TL,"usage_tid",None)==tid:
+            stats["swarm_input"] = stats.get("swarm_input",0)+p
+            stats["swarm_output"] = stats.get("swarm_output",0)+c
+            stats["swarm_calls"] = stats.get("swarm_calls",0)+1
         stats["calls"] += 1
         stats["unknown_calls"] += int(not parsed)
         stats["prompt_tokens"] += p
@@ -2048,15 +2123,18 @@ def _record_usage(usage):
         if not t or t.get("done"):
             return
         try:
-            model = getattr(_TL, "usage_model", None) or t.get("model") or DEFAULT_MODEL
             row = t.setdefault("by_model", {}).setdefault(model, dict(
                 calls=0, prompt_tokens=0, completion_tokens=0, cached_tokens=0, unknown_calls=0))
+            row["cache_observed"] = row.get("cache_observed",0)+(p if known else 0)
+            row.update(request_tps=stats["request_tps"],decode_tps=stats["decode_tps"])
             row["calls"] += 1
             row["unknown_calls"] += int(not parsed)
             row["prompt_tokens"] += p
             row["completion_tokens"] += c
             row["cached_tokens"] += k
+            stats["cost"] = None
             budget_state = rt_runtime.update_usage(tid, _usage_stats(tid), model=t.get("model"))
+            stats["cost"] = (budget_state or {}).get("cost")
         except Exception as exc:
             print("用量保存失败", tid, exc)
             return
@@ -2075,7 +2153,9 @@ def _usage_stats(tid=None):
             snap["by_model"] = {m: dict(row) for m, row in task.get("by_model", {}).items()}
     prompt = int(snap.get("prompt_tokens") or 0)
     cached = int(snap.get("cached_tokens") or 0)
-    pct = (cached * 100.0 / prompt) if prompt > 0 else 0.0
+    observed = snap.get("cache_observed",0)
+    pct = cached * 100.0 / observed if observed else 0.0
+    snap["cache_known"] = bool(observed)
     snap.update({"ok": True, "cache_hit_pct": round(pct, 1),
                  "cache_hit_ratio": round(pct / 100.0, 4)})
     return snap
@@ -2128,7 +2208,8 @@ def _stream_chat(url, payload, opener, timeout, cancel, provider, headers=None,
     payload["stream"] = True
     if provider == "openai" and include_usage:
         payload.setdefault("stream_options", {"include_usage": True})
-    last_usage = None
+    last_usage = {}
+    started = time.perf_counter()
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     hdrs = {"Content-Type": "application/json"}
     if headers:
@@ -2155,7 +2236,7 @@ def _stream_chat(url, payload, opener, timeout, cancel, provider, headers=None,
                         chunk = json.loads(line)
                     except Exception:
                         continue
-                    last_usage = _response_usage(chunk) or last_usage
+                    last_usage.update(_response_usage(chunk) or {})
                     ch = (chunk.get("choices") or [{}])[0]
                     delta = ch.get("delta") or ch.get("message") or {}
                     if delta.get("content"):
@@ -2172,7 +2253,7 @@ def _stream_chat(url, payload, opener, timeout, cancel, provider, headers=None,
                         chunk = json.loads(line)
                     except Exception:
                         continue
-                    last_usage = _response_usage(chunk) or last_usage
+                    last_usage.update(_response_usage(chunk) or {})
                     choice = (chunk.get("choices") or [{}])[0]
                     m = chunk.get("message") or choice.get("delta") or choice.get("message") or {}
                     if m.get("content"):
@@ -2188,8 +2269,8 @@ def _stream_chat(url, payload, opener, timeout, cancel, provider, headers=None,
                         break
     finally:
         _think_close()
-    if content_parts or think_parts or slots:
-        _record_usage(last_usage)
+    if content_parts or think_parts or slots or _parse_usage_numbers(last_usage):
+        _record_usage(last_usage, started)
     return ("".join(content_parts).strip(), "".join(think_parts).strip(),
             [slots[k] for k in sorted(slots)])
 
@@ -2230,9 +2311,10 @@ def _cloud_chat(messages, model, num_predict=3000, timeout=300, json_mode=False,
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data,
                                  headers={"Content-Type": "application/json"})
+    started = time.perf_counter()
     with _LOCAL.open(req, timeout=timeout) as r:
         out = json.loads(r.read().decode("utf-8"))
-    _record_usage(_response_usage(out))
+    _record_usage(_response_usage(out), started)
     msg = out.get("message") or (out.get("choices") or [{}])[0].get("message") or {}
     return _resp((msg.get("content") or "").strip(),
                  (msg.get("thinking") or "").strip(),
@@ -2268,9 +2350,10 @@ def _plugin_chat(messages, model, num_predict=3000, timeout=300,
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data,
                                  headers={"Content-Type": "application/json"})
+    started = time.perf_counter()
     with _LOCAL.open(req, timeout=timeout) as r:
         out = json.loads(r.read().decode("utf-8"))
-    _record_usage(_response_usage(out))
+    _record_usage(_response_usage(out), started)
     msg = out.get("message") or (out.get("choices") or [{}])[0].get("message") or {}
     return _resp((msg.get("content") or "").strip(),
                  (msg.get("thinking") or "").strip(),
@@ -2307,9 +2390,10 @@ def _cpp_chat(messages, model, num_predict=3000, timeout=300, json_mode=False,
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data,
                                  headers={"Content-Type": "application/json"})
+    started = time.perf_counter()
     with _LOCAL.open(req, timeout=timeout) as r:
         out = json.loads(r.read().decode("utf-8"))
-    _record_usage(_response_usage(out))
+    _record_usage(_response_usage(out), started)
     ch = (out.get("choices") or [{}])[0]
     msg = ch.get("message") or {}
     content = (msg.get("content") or "").strip()
@@ -2455,9 +2539,10 @@ def ollama_chat(messages, model=DEFAULT_MODEL, think=False, num_predict=3000,
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(OLLAMA + "/api/chat", data=data,
                                  headers={"Content-Type": "application/json"})
+    started = time.perf_counter()
     with _LOCAL.open(req, timeout=timeout) as r:
         out = json.loads(r.read().decode("utf-8"))
-    _record_usage(_response_usage(out))
+    _record_usage(_response_usage(out), started)
     msg = out.get("message") or (out.get("choices") or [{}])[0].get("message") or {}
     return _resp((msg.get("content") or "").strip(),
                  (msg.get("thinking") or "").strip(),
@@ -4282,9 +4367,10 @@ def _strata_worker(messages, model, cancel, timeout, tools):
         payload["tools"]=tools
     request = urllib.request.Request(_STRATA_ROOT+"chat/completions",
         data=json.dumps(payload,ensure_ascii=False).encode(),headers={"Content-Type":"application/json"})
+    started = time.perf_counter()
     with _STRATA_HTTP.open(request,timeout=timeout) as response:
         data = json.load(response)
-    _record_usage(_response_usage(data))
+    _record_usage(_response_usage(data), started)
     if _is_cancelled(cancel):
         raise TaskCancelled()
     message = data["choices"][0]["message"]
@@ -4614,12 +4700,12 @@ def tool_swarm(args):
     if not roles:
         if any(k in goal for k in ("拆", "调研", "分析", "实现", "开发", "优化", "修复", "写", "做")):
             _emit(tid, "status", text="蜂群规划器正在把目标拆成带依赖的子任务…")
-        plan_workers = swarm.MAX_TASKS
+        plan_workers = max(2,min(swarm.MAX_WORKERS,int(route.get("suggested_workers") or 2))) if route.get("adaptive",True) and not force else swarm.MAX_TASKS
         planned = swarm.plan_roles(goal, str(args.get("context") or ""),
                                    worker_chat, task_model, cancel=t.get("cancel"),
                                    timeout=60, mode=mode, max_workers=plan_workers,
                                    root=WORK_DIR)
-        if planned:
+        if planned and len(planned)<=plan_workers:
             roles = planned
             planner_used = True
     if not roles:
@@ -4630,7 +4716,7 @@ def tool_swarm(args):
                [{"name": "执行", "focus": "完成核心落地步骤"},
                 {"name": "验证", "focus": "检查实现并运行验证","depends_on":["执行"]},
                 {"name": "风险", "focus": "检查遗漏、风险与前置条件"}])
-        roles = swarm._norm_roles(src)
+        roles = swarm._norm_roles(src[:plan_workers])
     for r in roles:
         if mode == "advice":
             r["mode"] = "advice"
@@ -4658,6 +4744,10 @@ def tool_swarm(args):
     verify = (str(verify_arg).lower() not in ("0", "false", "no", "off", "")
               if isinstance(verify_arg, str) else bool(verify_arg))
 
+    # The parent already receives evidence and audit results and writes the final answer.
+    lean = route.get("adaptive",True) and not force and mode=="work" and verify and "merge" not in args
+    if lean:
+        merge = False
     tier = dict(route.get("tiering") or {})
     worker_model = str(tier.get("worker") or "").strip()
     configured = str(rt_runtime.load_budget().get("swarm_worker_model") or "").strip()
@@ -4761,6 +4851,8 @@ def tool_swarm(args):
                   "text": x["text"][:3000]} for x in items])
     if merged:
         _emit(tid, "swarm_merge", seconds=msec, text=merged[:6000])
+    if lean:
+        return swarm.compact_report(items, audit_box)
     return swarm.render(items, wall, merged, msec, audit=audit_box if audit_box else None)
 
 
@@ -5025,6 +5117,9 @@ def _publish_usage(prepared, ctxmgr=None, tools_tokens=0):
         bd = ctx_budget.usage_breakdown(prepared)
         task = TASKS.get(getattr(_TL, "tid", None))
         usage = task.setdefault("context_usage", {}) if task else agent_loop.LAST_USAGE
+        if task:
+            with _USAGE_LOCK:
+                _usage_bucket()["actual_prompt"] = 0
         usage.update(
             system=bd.get("system", 0),
             messages=bd.get("user", 0) + bd.get("assistant", 0) + bd.get("tool", 0),
@@ -7116,7 +7211,8 @@ class Api:
                 return {"ok": False, "error": "程序所在目录没有写入权限，请以管理员身份运行或手动覆盖安装"}
             log_path = os.path.join(os.path.dirname(snap["file"]), "update.log")
             try:
-                app_updater.launch_installer(snap["file"], target, os.getpid(), log_path=log_path)
+                app_updater.launch_installer(snap["file"], target, os.getpid(), log_path=log_path,
+                                             old_version=APP_VERSION, new_version=snap.get("version"), sha256=snap.get("sha256"))
             except Exception as e:
                 return {"ok": False, "error": "启动更新程序失败：" + str(e)}
             up.mark_applying()
@@ -7476,8 +7572,9 @@ class Api:
         检测到的上限、来源与可选档位；不改变用户已保存的窗口。
         """
         model = str(model or "").strip() or DEFAULT_MODEL
+        active = TASKS.get(tid) or {}
+        task = active
         try:
-            active = TASKS.get(tid) or {}
             window = int((active.get("context_window") if active.get("model") == model
                           and not active.get("done") else None) or _ctx_for_model(model))
             ctx_budget.set_model_window(model, window)
@@ -7490,8 +7587,7 @@ class Api:
             task = TASKS.get(tid) or {}
             if task.get("model") == model:
                 u = dict(task.get("context_usage") or {})
-            elif tid is None:
-                u = dict(getattr(agent_loop, "LAST_USAGE", {}) or {})
+
             sys_t = int(u.get("system") or 0)
             if sys_t <= 0:
                 sys_t = ctx_budget.count_tokens([{"role": "system", "content": SYSTEM_PROMPT_FC}])
@@ -7510,14 +7606,25 @@ class Api:
                 probe = _probe_model_context(model, force=True)
             else:
                 hit = _CTX_PROBE_CACHE.get(model)
-                if hit:
+                if hit and time.time()-hit[0] < _CTX_PROBE_TTL:
                     probe = dict(hit[1])
         except Exception:
             probe = None
+        configured = _ctx_for_model(model)
         if probe:
+            if not (active.get("model")==model and not active.get("done")):
+                if model.endswith(CPP_SUFFIX) and probe.get("detected"):
+                    window = min(CTX_MAX,probe["detected_window"])
+                    ctx_budget.set_model_window(model,window)
+                    budget = int(ctx_budget.ctx_budget(model))
             probe["window"] = window
+        estimate = used
+        actual = int((task.get("usage") or {}).get("actual_prompt") or 0) if tid and task.get("model")==model else 0
+        used = actual or estimate
+        pct = used*100.0/window if window else 0
         return {"ok": True, "model": model, "window": window, "budget": budget,
                 "used": used, "pct": pct, "parts": parts, "probe": probe,
+                "estimate": estimate, "actual_prompt":actual,"configured":configured,
                 "breakdown": dict(u.get("breakdown") or {}),
                 "stats": dict(u.get("ctx_stats") or {})}
 
@@ -7586,6 +7693,9 @@ class Api:
             default = (pref or cpp)[0]
         elif models and DEFAULT_MODEL not in models:
             default = models[0]
+        saved = _load_cfg().get("selected_model")
+        if saved in models:
+            default = saved
         return {"models": models, "default": default, "cloud": cloud}
 
     def send(self, tid, text, model, atts=None, mode="agent", expert="general"):
@@ -8242,6 +8352,7 @@ def main():
             time.sleep(0.1)
 
     _WINDOW.events.loaded += lambda: _window_event("loaded")
+    _WINDOW.events.loaded += lambda: app_updater.notify_window_ready(APP_VERSION)
     _WINDOW.events.closing += lambda: _window_event("closing")
     _WINDOW.events.shown += lambda: _window_event("shown")
     _WINDOW.events.closed += lambda: _window_event("closed")

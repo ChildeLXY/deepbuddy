@@ -2204,7 +2204,7 @@ html[data-theme=light] #thinkBtn.max{color:#7336d9}
         打开工作目录
       </button>
       <div class="rail-bind" id="railBind" title="按本机主板序列号生成的绑定码，每个主板唯一">
-        <div class="rb-head"><b>本机主板绑定</b><span class="rb-st" id="rbSt">读取中…</span></div>
+        <div class="rb-head"><b>设备绑定信息</b><span class="rb-st" id="rbSt">读取中…</span></div>
         <div class="rb-body">
           <img class="rb-qr" id="rbQr" alt="本机主板绑定二维码" onclick="openBotModal('wechat')"
                title="点击绑定微信 / QQ 机器人">
@@ -2276,15 +2276,16 @@ html[data-theme=light] #thinkBtn.max{color:#7336d9}
           <textarea id="input" rows="1" placeholder="今天想让我帮你做什么？比如：把 D:\资料 里的文档按修改时间重命名"></textarea>
         </div>
         <div class="composer-foot">
-          <span class="cfoot-note"><i class="dot ok"></i> 本地执行 · 文件不出网</span>
+          <span class="cfoot-note"><i class="dot ok"></i> 本地执行</span>
           <span class="grow"></span>
           <select id="model" title="当前模型"></select>
+          <span id="meterSpeed" style="font:600 11px system-ui;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums" hidden></span>
           <button class="cache-ring" id="cacheRing" type="button" title="本任务缓存命中率">
             <svg viewBox="0 0 36 36" aria-hidden="true">
               <circle class="cache-bg" cx="18" cy="18" r="15" pathLength="100"/>
               <circle class="cache-fg" id="cacheArc" cx="18" cy="18" r="15" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
             </svg>
-            <span id="cachePct">0%</span>
+            <span id="cachePct">—</span>
           </button>
           <button class="ctx-ring" id="ctxRing" type="button" onclick="openCtxPop(event)" title="上下文用量与实时检测">
             <svg viewBox="0 0 36 36" aria-hidden="true">
@@ -2302,6 +2303,7 @@ html[data-theme=light] #thinkBtn.max{color:#7336d9}
           </button>
         </div>
       </div>
+      <button type="button" id="usageLine" title="查看本轮统计与单价" onclick="openRuntimeCenter();rtTab('budget')"><span id="ioBrief">↑ 0　↓ 0</span><span id="cacheBrief">缓存 —</span><span id="swarmBrief" hidden></span><span id="costBrief">设置单价</span></button>
       <div class="hint">
         <span><kbd>Enter</kbd> 发送</span>
         <span><kbd>Shift</kbd>+<kbd>Enter</kbd> 换行</span>
@@ -2935,16 +2937,22 @@ function renderCtxProbe(p){
   if(!p){ row.classList.remove('ok'); txt.textContent='实时检测中…'; return; }
   row.classList.toggle('ok',!!p.detected);
   if(p.detected){
-    txt.innerHTML='实时检测：模型支持 <b>'+esc(fmtCtx(p.detected_window))+'</b> · '+esc(p.source||'');
+    txt.innerHTML='服务报告上限  <b>'+esc(fmtCtx(p.detected_window))+'</b> · '+esc(p.source||'');
   }else{
     txt.textContent='实时检测：未读到上限 · '+(p.source||'默认值');
   }
+  if(p.proxy_hint)txt.textContent+=' · 代理标注 '+Number(p.proxy_hint).toLocaleString();
+  if(p.strata_window)txt.textContent+=' · 独立 Strata 服务 '+Number(p.strata_window).toLocaleString()+'（代理路由未核实）';
+  if(p.loaded_window)txt.textContent+=' · 运行中 '+Number(p.loaded_window).toLocaleString();
   txt.title=p.note||'';
 }
 function renderCtxPop(c){
   const win=+c.window||0, parts=c.parts||{};
   $('cpPct').textContent=cpPctText(c.pct);
-  $('cpNums').textContent=fmtTok(c.used||0)+' / '+fmtTok(win)+' tokens · 剩余 '+fmtTok(Math.max(0,win-(c.used||0)));
+  $('cpNums').textContent=(c.actual_prompt?'最近主请求输入 ':'估算输入 ')+Number(c.used||0).toLocaleString()+' / '+win.toLocaleString()+' tok · 预算 '+Number(c.budget||0).toLocaleString();
+  $('cpNums').title='分项为本地估算 · 配置或默认窗口 '+(c.configured||win)+' · 输入估算 '+(c.estimate||0);
+  if(c.configured&&c.configured!==win)$('cpNums').textContent+=' · 设置 '+c.configured;
+  if(c.probe?.detected_window&&win>c.probe.detected_window)$('cpNums').textContent+=' · 超出报告上限';
   const bar=$('cpBar'); bar.innerHTML='';
   CP_ROWS.forEach(function(r){ const v=+parts[r[0]]||0; if(!v||!win) return; const i=document.createElement('i'); i.style.width=(v/win*100)+'%'; i.style.background=r[2]; bar.appendChild(i); });
   const list=$('cpList'); list.innerHTML='';
@@ -2977,7 +2985,7 @@ async function openCtxPop(ev){
   const prow=$('cpProbeRow'); if(prow) prow.classList.remove('ok');
   try{
     const c=await window.pywebview.api.context_info($('model').value, true, taskId||lastTaskId||'');
-    if(c&&c.ok){ updateCtxRing({used:c.used,pct:c.pct,window:c.window,budget:c.budget}); renderCtxPop(c); const r=ring.getBoundingClientRect(), w=pop.offsetWidth, h=pop.offsetHeight;
+    if(c&&c.ok){ updateCtxRing(c); renderCtxPop(c); const r=ring.getBoundingClientRect(), w=pop.offsetWidth, h=pop.offsetHeight;
       pop.style.left=Math.max(12,Math.min(r.left-16, innerWidth-w-12))+'px';
       pop.style.top=Math.max(12, r.top-h-10)+'px'; }
   }catch(e){ const t=$('cpDetect'); if(t) t.textContent='实时检测失败（后端未响应）'; }
@@ -3009,7 +3017,7 @@ function redetectCtx(ev){
   if(row) row.classList.remove('ok');
   if(t) t.textContent='正在重新检测当前模型上下文…';
   window.pywebview.api.context_info(model,true,taskId||lastTaskId||'').then(function(c){
-    if(c&&c.ok){ updateCtxRing({used:c.used,pct:c.pct,window:c.window,budget:c.budget}); renderCtxPop(c); }
+    if(c&&c.ok){ updateCtxRing(c); renderCtxPop(c); }
   }).catch(function(e){ if(t) t.textContent='检测失败：'+e; });
 }
 function ctxPick(n){
@@ -3148,7 +3156,7 @@ function updateCtxRing(o){
   ring.classList.toggle('full',pct>=95);
   const budget=ctxState.budget||0, window=ctxState.window||0, used=ctxState.used||0;
   ring.setAttribute('aria-label','上下文窗口 '+shown.textContent);
-  ring.title='上下文已用 '+Math.round(pct)+'% · '+fmtTok(used)+' / '+fmtTok(window||budget)+' tok';
+  ring.title=(ctxState.actual_prompt?'最近主请求输入 ':'估算输入 ')+Math.round(pct)+'% · '+fmtTok(used)+' / '+fmtTok(window||budget)+' tok';
 }
 function parseCtxStatus(text){
   const m=String(text||'').match(/上下文\s*(\d+)%\s*·\s*([\d,]+)\/([\d,]+)\s*tok/);
@@ -3159,8 +3167,9 @@ function parseCtxStatus(text){
 }
 async function refreshCtxBase(){
   try{
-    const c=await window.pywebview.api.context_info($('model').value,false,taskId||lastTaskId||'');
-    if(c&&c.ok) updateCtxRing({used:c.used||0,pct:c.pct||0,window:c.window,budget:c.budget,model:c.model});
+    const model=$('model').value,tid=taskId||lastTaskId||'';
+    const c=await window.pywebview.api.context_info(model,false,tid);
+    if(c&&c.ok&&model===$('model').value&&tid===(taskId||lastTaskId||'')) updateCtxRing(c);
   }catch(e){}
   refreshUsageStats();
 }
@@ -3177,6 +3186,23 @@ function updateCacheRing(u){
   if(!isFinite(pct)) pct=0;
   pct=Math.max(0,Math.min(100,pct));
   usageState={calls:calls,prompt_tokens:prompt,cached_tokens:cached,completion_tokens:comp,pct:pct};
+  const swarmTokens=Number(u.swarm_input||0)+Number(u.swarm_output||0);
+  const share=prompt+comp?100*swarmTokens/(prompt+comp):0;
+  const partial=u.unknown_calls||u.cache_observed<prompt;
+  $('ioBrief').textContent='↑ '+fmtTok(prompt)+'　↓ '+fmtTok(comp);
+  $('cacheBrief').textContent='缓存 '+(u.cache_known?pct.toFixed(1)+'%'+(partial?'*':''):'—');
+  $('swarmBrief').hidden=!u.swarm_calls;
+  $('swarmBrief').textContent='蜂群 '+fmtTok(swarmTokens)+' · '+share.toFixed(0)+'%';
+  const priced=u.cost?.pricing_configured;
+  $('costBrief').textContent=priced?'估算 $'+Number(u.cost.estimated).toFixed(6)+(partial?'*':''):(calls?'单价待补全':'计费设置');
+  $('usageLine').title='本轮输入 '+prompt+' · 输出 '+comp+' · 缓存命中 '+cached+' / 已报告输入 '+(u.cache_observed||0)+' · 蜂群含规划与审核 '+swarmTokens+' tok（已包含在总量中）'+(partial?' · * 部分数据缺失，未报告缓存的输入按普通输入估算':'')+' · 点击设置每百万 Token 的美元单价';
+  const speed=$('meterSpeed');
+  if(speed){
+    const rate=u.decode_tps||u.request_tps;
+    speed.hidden=!rate;
+    speed.textContent=rate?((u.decode_tps?'解码 ':'均速 ')+Number(rate).toFixed(1)+' tok/s'):'';
+    speed.title='最近完成的模型请求 · '+(u.last_model||'')+'\n输出 '+(u.last_completion_tokens||0)+' tok · 耗时 '+(u.request_seconds||0)+' 秒\n端到端均速 '+(u.request_tps||'—')+' tok/s（含首字等待）\n服务端解码 '+(u.decode_tps||'未报告')+' tok/s';
+  }
   const ring=$('cacheRing'); if(!ring) return;
   const arc=$('cacheArc');
   if(arc) arc.style.strokeDashoffset=String(100-pct);
@@ -3186,6 +3212,14 @@ function updateCacheRing(u){
   ring.title = prompt>0
     ? ('缓存命中 '+pct.toFixed(1)+'% · 命中 '+fmtTok(cached)+' / 输入 '+fmtTok(prompt)+' tok · '+calls+' 次模型调用')
     : '缓存命中 0% · 本任务暂无模型用量数据';
+  const observed=Number(u.cache_observed??prompt);
+  if(!observed||u.cache_known===false){
+    if(shown)shown.textContent='—';
+    ring.title=calls?'服务未报告可用的缓存计数':'本轮暂无缓存统计';
+  }else{
+    ring.title='缓存命中 '+pct.toFixed(1)+'% · '+cached+' / '+observed+' 输入 tok 有缓存统计 · 本轮总输入 '+prompt+' · 输出 '+comp+' · '+(u.cache_calls??calls)+'/'+calls+' 次调用有缓存统计';
+    if(observed<prompt||u.cache_calls<calls){if(shown)shown.textContent+='*';ring.title+='（* 仅统计有数据的请求）'}
+  }
   if(u.unknown_calls){
     if(!prompt && shown) shown.textContent='—';
     ring.title=(prompt ? ring.title+' · ' : '')+u.unknown_calls+' 次调用用量未知';
@@ -3922,7 +3956,7 @@ const BG_PRESETS=[
   {id:'bg_sakura.jpg', name:'樱色云海'},
   {id:'bg_star.jpg', name:'星夜海面'}
 ];
-const CHAT_BG_DEFAULT={mode:'none',preset:'',custom:'',blur:0,opacity:88};
+const CHAT_BG_DEFAULT={mode:'preset',preset:'bg_aurora.jpg',custom:'',blur:2,opacity:88};
 let _chatBg=Object.assign({},CHAT_BG_DEFAULT), _bgSaveTimer=null, _bgDirty=false;
 
 function normalizeChatBg(o){
@@ -4355,6 +4389,7 @@ function renderEmpty(){
   applyChatBg();
 }
 function clearEmpty(){
+  $('welcomeBack')?.remove();
   const e=$('empty'); if(e) e.remove();
   const c=$('chat'); if(c) c.classList.remove('empty');
   const bp=$('bgPop'); if(bp) bp.hidden=true;
@@ -6168,6 +6203,15 @@ function newTask(){
   nSteps=0; nTools=0; bumpStats();
   $('chatTitle').textContent='对话';
   renderEmpty();
+  if(document.documentElement.hasAttribute('data-studio')){
+    clearEmpty();
+    $('chatTitle').textContent='新建任务';
+    const back=document.createElement('button');
+    back.id='welcomeBack';back.className='chip-btn';back.textContent='返回首页';
+    back.onclick=()=>{if(!taskId&&!lastTaskId){renderEmpty();$('chatTitle').textContent='对话'}};
+    $('msgs').append(back);
+    $('input').focus();
+  }
   planEl=null; planCard=null;
   const arts=$('arts'); if(arts) arts.remove();
   updateCacheRing({calls:0,prompt_tokens:0,cached_tokens:0,completion_tokens:0,cache_hit_pct:0});
@@ -6505,7 +6549,6 @@ async function refreshModels(){
     else if(r.default && [...sel.options].some(o=>o.value===r.default)) sel.value=r.default;
     refreshCtxBase();
     updateModelBtn();
-    syncSelectedModel();
   }catch(e){ setState('err','初始化失败'); }
 }
 
@@ -7151,13 +7194,16 @@ function buildWbPick(){
 }
 let _wbCtx={};
 let _wbProbe={};
-function fmtCtx(n){ n=+n||0; return n>=1000000?'1M':(n%1024?String(n):Math.round(n/1024)+'k'); }
+function fmtCtx(n){ n=+n||0; return n>=1000000?n.toLocaleString():(n%1024?String(n):Math.round(n/1024)+'k'); }
 function renderWbProbe(p){
   const row=$('wbCtxProbeRow'), txt=$('wbCtxProbe'); if(!row||!txt) return;
   row.classList.toggle('ok',!!(p&&p.detected));
   if(!p){ txt.textContent='实时检测中…'; return; }
-  if(p.detected) txt.innerHTML='实时检测：模型支持 <b>'+esc(fmtCtx(p.detected_window))+'</b> · '+esc(p.source||'');
+  if(p.detected) txt.innerHTML='服务报告上限  <b>'+esc(fmtCtx(p.detected_window))+'</b> · '+esc(p.source||'');
   else txt.textContent='实时检测：未读到上限 · '+(p.source||'默认值');
+  if(p.proxy_hint)txt.textContent+=' · 代理标注 '+Number(p.proxy_hint).toLocaleString();
+  if(p.strata_window)txt.textContent+=' · 独立 Strata 服务 '+Number(p.strata_window).toLocaleString()+'（代理路由未核实）';
+  if(p.loaded_window)txt.textContent+=' · 运行中 '+Number(p.loaded_window).toLocaleString();
   txt.title=p.note||'';
 }
 function renderWbCtxPresets(options,current){
@@ -7693,7 +7739,7 @@ if(!window.pywebview) window.addEventListener('load',()=>{ setTimeout(()=>{ if(w
     box.innerHTML =
       '<div class="rt-stat"><span>运行记录</span><b>'+Number(s.runs||0)+'</b><small>运行中 '+running+' · 完成 '+(statuses.done||0)+'</small></div>'+
       '<div class="rt-stat"><span>累计 Token</span><b>'+fmtTok(s.total_tokens||0)+'</b><small>输入 '+fmtTok(s.prompt_tokens||0)+' · 输出 '+fmtTok(s.completion_tokens||0)+'</small></div>'+
-      '<div class="rt-stat"><span>缓存命中率</span><b>'+Number(s.cache_hit_pct||0).toFixed(1)+'%</b><small>命中 '+fmtTok(s.cached_tokens||0)+' tokens</small></div>'+
+      '<div class="rt-stat"><span>缓存命中率</span><b>'+((s.cache_known??(s.cache_hit_pct>0))?Number(s.cache_hit_pct||0).toFixed(1)+'%'+(s.cache_observed<s.prompt_tokens?'*':''):'—')+'</b><small>命中 '+fmtTok(s.cached_tokens||0)+' tokens</small></div>'+
       '<div class="rt-stat"><span>估算成本</span><b>'+esc(cost)+'</b><small>按预算页单价估算 · USD</small></div>'+
       '<div class="rt-stat"><span>任务预算</span><b>'+esc(budgetNote)+'</b><small>超限 '+(b.enforce?'强制停止':'仅提示')+'</small></div>';
   }
@@ -7740,7 +7786,7 @@ if(!window.pywebview) window.addEventListener('load',()=>{ setTimeout(()=>{ if(w
         '<span>'+esc((m.model||'').split('#').pop()||'默认模型')+'</span>'+
         '<span>'+esc(fmtTime(m.started_at))+'</span>'+
         '<span>'+fmtTok(tok.total_tokens||0)+' tok</span>'+
-        '<span>缓存 '+Number(tok.cache_hit_pct||0).toFixed(0)+'%</span>'+
+        '<span>缓存 '+((tok.cache_known??(tok.cache_hit_pct>0))?Number(tok.cache_hit_pct||0).toFixed(1)+'%'+(tok.cache_observed<tok.prompt_tokens?'*':''):'—')+'</span>'+
         '<span>'+fmtSecs(m.duration_secs||bud.used_wall_secs||0)+'</span>'+
         (route.decision?'<span>路由 <b>'+esc(route.decision)+'</b></span>':'')+
       '</div>'+
@@ -7779,7 +7825,7 @@ if(!window.pywebview) window.addEventListener('load',()=>{ setTimeout(()=>{ if(w
     html += '<div>'+statusBadge(m.status)+' <span style="font-size:10px;color:var(--muted);margin-left:6px">开始 '+esc(fmtTime(m.started_at))+' · 用时 '+esc(fmtSecs(m.duration_secs||bud.used_wall_secs||0))+'</span></div>';
     html += '<div class="rt-d-grid">'+
       '<div class="rt-d-cell"><span>累计 Token</span><b>'+fmtTok(tok.total_tokens||0)+'</b></div>'+
-      '<div class="rt-d-cell"><span>缓存命中</span><b>'+Number(tok.cache_hit_pct||0).toFixed(1)+'%</b></div>'+
+      '<div class="rt-d-cell"><span>缓存命中</span><b>'+((tok.cache_known??(tok.cache_hit_pct>0))?Number(tok.cache_hit_pct||0).toFixed(1)+'%'+(tok.cache_observed<tok.prompt_tokens?'*':''):'—')+'</b></div>'+
       '<div class="rt-d-cell"><span>模型调用</span><b>'+Number(tok.calls||0)+' 次</b></div>'+
       '<div class="rt-d-cell"><span>估算成本</span><b>'+esc(costText(m))+'</b></div>'+
       '<div class="rt-d-cell"><span>输入 tokens</span><b>'+fmtTok(tok.prompt_tokens||0)+'</b></div>'+
@@ -7892,7 +7938,7 @@ if(!window.pywebview) window.addEventListener('load',()=>{ setTimeout(()=>{ if(w
           '<div class="rt-d-grid" style="margin:0">'+
             '<div class="rt-d-cell"><span>运行总数</span><b>'+Number(s.runs||0)+'</b></div>'+
             '<div class="rt-d-cell"><span>累计 Token</span><b>'+fmtTok(s.total_tokens||0)+'</b></div>'+
-            '<div class="rt-d-cell"><span>缓存命中率</span><b>'+Number(s.cache_hit_pct||0).toFixed(1)+'%</b></div>'+
+            '<div class="rt-d-cell"><span>缓存命中率</span><b>'+((s.cache_known??(s.cache_hit_pct>0))?Number(s.cache_hit_pct||0).toFixed(1)+'%'+(s.cache_observed<s.prompt_tokens?'*':''):'—')+'</b></div>'+
             '<div class="rt-d-cell"><span>估算成本</span><b>'+(s.pricing_configured?('$'+Number(s.total_cost_usd||0).toFixed(4)):'未配置单价')+'</b></div>'+
           '</div><div class="rt-note">状态分布：'+statusRows+'</div></div>'+
         '<div class="rt-card"><h4>任务级预算 <small>超限时在任务中心标红并在事件流提示</small></h4>'+
@@ -7972,7 +8018,7 @@ html.dbTight #msgs .bubble{line-height:1.55!important}
 <section hidden><h2>模型与任务</h2><div class="row"><div>模型与上下文<small>模型选择、服务与上下文窗口</small></div><button class="link">管理模型 ↗</button></div>
 <div class="row"><div>蜂群与成本<small>任务预算、执行限制与子模型</small></div><button class="link">调整预算 ↗</button></div>
 <div class="row">任务记录与事件回放<button class="link">任务中心 ↗</button></div></section>
-<section hidden><h2>连接与文件</h2><div class="row">手机远程控制<button class="link">管理绑定 ↗</button></div><div class="row">当前工作目录<button class="link">打开目录 ↗</button></div></section>
+<section hidden id="connectPrefs"><h2>连接与文件</h2><div class="row"><div>手机扫码控制<small>同一局域网内发送任务、查看进度或停止任务。仅向可信设备展示控制码。</small></div><button id="lanEntry" type="button">显示控制码 ↗</button></div><div class="row">手机远程控制<button class="link">管理绑定 ↗</button></div><div class="row">当前工作目录<button class="link">打开目录 ↗</button></div></section>
 <section hidden><h2>关于 DeepBuddy</h2><div class="row">正式版 · v1.4.0<button class="link">检查更新 ↗</button></div><small>本地 AI 工作台<br>支持语音输入、蜂群协作、任务回放与阅读偏好设置。</small></section>
 </article></dialog>
 <script>
@@ -8010,6 +8056,168 @@ html.dbTight #msgs .bubble{line-height:1.55!important}
  d.querySelector('.close').onclick=()=>d.close();
  const links=[()=>openModelPanel(),()=>{openRuntimeCenter();rtTab('budget')},()=>{openRuntimeCenter();rtTab('runs')},()=>openBotModal(),()=>window.pywebview.api.open_work_dir(),()=>q('avText').closest('button').click()];
  d.querySelectorAll('.link').forEach((b,i)=>b.onclick=()=>{d.close();links[i]()});
+})();
+</script>
+
+<style>
+#railSwitch,#railReveal,#toolsSwitch,#panelDismiss{display:none}
+html[data-studio]{--studio-canvas:#fff;--studio-side:#f6f7f9;--studio-hover:#161a2410;--studio-field:#fff;--studio-stroke:#1519221c;--studio-blue:#3953ab;--studio-dim:#626977}
+html[data-studio][data-theme=dark]{--studio-canvas:#191a1c;--studio-side:#141619;--studio-hover:#f0f4ff0f;--studio-field:#25272b;--studio-stroke:#e3eaff18;--studio-blue:#a8bcff;--studio-dim:#a1a6b0}
+html[data-studio] .app{background:var(--studio-canvas)!important}
+html[data-studio] .rail,html[data-studio] .panel{background:var(--studio-side)!important;backdrop-filter:none!important;border-color:var(--studio-stroke)!important;box-shadow:none!important}
+html[data-studio] .rail{flex:0 0 clamp(222px,18vw,266px);padding:12px 10px;gap:2px;scrollbar-width:thin}
+html[data-studio] .brand{padding:6px 8px 12px;min-height:52px;padding-right:67px;position:relative}
+html[data-studio] .brand::after{position:absolute;right:38px;color:var(--studio-dim);font-size:15px}
+html[data-studio] .brand img{height:29px;width:29px}
+html[data-studio] .brand-txt span{color:var(--studio-dim)}
+html[data-studio] :is(#railSwitch,#railReveal,#panelDismiss){width:29px;height:29px;align-items:center;justify-content:center;border-radius:8px;background:transparent;color:var(--studio-dim);flex-shrink:0}
+html[data-studio] #railSwitch{display:flex;align-self:flex-end;position:relative;margin:-46px 2px 17px 0;z-index:2}
+html[data-studio] #panelDismiss{display:flex;font-size:19px}
+html[data-studio][data-fold] .rail{display:none}
+html[data-studio][data-fold] #railReveal{display:flex}
+html[data-studio] .rail :is(button,.rail-search,input,.stat,.rail-bind,.seg,.ni,.qi),html[data-studio] .chat-head button,html[data-studio] .panel-head button{box-shadow:none!important;backdrop-filter:none!important;border-color:transparent!important;background:transparent!important;transform:none!important}
+html[data-studio] .rail :is(.nav-item,.sess,.quick button,.new-btn,.ghost,.expert-btn){color:var(--text)!important;font-size:13px;font-weight:450;border-radius:9px;min-height:34px;margin:0;gap:9px;text-align:left}
+html[data-studio] .rail .new-btn{justify-content:flex-start;padding:9px 11px;font-weight:600;background:var(--studio-hover)!important}
+html[data-studio] .rail .rail-search{margin:5px 0 2px;padding:0 11px;border:0;border-radius:9px}
+html[data-studio] #sessionSearch{padding:7px 0;font-size:13px;color:var(--text);border:0}
+html[data-studio] .rail .nav-item .ni,html[data-studio] .quick button>span:first-child{background:none!important;width:16px;flex-basis:16px;color:var(--studio-dim)}
+html[data-studio] .rail .nav-item .ni svg{width:16px;height:16px}
+html[data-studio] .rail-nav{gap:1px;margin:0}
+html[data-studio] .rail .expert-btn{margin-bottom:3px;padding:7px 10px;color:var(--studio-blue)!important}
+html[data-studio] .rail .rail-label{font-weight:550;margin:16px 0 4px;padding:0 10px;color:var(--studio-dim)}
+html[data-studio] .rail .quick{gap:0}
+html[data-studio] .rail .sess .m{border:none;color:var(--studio-dim);font-size:10.5px}
+html[data-studio] .rail .stat{display:flex;align-items:center;gap:6px;padding:4px 7px}
+html[data-studio] .rail .stat b{font-size:13px}
+html[data-studio] .rail .stat span{margin:0;color:var(--studio-dim)}
+html[data-studio] .rail .rail-foot{background:var(--studio-side)!important;border-color:var(--studio-stroke);box-shadow:none!important;backdrop-filter:none!important;margin-top:auto;padding:7px 0 0}
+html[data-studio] #toolsSwitch{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;width:100%;color:var(--text);border-radius:9px}
+html[data-studio] #toolsSwitch:after{content:'⌃'}
+html[data-studio] #toolsSwitch[aria-expanded=true]:after{content:'⌄'}
+html[data-studio] .rail-foot:not(.expanded)>:not(#toolsSwitch,#appVer){display:none!important}
+html[data-studio] .rail-foot.expanded{position:static}
+html[data-studio] .rail-foot #appVer{color:var(--studio-dim);margin:0;justify-content:flex-start;padding-left:11px}
+html[data-studio] .rail button:is(:hover,.on,.active),html[data-studio] .rail .rail-search:focus-within,html[data-studio] .chat-head button:is(:hover,.on),html[data-studio] .panel-head button:hover{background:var(--studio-hover)!important;color:var(--text)!important}
+html[data-studio] .rail .rb-actions button{border-color:var(--studio-stroke)!important}
+html[data-studio] .chat:not(.bg-on),html[data-studio] .chat:not(.empty){background:var(--studio-canvas)!important}
+html[data-studio] .chat-head,html[data-studio] .panel-head{height:54px;min-height:54px;border-color:var(--studio-stroke)!important;background:transparent!important;box-shadow:none!important;padding:0 16px;gap:7px}
+html[data-studio] .chat.empty.bg-on .chat-head{background:color-mix(in srgb,var(--studio-canvas) 65%,transparent)!important}
+html[data-studio] .chat-title{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+html[data-studio] .chat-head .chip-btn{border-radius:9px!important;color:var(--studio-dim)!important;font-size:12px;white-space:nowrap}
+html[data-studio] .chat-head .chip-btn.on{color:var(--studio-blue)!important}
+html[data-studio] .chat-head #btnStop:disabled{display:none}
+html[data-studio] .chat-head #btnStop:not(:disabled){color:#e97066!important}
+html[data-studio] .panel{flex-basis:clamp(300px,22vw,374px)}
+html[data-studio] .panel-head b{font-size:14px}
+html[data-studio] .panel-head .cnt{border:0;background:none;color:var(--studio-dim)}
+html[data-studio] #steps .empty-steps{padding:48px 22px;color:var(--studio-dim);line-height:1.9;text-align:center}
+html[data-studio] #steps .empty-steps:before{content:'';display:block;width:56px;height:44px;margin:0 auto 16px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 44' fill='none' stroke='%238493d2' stroke-width='1.6'%3E%3Cpath d='M28 11v10M9 30v-9h38v9M28 21v9'/%3E%3Ccircle cx='28' cy='7' r='5'/%3E%3Ccircle cx='9' cy='35' r='5'/%3E%3Ccircle cx='28' cy='35' r='5'/%3E%3Ccircle cx='47' cy='35' r='5'/%3E%3C/svg%3E") no-repeat center}
+html[data-studio] #msgs .msg.user{max-width:85%;margin-left:auto;width:fit-content;align-self:flex-end}
+html[data-studio] #msgs .msg.user .bubble{background:var(--studio-hover)!important;box-shadow:none!important;border:0!important;border-radius:19px;padding:11px 17px}
+html[data-studio] #msgs .msg.ai .bubble{box-shadow:none!important}
+html[data-studio] #composer{max-width:816px;padding-bottom:16px}
+html[data-studio] .chat #composer .composer-card{background:var(--studio-field)!important;border:1px solid var(--studio-stroke)!important;border-radius:23px!important;box-shadow:0 3px 14px #0000000e!important;padding:12px 14px}
+html[data-studio] .chat.empty.bg-on #composer .composer-card{background:color-mix(in srgb,var(--studio-field) 87%,transparent)!important;backdrop-filter:blur(22px)!important}
+html[data-studio] #composer .composer-card:focus-within{border-color:color-mix(in srgb,var(--studio-blue) 43%,transparent)!important}
+html[data-studio] #composer .mode-row{gap:3px;padding:0;margin-bottom:8px}
+html[data-studio] #composer .mode-row button,html[data-studio] #composer .icon-btn:not(.recording),html[data-studio] #composer #expChip{background:none!important;border-color:transparent!important;box-shadow:none!important;color:var(--studio-dim)!important;border-radius:9px}
+html[data-studio] #composer .mode-row button:is(.on,:hover),html[data-studio] #composer .icon-btn:hover{background:var(--studio-hover)!important;color:var(--text)!important}
+html[data-studio] #composer .mode-row button.on{color:var(--studio-blue)!important}
+html[data-studio] #composer .composer-foot{border:0!important;margin-top:4px}
+html[data-studio] #composer .hint{color:var(--studio-dim);justify-content:center;opacity:.85}
+html[data-studio] #composer .hint span:last-child{display:none}
+html[data-studio] #composer .effort-group{background:var(--studio-hover)}
+html[data-studio] #composer #btnSend{box-shadow:none!important}
+html[data-studio] #composer #input{font-size:15px;line-height:1.65}
+
+@media (max-width:1300px){html[data-studio] .chat-head .chat-sub,html[data-studio] .composer-foot .cfoot-note{display:none!important}html[data-studio] #composer{padding-inline:12px!important}html[data-studio] .chat-head .state span{display:none}}
+@media (max-width:780px){html[data-studio] #composer .mode-row button{font-size:11px;padding-inline:5px}html[data-studio] #composer .mode-row button svg,html[data-studio] .chat-head .state{display:none}html[data-studio] #composer .composer-foot{flex-wrap:wrap}html[data-studio] #composer .effort-group{max-width:46%}}
+@media(max-width:1110px){html[data-studio] .panel:not(.hidden){position:absolute;right:0;top:0;bottom:0;width:min(370px,95vw);z-index:20;box-shadow:-10px 0 36px #0002!important}}
+@media(max-height:810px){html[data-studio] .rail .rail-label{margin-top:9px}html[data-studio] .rail .quick button{min-height:29px}}
+html[data-studio] .drawer:not(.on){box-shadow:none!important}
+html[data-studio] #msgs .msg.ai:not(.err) .bubble{background:transparent!important;border:none!important;padding:4px 1px!important;backdrop-filter:none!important}
+html[data-studio] #btnPanel.on,html[data-studio] #btnBurst.on{color:var(--studio-blue)!important;box-shadow:none!important;background:var(--studio-hover)!important}
+html[data-studio] .rail .brand:focus:not(:focus-visible){outline:none}
+html[data-studio] #composer .hint{flex-wrap:wrap}
+html[data-studio] #composer .cfoot-note{color:var(--studio-dim)}
+html[data-studio] .chat.empty.bg-on .hint{background:color-mix(in srgb,var(--studio-canvas) 60%,transparent);border-radius:10px;padding:4px 8px;width:fit-content;margin-inline:auto;color:var(--text)}
+html[data-studio] .rail .expert-btn:hover{color:var(--studio-blue)!important}
+html[data-studio] .rail #themeSeg button.on{background:var(--studio-hover)!important}
+html[data-studio] #prefs article{padding-top:18px}
+html[data-studio] #prefs label{padding-block:11px}
+html[data-studio] .chat-head #btnPanel.on::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:4px}
+html[data-studio] .chat-head #btnBurst.on{color:#40adbe!important}
+html[data-studio] #composer .icon-btn:focus-visible{outline:2px solid var(--studio-blue)}
+html[data-studio] #composer #btnMic.recording{color:#f56868!important}
+html[data-studio] #composer #btnSend:enabled{transition:transform .14s ease}
+html[data-studio] #composer #btnSend:enabled:hover{transform:translateY(-1px)!important}
+html[data-studio] .rail .nav-item.on .ni{color:var(--studio-blue)}
+html[data-studio] #empty .empty-brand h2{font-size:clamp(26px,2.5vw,38px);letter-spacing:-1.2px}
+html[data-studio] #empty .empty-brand{gap:14px}
+html[data-studio] #prefs nav button[aria-pressed=true]{color:var(--studio-blue)}
+</style>
+<script>
+(()=>{
+ const root=document.documentElement,el=id=>document.getElementById(id),rail=document.querySelector('.rail'),foot=rail.querySelector('.rail-foot');
+ const icon='<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="16" height="14" rx="3"/><path d="M8 3v14"/></svg>';
+ function button(id,title,fn,inside){
+ const b=document.createElement('button');b.id=id;b.title=title;b.setAttribute('aria-label',title);b.type='button';b.innerHTML=inside;b.onclick=fn;return b}
+ function fold(v){root.toggleAttribute('data-fold',v);el(v?'railReveal':'railSwitch').focus()}
+ rail.querySelector('.brand').after(button('railSwitch','收起侧栏',()=>fold(true),icon));
+ document.querySelector('.chat-head').prepend(button('railReveal','展开侧栏',()=>fold(false),icon));
+ document.querySelector('.panel-head').append(button('panelDismiss','关闭蜂群面板',()=>setPanel(false),'×'));
+ const tools=button('toolsSwitch','工作台工具',()=>{const open=foot.classList.toggle('expanded');tools.setAttribute('aria-expanded',String(open));if(open)requestAnimationFrame(()=>rail.scrollTop=rail.scrollHeight)},'工作台工具');
+ tools.setAttribute('aria-expanded','false');foot.prepend(tools);
+ const row=document.createElement('label');row.innerHTML='工作台布局<select id="studioChoice"><option value="studio">简洁</option><option value="classic">经典玻璃</option></select>';
+ el('wsTheme').parentElement.after(row);
+ const choice=el('studioChoice');
+ function apply(v){choice.value=v==='classic'?'classic':'studio';root.toggleAttribute('data-studio',choice.value==='studio')}
+ try{apply(localStorage.getItem('db.studio'))}catch{apply()}
+ choice.onchange=()=>{apply(choice.value);try{localStorage.setItem('db.studio',choice.value)}catch{}};
+})();
+</script>
+
+
+<style>
+#welcomeBack{display:block;margin:0 auto;color:var(--muted);font-size:12px}#usageLine{display:flex;align-items:center;justify-content:center;gap:6px 17px;flex-wrap:wrap;width:fit-content;max-width:100%;margin:7px auto 0;padding:5px 12px;background:transparent;border:0;border-radius:10px;color:var(--muted);cursor:pointer;font:12px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+#usageLine:hover,#usageLine:focus-visible{background:var(--accent-soft);color:var(--text)}
+#usageLine [hidden]{display:none}
+#usageLine #swarmBrief{color:var(--studio-blue,var(--text))}
+#composer #usageLine+.hint{display:none}
+#connectPrefs #railBind{margin-top:12px}
+#connectPrefs #rbQr{display:none!important}
+#connectPrefs #lanEntry{background:var(--card2);flex:none;color:var(--studio-blue,var(--text))}
+#connectPrefs .row small{max-width:290px}
+html[data-studio] .chat.empty.bg-on .chat-bg::after{background:linear-gradient(180deg,#eef4ff42,#eaf2ff55 42%,#eff4ffbc)}
+html[data-studio][data-theme=dark] .chat.empty.bg-on .chat-bg::after{background:linear-gradient(180deg,#0a101d38,#0c102745 45%,#070e1b9e)}
+html[data-studio] .chat.empty.bg-on .chat-head{background:color-mix(in srgb,var(--studio-canvas) 38%,transparent)!important;backdrop-filter:blur(20px)!important}
+html[data-studio] .chat.empty.bg-on #empty .empty-brand{filter:drop-shadow(0 2px 14px #0002);align-items:center}
+html[data-studio] .chat.empty.bg-on #empty .empty-brand:before{content:"";width:48px;height:48px;border-radius:50%;background:url(avatar_face.png) center/cover;box-shadow:0 0 0 2px #ffffff50,0 5px 20px #10182828}
+html[data-studio] .chat.empty.bg-on #composer .composer-card{background:color-mix(in srgb,var(--studio-field) 79%,transparent)!important;box-shadow:inset 0 1px 0 #ffffff21,0 18px 55px #0a122635!important;border-color:#ffffff36!important;backdrop-filter:blur(28px) saturate(125%)!important}
+html[data-studio] .chat.empty.bg-on #usageLine,html[data-studio] .chat.empty.bg-on #composer #expChip{background:color-mix(in srgb,var(--studio-canvas) 66%,transparent)!important;color:var(--text)!important;backdrop-filter:blur(14px);border-radius:16px}
+html[data-studio] .chat:not(.empty) .chat-head{border-bottom:0!important;padding-inline:20px}
+html[data-studio] .chat:not(.empty) .chat-title{font-size:14px}
+html[data-studio] .chat:not(.empty) .chat-sub{display:none}
+html[data-studio] .chat:not(.empty) #msgs{padding-top:20px}
+html[data-studio] .chat:not(.empty) #msgs .msg.user .who{height:0;margin:0;position:relative;overflow:visible;color:transparent}
+html[data-studio] .chat:not(.empty) #msgs .msg.user .msg-copy{position:absolute;right:0;top:-22px;opacity:0}
+html[data-studio] .chat:not(.empty) #msgs .msg.user:is(:hover,:focus-within) .msg-copy{opacity:1;color:var(--muted)}
+html[data-studio] .chat:not(.empty) #msgs .msg.user{margin-block:14px 26px}
+html[data-studio] .chat:not(.empty) #msgs .msg.ai .who{color:var(--studio-dim);font-size:12px}
+html[data-studio] .chat:not(.empty) #composer .composer-card{border-radius:20px!important;padding:11px 14px 9px}
+html[data-studio] .chat:not(.empty) #composer #expChip{font-size:12px;margin-bottom:3px}
+html[data-studio] .chat:not(.empty) #composer .mode-row{margin-bottom:4px}
+html[data-studio] .chat:not(.empty) #composer .composer-input{align-items:center}
+html[data-studio] .chat:not(.empty) #composer .composer-foot{margin-top:0}
+html[data-studio] .chat:not(.empty) #composer{padding-bottom:8px}
+html[data-studio] .chat:not(.empty) #usageLine{margin-top:3px}
+@media(max-width:900px){#usageLine{font-size:11px;gap:3px 10px}html[data-studio] .chat.empty.bg-on #empty .empty-brand:before{display:none}}
+</style>
+<script>
+(()=>{
+ const bind=document.getElementById('railBind');
+ document.getElementById('connectPrefs').append(bind);
+ document.getElementById('lanEntry').onclick=()=>{document.getElementById('prefs').close();openRemoteModal()};
 })();
 </script>
 
