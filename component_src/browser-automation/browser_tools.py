@@ -11,7 +11,6 @@ browser_tools —— 可被模型真实调用的浏览器（Playwright）
 工具是「按语义操作」而不是「按坐标点」：click 支持 CSS selector 或可见文字，
 type 支持 fill/键盘输入，extract 直接返回页面文本，截图落盘给用户看。
 """
-
 # --- 组件自举：把组件目录与 vendor/ 放到 sys.path 最前，不依赖 venv site-packages ---
 import os as _os
 import sys as _sys
@@ -20,6 +19,7 @@ for _p in (_HERE, _os.path.join(_HERE, "vendor")):
     if _os.path.isdir(_p) and _p not in _sys.path:
         _sys.path.insert(0, _p)
 del _p
+
 
 import os
 import queue
@@ -33,12 +33,21 @@ import time
 # 上一轮 G 题 91.36s 离群的根因：点击/输入/等待在隐藏/未就绪元素上傻等
 # 15s / 10s / 25s 后反复重试，墙钟方差被超时块放大。这里把默认动作超时压到
 # 8s、等待可见 8s、提取 10s，并在元素存在但隐藏时快速失败，避免长等。
+#
+# R3（w12_g）浏览器侧二次瘦身：
+# - 定位存在性/可见性合并为一次 DOM 求值，减少 CDP 往返；
+# - 轮询间隔压到 0.05s，瞬态退避 0.1s；
+# - type 去掉多余的清空 fill（fill 本身会替换输入值）；
+# - 会话目录规范化，避免同一路径因尾斜杠重复起浏览器；
+# - 包裹调用默认超时收到 25s（各动作超时仍由 ACTION_TIMEOUT_MS 等单独约束）。
 # ---------------------------------------------------------------------------
 ACTION_TIMEOUT_MS = 8000        # click/type 等动作默认超时（毫秒）
 WAIT_VISIBLE_MS = 8000          # wait_for(visible) 默认超时（毫秒）
 EXTRACT_TIMEOUT_MS = 10000      # 提取文本默认超时（毫秒）
 CLICK_RETRY = 2                  # 点击瞬态错误（元素脱离/重绘）上限次数
-RETRY_BACKOFF = 0.15            # 重试退避秒数
+RETRY_BACKOFF = 0.10             # 重试退避秒数
+POLL_INTERVAL = 0.05             # 可见性轮询间隔（秒）
+SESSION_CALL_TIMEOUT = 25        # 包裹调用默认超时（秒）
 
 
 def _as_bool(v):
@@ -160,7 +169,7 @@ class BrowserSession:
             except Exception:
                 pass
 
-    def call(self, fn, *args, timeout=45, **kwargs):
+    def call(self, fn, *args, timeout=SESSION_CALL_TIMEOUT, **kwargs):
         self._ensure()
         box = {"event": threading.Event(), "result": None, "error": None}
         self._q.put((fn, args, kwargs, box))
@@ -225,15 +234,20 @@ class BrowserSession:
     def _ensure_visible(self, loc, timeout_ms, label=""):
         """动作前确认元素可见。元素尚未渲染时等一轮；存在但反复隐藏时快速失败。"""
         try:
-            if loc.count() > 0:
-                if loc.is_visible():
+            info = loc.evaluate(
+                "el => ({exists: true, "
+                "visible: !!(el.offsetParent || el.getClientRects().length)})")
+            if info and info.get("exists"):
+                if info.get("visible"):
                     return
                 # 已存在但隐藏：短轮询等它变可见，而不是直接等满整段超时
                 deadline = time.time() + max(0.5, timeout_ms / 1000.0)
                 while time.time() < deadline:
-                    if loc.is_visible():
+                    info = loc.evaluate(
+                        "el => ({visible: !!(el.offsetParent || el.getClientRects().length)})")
+                    if info and info.get("visible"):
                         return
-                    time.sleep(0.1)
+                    time.sleep(POLL_INTERVAL)
                 raise RuntimeError("元素存在但当前不可见（隐藏/禁用）：%s" % (label or loc))
         except RuntimeError:
             raise
@@ -276,8 +290,7 @@ class BrowserSession:
         if selector:
             loc = p.locator(str(selector)).first
             self._ensure_visible(loc, max(1000, int(timeout) * 1000), selector)
-            if clear:
-                loc.fill("", timeout=max(1000, int(timeout) * 1000))
+            # fill 会直接替换输入框的值，无需先清空一次（少一次 CDP 往返）
             loc.fill(str(text), timeout=max(1000, int(timeout) * 1000))
         else:
             if clear:
@@ -491,20 +504,26 @@ class BrowserSession:
             polls = 0
             while time.time() < deadline:
                 try:
-                    if loc.is_visible():
+                    info = loc.evaluate(
+                        "el => ({exists: true, "
+                        "visible: !!(el.offsetParent || el.getClientRects().length)})")
+                    if info and info.get("visible"):
                         return "元素已出现：%s" % selector
                 except Exception:
                     pass
                 polls += 1
                 if polls >= 3:
                     try:
-                        if loc.count() > 0 and not loc.is_visible():
+                        info = loc.evaluate(
+                            "el => ({exists: true, "
+                            "visible: !!(el.offsetParent || el.getClientRects().length)})")
+                        if info and info.get("exists") and not info.get("visible"):
                             raise RuntimeError("元素存在但当前不可见（隐藏/禁用）：%s" % selector)
                     except RuntimeError:
                         raise
                     except Exception:
                         pass
-                time.sleep(0.15)
+                time.sleep(POLL_INTERVAL)
             loc.wait_for(state="visible", timeout=WAIT_VISIBLE_MS)
             return "元素已出现：%s" % selector
         time.sleep(max(0.1, min(float(seconds or 2), 90)))
@@ -526,9 +545,10 @@ _SESSION_LOCK = threading.RLock()
 
 def _session(base_dir):
     global _SESSION
+    key = os.path.normpath(base_dir or os.getcwd())
     with _SESSION_LOCK:
-        if _SESSION is None or _SESSION.base_dir != (base_dir or os.getcwd()):
-            _SESSION = BrowserSession(base_dir or os.getcwd())
+        if _SESSION is None or os.path.normpath(_SESSION.base_dir) != key:
+            _SESSION = BrowserSession(key)
         return _SESSION
 
 
