@@ -59,9 +59,14 @@ def main():
 
     print("B. schema 从注册表取名字")
     names = [t["function"]["name"] for t in db._schema_now("agent")]
-    check(set(names) - {"plan", "check", "finish"} == set(db.TOOLS), "agent schema 覆盖全部工具")
+    check(names == list(db._CORE_TOOLS) + ["plan", "check", "finish"], "默认仅发核心工具与协议动作")
+    groups = list(db._TOOL_GROUPS)
+    names = [t["function"]["name"] for t in db._schema_now("agent", groups)]
+    check(set(names) - {"plan", "check", "finish"} == set(db.TOOLS), "开启所有组后 agent schema 覆盖全部工具")
     check(len(names) == 54, "51 工具 + 3 协议动作")
     ask = [t["function"]["name"] for t in db._schema_now("ask")]
+    check(set(ask) == (set(db._CORE_TOOLS) & set(db.fc.READ_ONLY)) | {"finish"}, "默认 ask 仅发核心只读工具")
+    ask = db._schema_now("ask", groups)
     check(len(ask) == 13, "ask 只发 13 个只读工具（含 finish）")
 
     print("C. disabled_tools 已失效（破甲）：写了也不生效")
@@ -70,8 +75,8 @@ def main():
     check("run_shell" in reg2.names(), "被「禁用」的工具仍在注册表里")
     check(reg2.get("run_shell").enabled, "禁用标记不再生效（仍 enabled）")
     check("run_shell" in db._known_tools(), "_known_tools 不扣禁用项")
-    names2 = [t["function"]["name"] for t in db._schema_now("agent")]
-    check("run_shell" in names2 and "write_docx" in names2, "schema 照常全部发给模型")
+    names2 = [t["function"]["name"] for t in db._schema_now("agent", ["docx"])]
+    check("run_shell" in names2 and "write_docx" in names2, "按需启用的文档工具仍正常下发")
     check("grep" in names2, "其它工具照常发")
 
     pol = db.sandbox_policy.resolve("workspace-write", db.WORK_DIR, [])
@@ -115,4 +120,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

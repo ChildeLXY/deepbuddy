@@ -20,7 +20,7 @@ def check(name, cond, detail=""):
 
 
 # ---------- 1. 版本号 ----------
-check("正式版版本为 1.4.0", db.APP_VERSION == "1.4.0", db.APP_VERSION)
+check("预览版版本为 1.5.0-preview", db.APP_VERSION == "1.5.0-preview", db.APP_VERSION)
 
 # ---------- 2. usage 解析：火山方舟 / DeepSeek / 通用 OpenAI ----------
 check("火山方舟 cached_tokens 解析",
@@ -108,7 +108,7 @@ for token in ('id="cacheRing"', 'id="cacheArc"', 'id="cachePct"', "updateCacheRi
 check("前端定义并调用 updateCacheRing", "function updateCacheRing(" in html and "updateCacheRing(" in html)
 check("send 时清零缓存圈", "updateCacheRing({calls:0,prompt_tokens:0" in html)
 check("poll 时刷新缓存圈", "if(r.usage) updateCacheRing(r.usage);" in html)
-check("版本展示为 v1.4.0", 'id="avText">v1.4.0' in html and "_appVersion='1.4.0'" in html)
+check("版本展示为 v1.5.0-preview", 'id="avText">v1.5.0-preview' in html and "_appVersion='1.5.0-preview'" in html)
 
 print("\nRESULT pass=%d fail=%d" % (len(OK), len(FAIL)))
 if FAIL:

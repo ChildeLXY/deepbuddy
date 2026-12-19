@@ -1,0 +1,12 @@
+{
+  "page_file": "page.html",
+  "result_file": "result.txt",
+  "expected_token": "TOKEN-7X2K9",
+  "steps": [
+    "browser_open 打开本地 page.html",
+    "点击 #next 进入步骤 2",
+    "在 #name 输入「基准测试」",
+    "点击 #submit 提交",
+    "从 #result 提取 TOKEN- 开头令牌写入 result.txt"
+  ]
+}

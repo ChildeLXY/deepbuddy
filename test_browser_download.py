@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 
-sys.path.insert(0, r"D:\DeepBuddy")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import browser_tools
 
 _out, _err = sys.stdout, sys.stderr

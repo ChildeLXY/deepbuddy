@@ -24,10 +24,11 @@ def final_chat(messages, model, cancel, timeout, tools=None):
     sysmsg = messages[0]["content"]
     if sysmsg.startswith("你是蜂群汇总裁决"):
         return {"content": "共识：都同意。裁决：采纳方案。建议：先做 A。", "tool_calls": []}
-    if "反方" in sysmsg and not failed["反方"]:
+    role_name = messages[1]["content"].split("角色：")[-1].splitlines()[0]
+    if "反方" in role_name and not failed["反方"]:
         failed["反方"] = True
         raise RuntimeError("模拟参谋失败")
-    return {"content": "结论：" + sysmsg.split("「")[1].split("」")[0], "tool_calls": []}
+    return {"content": "结论：" + role_name, "tool_calls": []}
 
 
 failed = {"反方": False}

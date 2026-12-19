@@ -19,6 +19,28 @@ import threading
 import time
 
 
+# ---------------------------------------------------------------------------
+# R2 稳定性调优：超时/重试基线（见 component_reports/eval-browser-exe.md）
+# 上一轮 G 题 91.36s 离群的根因：点击/输入/等待在隐藏/未就绪元素上傻等
+# 15s / 10s / 25s 后反复重试，墙钟方差被超时块放大。这里把默认动作超时压到
+# 8s、等待可见 8s、提取 10s，并在元素存在但隐藏时快速失败，避免长等。
+#
+# R3（w12_g）浏览器侧二次瘦身：
+# - 定位存在性/可见性合并为一次 DOM 求值，减少 CDP 往返；
+# - 轮询间隔压到 0.05s，瞬态退避 0.1s；
+# - type 去掉多余的清空 fill（fill 本身会替换输入值）；
+# - 会话目录规范化，避免同一路径因尾斜杠重复起浏览器；
+# - 包裹调用默认超时收到 25s（各动作超时仍由 ACTION_TIMEOUT_MS 等单独约束）。
+# ---------------------------------------------------------------------------
+ACTION_TIMEOUT_MS = 8000        # click/type 等动作默认超时（毫秒）
+WAIT_VISIBLE_MS = 8000          # wait_for(visible) 默认超时（毫秒）
+EXTRACT_TIMEOUT_MS = 10000      # 提取文本默认超时（毫秒）
+CLICK_RETRY = 2                  # 点击瞬态错误（元素脱离/重绘）上限次数
+RETRY_BACKOFF = 0.10             # 重试退避秒数
+POLL_INTERVAL = 0.05             # 可见性轮询间隔（秒）
+SESSION_CALL_TIMEOUT = 25        # 包裹调用默认超时（秒）
+
+
 def _as_bool(v):
     if isinstance(v, bool):
         return v
@@ -108,7 +130,7 @@ class BrowserSession:
             )
             self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
             try:
-                self._page.set_default_timeout(25000)
+                self._page.set_default_timeout(ACTION_TIMEOUT_MS)
             except Exception:
                 pass
             self._ready.set()
@@ -138,7 +160,7 @@ class BrowserSession:
             except Exception:
                 pass
 
-    def call(self, fn, *args, timeout=45, **kwargs):
+    def call(self, fn, *args, timeout=SESSION_CALL_TIMEOUT, **kwargs):
         self._ensure()
         box = {"event": threading.Event(), "result": None, "error": None}
         self._q.put((fn, args, kwargs, box))
@@ -187,17 +209,48 @@ class BrowserSession:
                 self._page = self._ctx.pages[-1]
             self._closed = False
             try:
-                self._page.set_default_timeout(25000)
+                self._page.set_default_timeout(ACTION_TIMEOUT_MS)
             except Exception:
                 pass
         return self._page
+
+    def _locator(self, p, selector="", text=""):
+        """按 selector 或可见文字解析定位器（取首个匹配）。"""
+        if selector:
+            return p.locator(str(selector)).first
+        if text:
+            return p.get_by_text(str(text), exact=False).first
+        raise ValueError("需要 selector 或 text")
+
+    def _ensure_visible(self, loc, timeout_ms, label=""):
+        """动作前确认元素可见。元素尚未渲染时等一轮；存在但反复隐藏时快速失败。"""
+        try:
+            info = loc.evaluate(
+                "el => ({exists: true, "
+                "visible: !!(el.offsetParent || el.getClientRects().length)})")
+            if info and info.get("exists"):
+                if info.get("visible"):
+                    return
+                # 已存在但隐藏：短轮询等它变可见，而不是直接等满整段超时
+                deadline = time.time() + max(0.5, timeout_ms / 1000.0)
+                while time.time() < deadline:
+                    info = loc.evaluate(
+                        "el => ({visible: !!(el.offsetParent || el.getClientRects().length)})")
+                    if info and info.get("visible"):
+                        return
+                    time.sleep(POLL_INTERVAL)
+                raise RuntimeError("元素存在但当前不可见（隐藏/禁用）：%s" % (label or loc))
+        except RuntimeError:
+            raise
+        except Exception:
+            pass
+        loc.wait_for(state="visible", timeout=timeout_ms)
 
     def open(self, url, timeout=30):
         p = self._live_page()
         if not str(url).lower().startswith(("http://", "https://", "file://", "about:", "data:")):
             url = "https://" + str(url)
         p.goto(str(url), wait_until="domcontentloaded", timeout=int(timeout) * 1000)
-        time.sleep(0.25)
         if not self.headless:
             try:
                 p.bring_to_front()
@@ -206,32 +259,36 @@ class BrowserSession:
         return ("已打开：%s\n标题：%s\n当前地址：%s"
                 % (url, p.title(), p.url))
 
-    def click(self, selector="", text="", timeout=15):
+    def click(self, selector="", text="", timeout=8):
         p = self._live_page()
-        if selector:
-            loc = p.locator(str(selector)).first
-        elif text:
-            loc = p.get_by_text(str(text), exact=False).first
-        else:
-            raise ValueError("click 需要 selector 或 text")
-        loc.click(timeout=int(timeout) * 1000)
-        time.sleep(0.15)
-        return "已点击：%s\n当前地址：%s" % (selector or text, p.url)
+        loc = self._locator(p, selector, text)
+        timeout_ms = max(1000, int(timeout) * 1000)
+        self._ensure_visible(loc, timeout_ms, selector or text)
+        last_err = None
+        for attempt in range(1, CLICK_RETRY + 1):
+            try:
+                loc.click(timeout=timeout_ms)
+                return "已点击：%s\n当前地址：%s" % (selector or text, p.url)
+            except Exception as e:
+                last_err = e
+                if attempt >= CLICK_RETRY:
+                    break
+                time.sleep(RETRY_BACKOFF)
+        raise last_err
 
-    def type(self, text, selector="", enter=False, clear=False, timeout=15):
+    def type(self, text, selector="", enter=False, clear=False, timeout=8):
         p = self._live_page()
         if selector:
             loc = p.locator(str(selector)).first
-            if clear:
-                loc.fill("", timeout=int(timeout) * 1000)
-            loc.fill(str(text), timeout=int(timeout) * 1000)
+            self._ensure_visible(loc, max(1000, int(timeout) * 1000), selector)
+            # fill 会直接替换输入框的值，无需先清空一次（少一次 CDP 往返）
+            loc.fill(str(text), timeout=max(1000, int(timeout) * 1000))
         else:
             if clear:
                 p.keyboard.press("Control+A")
             p.keyboard.type(str(text))
         if _as_bool(enter):
             p.keyboard.press("Enter")
-            time.sleep(0.3)
         return "已输入 %d 个字符%s" % (len(str(text)), " 并回车" if _as_bool(enter) else "")
 
     def press(self, key):
@@ -242,15 +299,14 @@ class BrowserSession:
     def scroll(self, dy=600, dx=0):
         p = self._live_page()
         p.mouse.wheel(int(dx or 0), int(dy or 0))
-        time.sleep(0.2)
         return "已滚动 dx=%s dy=%s" % (dx, dy)
 
     def extract(self, selector="", max_chars=6000):
         p = self._live_page()
         if selector:
-            txt = p.locator(str(selector)).first.inner_text(timeout=25000)
+            txt = p.locator(str(selector)).first.inner_text(timeout=EXTRACT_TIMEOUT_MS)
         else:
-            txt = p.locator("body").inner_text(timeout=25000)
+            txt = p.locator("body").inner_text(timeout=EXTRACT_TIMEOUT_MS)
         txt = (txt or "").strip()
         cap = max(200, min(_as_int(max_chars, 6000), 20000))
         more = "\n…（已截断，原文 %d 字符）" % len(txt) if len(txt) > cap else ""
@@ -343,7 +399,7 @@ class BrowserSession:
                 else:
                     loc = p.get_by_text(text, exact=False).first
                 try:
-                    loc.click(timeout=min(int(timeout * 1000), 25000))
+                    loc.click(timeout=min(int(timeout * 1000), 15000))
                 except Exception as e:
                     raise RuntimeError("点击下载元素失败：%s" % str(e).splitlines()[0][:180])
             if not downloads:
@@ -402,14 +458,12 @@ class BrowserSession:
 
     def back(self):
         p = self._live_page()
-        p.go_back(wait_until="domcontentloaded", timeout=25000)
-        time.sleep(0.2)
+        p.go_back(wait_until="domcontentloaded", timeout=EXTRACT_TIMEOUT_MS)
         return "已后退到：%s" % p.url
 
     def forward(self):
         p = self._live_page()
-        p.go_forward(wait_until="domcontentloaded", timeout=25000)
-        time.sleep(0.2)
+        p.go_forward(wait_until="domcontentloaded", timeout=EXTRACT_TIMEOUT_MS)
         return "已前进到：%s" % p.url
 
     def tabs(self):
@@ -435,7 +489,33 @@ class BrowserSession:
     def wait(self, selector="", seconds=2):
         p = self._live_page()
         if selector:
-            p.locator(str(selector)).first.wait_for(state="visible", timeout=25000)
+            loc = p.locator(str(selector)).first
+            # 快速失败：元素存在但反复隐藏时，不等满 8s 整段超时
+            deadline = time.time() + WAIT_VISIBLE_MS / 1000.0
+            polls = 0
+            while time.time() < deadline:
+                try:
+                    info = loc.evaluate(
+                        "el => ({exists: true, "
+                        "visible: !!(el.offsetParent || el.getClientRects().length)})")
+                    if info and info.get("visible"):
+                        return "元素已出现：%s" % selector
+                except Exception:
+                    pass
+                polls += 1
+                if polls >= 3:
+                    try:
+                        info = loc.evaluate(
+                            "el => ({exists: true, "
+                            "visible: !!(el.offsetParent || el.getClientRects().length)})")
+                        if info and info.get("exists") and not info.get("visible"):
+                            raise RuntimeError("元素存在但当前不可见（隐藏/禁用）：%s" % selector)
+                    except RuntimeError:
+                        raise
+                    except Exception:
+                        pass
+                time.sleep(POLL_INTERVAL)
+            loc.wait_for(state="visible", timeout=WAIT_VISIBLE_MS)
             return "元素已出现：%s" % selector
         time.sleep(max(0.1, min(float(seconds or 2), 90)))
         return "已等待 %s 秒" % seconds
@@ -456,9 +536,10 @@ _SESSION_LOCK = threading.RLock()
 
 def _session(base_dir):
     global _SESSION
+    key = os.path.normpath(base_dir or os.getcwd())
     with _SESSION_LOCK:
-        if _SESSION is None or _SESSION.base_dir != (base_dir or os.getcwd()):
-            _SESSION = BrowserSession(base_dir or os.getcwd())
+        if _SESSION is None or os.path.normpath(_SESSION.base_dir) != key:
+            _SESSION = BrowserSession(key)
         return _SESSION
 
 
@@ -492,7 +573,7 @@ def tool_browser_click(args, base_dir=None):
     txt = str(args.get("text") or args.get("label") or "").strip()
     try:
         s = _session(base_dir)
-        return s.call(s.click, sel, txt, timeout=_as_int(args.get("timeout"), 15))
+        return s.call(s.click, sel, txt, timeout=_as_int(args.get("timeout"), 8))
     except Exception as e:
         return "浏览器点击失败：%s" % e
 
@@ -508,7 +589,7 @@ def tool_browser_type(args, base_dir=None):
                       selector=str(args.get("selector") or args.get("css") or ""),
                       enter=_as_bool(args.get("enter")),
                       clear=_as_bool(args.get("clear")),
-                      timeout=_as_int(args.get("timeout"), 15))
+                      timeout=_as_int(args.get("timeout"), 8))
     except Exception as e:
         return "浏览器输入失败：%s" % e
 

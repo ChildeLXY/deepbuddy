@@ -1,0 +1,6 @@
+{
+  "id": "local-model",
+  "version": "1.2.0",
+  "name": "本地模型引擎",
+  "entry": "llama_runtime.py"
+}

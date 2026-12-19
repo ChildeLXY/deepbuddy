@@ -1,0 +1,6 @@
+{
+  "id": "rust-kernel",
+  "version": "0.8.0",
+  "name": "Rust 加速引擎",
+  "entry": "deepbuddy_kernel.exe"
+}

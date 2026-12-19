@@ -1,0 +1,6 @@
+{
+  "id": "office-docs",
+  "version": "1.0.0",
+  "name": "Office 文档处理",
+  "entry": "office_tools.py"
+}

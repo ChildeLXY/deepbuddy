@@ -1,0 +1,18 @@
+{
+  "groups": [
+    "group_1",
+    "group_2",
+    "group_3",
+    "group_4"
+  ],
+  "group_sums": {
+    "group_1": 659,
+    "group_2": 560,
+    "group_3": 638,
+    "group_4": 691
+  },
+  "grand_total": 2548,
+  "data_dir": "groups",
+  "result_dir": "results",
+  "total_file": "total.json"
+}

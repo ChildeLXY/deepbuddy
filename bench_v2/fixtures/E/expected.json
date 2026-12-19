@@ -1,0 +1,19 @@
+{
+  "old_api": {
+    "module": "calc_lib",
+    "functions": ["price_tax", "apply_discount"],
+    "cases": [
+      {"call": "price_tax(100)", "expect": 113.0},
+      {"call": "apply_discount(100, 0.1)", "expect": 90.0}
+    ]
+  },
+  "new_api": {
+    "module": "pricing",
+    "functions": ["tax", "discount"],
+    "cases": [
+      {"call": "tax(100)", "expect": 113.0},
+      {"call": "discount(100, 0.1)", "expect": 90.0}
+    ]
+  },
+  "caller": {"module": "orders", "call": "order_total(100, 0.1)", "expect": 101.7}
+}

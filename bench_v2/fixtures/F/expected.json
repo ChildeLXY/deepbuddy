@@ -1,0 +1,15 @@
+{
+  "root_ts": "2026-12-16 10:02:11",
+  "root_thread": "order-pay",
+  "root_line_substr": "payment gateway retry budget exhausted",
+  "chain_codes": [
+    "W81",
+    "E40",
+    "E42",
+    "FATAL"
+  ],
+  "decoys": [
+    "W99"
+  ],
+  "log_file": "server.log"
+}

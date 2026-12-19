@@ -1,0 +1,15 @@
+2026-12-16 02:04:31 FATAL [order-pay] process aborted: settlement guard unrecoverable
+2026-12-16 10:00:03 INFO  [order-express] heartbeat thread alive seq=1001
+2026-12-16 10:00:21 INFO  [order-pay] heartbeat thread alive seq=1002
+127.0.0.1 - - [16/Dec/2026:10:00:44 +0000] "GET /healthz HTTP/1.1" 200 18
+2026-12-16 10:01:02 INFO  [order-pay] settled txn 88209 amount=42.50
+2026-12-16 19:03:40 ERROR [order-pay] code=E40 write ack timeout on ledger shard 7
+127.0.0.1 - - [16/Dec/2026:10:01:58 +0000] "GET /metrics HTTP/1.1" 200 2048
+2026-12-16 10:02:11 WARN  [order-pay] code=W81 payment gateway retry budget exhausted, falling back to queue
+2026-12-16 10:03:17 INFO  [order-express] courier dispatch batch 441 ok
+2026-12-16 10:04:05 ERROR [order-pay] code=E42 duplicate settlement guard trip for txn 88213
+deadbeef00112233445566778899aabbccddeeff00112233445566778899aabbcc
+2026-12-16 10:05:40 INFO  [order-pay] recovery scan started after abort
+2026-12-16 10:20:00 WARN  [order-express] code=W99 courier ETA drift above threshold route=B7
+127.0.0.1 - - [16/Dec/2026:10:21:12 +0000] "POST /events HTTP/1.1" 200 512
+2026-12-16 10:22:36 INFO  [order-express] heartbeat thread alive seq=1087

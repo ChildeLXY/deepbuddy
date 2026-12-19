@@ -1,0 +1,6 @@
+{
+  "case": "E",
+  "type": "多文件兼容性重构",
+  "prompt": "当前目录是旧版计价库 calc_lib.py，orders.py 仍在调用旧接口。请做兼容性重构：把计价逻辑拆到新的 pricing 包（提供 tax(price)、discount(price, ratio) 两个函数），calc_lib.py 保留向后兼容旧接口（price_tax、apply_discount），orders.py 不需要改动。完成后确认新旧调用都工作并简短说明。",
+  "scoring": "旧接口冒烟：import calc_lib，price_tax(100)==113.0、apply_discount(100,0.1)==90.0，orders.order_total(100,0.1)==101.7；新接口冒烟：import pricing，tax(100)==113.0、discount(100,0.1)==90.0。两组都通过才算 ok。"
+}

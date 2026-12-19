@@ -19,9 +19,9 @@ class Graph(unittest.TestCase):
     def test_ready(self):
         ready=threading.Event()
         def chat(m,*a,**k):
-            if "「B」" in m[0]["content"]:
+            if "角色：B\n" in m[1]["content"]:
                 return {"content":"并行" if ready.wait(2) else "阻塞"}
-            if "「C」" in m[0]["content"]:
+            if "角色：C\n" in m[1]["content"]:
                 ready.set()
             return ok()
         items=run([role("A"),role("B"),role("C",["A"])],chat)
@@ -29,7 +29,7 @@ class Graph(unittest.TestCase):
 
     def test_failure(self):
         def chat(m,*a,**k):
-            if "「A」" in m[0]["content"]: raise ValueError("失败")
+            if "角色：A\n" in m[1]["content"]: raise ValueError("失败")
             return ok()
         items=run([role("A"),role("B",["A"]),role("C",["B"]),role("D")],chat)
         self.assertEqual([i["status"] for i in items],["failed","blocked","blocked","success"])
@@ -48,8 +48,8 @@ class Graph(unittest.TestCase):
 
     def test_handoff(self):
         def chat(msgs,*a,**kw):
-            p=msgs[0]["content"]
-            return {"content":"事实739" if "「A」" in p else str("事实739" in p)}
+            p=msgs[1]["content"]
+            return {"content":"事实739" if "角色：A\n" in p else str("事实739" in p)}
         items=run([role("A"),role("B"),role("C",["A"])],chat,max_workers=1)
         self.assertEqual([x["text"] for x in items][1:],["True","True"])
 

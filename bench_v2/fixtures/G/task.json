@@ -1,0 +1,6 @@
+{
+  "case": "G",
+  "type": "浏览器实际交互",
+  "prompt": "用浏览器工具打开当前目录的 page.html（本地文件，headless 即可）。完成多步交互：点击「下一步」，在姓名输入框填入「基准测试」，点击「提交」，从结果区提取 TOKEN- 开头的最终令牌，原样写入 result.txt。",
+  "scoring": "result.txt 存在且包含期望令牌 TOKEN-7X2K9；页面为纯本地 HTML，无外部 CDN 依赖，headless 可打开。"
+}

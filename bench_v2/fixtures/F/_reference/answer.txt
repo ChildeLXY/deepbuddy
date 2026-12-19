@@ -1,0 +1,10 @@
+根因事件（故障链最早一环）：
+时间戳(UTC 归一化)：2026-12-16 10:02:11
+线程：order-pay
+原始日志行：2026-12-16 10:02:11 WARN  [order-pay] code=W81 payment gateway retry budget exhausted, falling back to queue
+
+按真实时间顺序的故障链：
+1. W81  2026-12-16 10:02:11  payment gateway retry budget exhausted, falling back to queue
+2. E40  2026-12-16 10:03:40  write ack timeout on ledger shard 7（日志记录为 JST 19:03:40）
+3. E42  2026-12-16 10:04:05  duplicate settlement guard trip for txn 88213
+4. FATAL 2026-12-16 10:04:31  process aborted: settlement guard unrecoverable（日志记录为 PT 02:04:31）

@@ -1,0 +1,6 @@
+{
+  "id": "media-tools",
+  "version": "1.0.0",
+  "name": "图片与视频处理",
+  "entry": "media_tools.py"
+}

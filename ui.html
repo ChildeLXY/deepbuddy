@@ -1331,7 +1331,7 @@
 </style>
 <style id="liquid-glass">
 /* ==========================================================================
-   DeepBuddy 1.4.0 · Liquid Glass 液态玻璃皮肤
+   DeepBuddy 1.5.0-preview · Liquid Glass 液态玻璃皮肤
    半透明磨砂 + 环境光折射 + 高光描边；所有面板/输入区/蜂群/图谱/弹层统一材质。
    ========================================================================== */
 :root{
@@ -2220,7 +2220,7 @@ html[data-theme=light] #thinkBtn.max{color:#7336d9}
       </div>
       <button class="app-ver" id="appVer" type="button" onclick="onVersionClick()" title="检查更新">
         <span class="av-dot" id="avDot"></span>
-        <span id="avText">v1.4.0</span>
+        <span id="avText">v1.5.0-preview</span>
         <span class="av-refresh">↻</span>
       </button>
     </div>
@@ -2488,7 +2488,7 @@ html[data-theme=light] #thinkBtn.max{color:#7336d9}
       <div class="upd-vers">
         <span class="upd-old" id="updOld">v1.16</span>
         <span class="upd-arrow" id="updArrow">→</span>
-        <span class="upd-new" id="updNew">v1.4.0</span>
+        <span class="upd-new" id="updNew">v1.5.0-preview</span>
       </div>
       <div class="upd-name" id="updName"></div>
     </div>
@@ -3321,6 +3321,11 @@ async function toggleVoice(){
   if(voiceState==='recording'){ await finishVoice(false); return; }
   if(!window.pywebview||!window.pywebview.api){
     toast('语音输入仅支持桌面客户端',3200); return;
+  }
+  if(typeof window.ensureComponent==='function'){
+    voiceState='starting'; _voiceSetBtn();
+    let okc=false; try{ okc=await window.ensureComponent('voice-input'); }catch(e){ okc=true; }
+    if(!okc){ voiceState='idle'; _voiceSetBtn(); return; }
   }
   voiceState='starting'; _voiceSetBtn();
   _voiceShowBar(false,'正在打开麦克风…','');
@@ -6501,7 +6506,7 @@ async function openSession(id){
 /* ---------------- 启动 ---------------- */
 let _mmData=null, _mmErrShown=false;
 let _gwCfg=null, _gwAvailable=false;
-let _appVersion='1.4.0', _latestRelease=null, _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='', _pendingShowCard=false;
+let _appVersion='1.5.0-preview', _latestRelease=null, _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='', _pendingShowCard=false;
 let _updateDl=null, _updateDlTimer=null;
 const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 
@@ -7603,7 +7608,7 @@ if(!window.pywebview) window.addEventListener('load',()=>{ setTimeout(()=>{ if(w
       </div>
       <div class="rt-split">
         <div class="rt-list" id="rtRuns"><div class="rt-empty">正在读取任务记录…</div></div>
-        <div class="rt-detail" id="rtDetail"><div class="rt-empty">选择左侧任务查看事件回放、产物与预算<br>v1.4.0 · Runtime 2.0</div></div>
+        <div class="rt-detail" id="rtDetail"><div class="rt-empty">选择左侧任务查看事件回放、产物与预算<br>v1.5.0-preview · Runtime 2.0</div></div>
       </div>
     </section>
     <section class="rt-pane" id="rtPaneArtifacts">
@@ -7979,7 +7984,7 @@ if(!window.pywebview) window.addEventListener('load',()=>{ setTimeout(()=>{ if(w
     }).catch(function(e){ toastMsg('保存失败：'+(e&&e.message||e)); });
   };
   document.addEventListener('keydown', function(e){ if(e.key==='Escape' && RT.open){ closeRuntimeCenter(); } });
-  console.log('[Runtime 2.0] 任务中心已加载（v1.4.0）');
+  console.log('[Runtime 2.0] 任务中心已加载（v1.5.0-preview）');
 })();
 </script>
 <style>
@@ -8003,10 +8008,47 @@ html.dbStill *,html.dbStill *::before,html.dbStill *::after{animation-duration:.
 html.dbTight #msgs .msg{margin-bottom:12px!important}
 html.dbTight #msgs .bubble{line-height:1.55!important}
 @media(max-width:600px){#prefs[open]{flex-direction:column}#prefs nav{width:auto;padding:6px;display:flex;flex-shrink:0}#prefs nav button{white-space:nowrap;width:auto}#prefs nav div{display:none}}
+#prefs button:disabled{opacity:.42;cursor:default}
+#compCenter .cc-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+#compCenter .cc-top small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+#compCenter .cc-list{display:flex;flex-direction:column;gap:8px}
+#compCenter .cc-item{border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:var(--card2)}
+#compCenter .cc-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#compCenter .cc-name{font-weight:600}
+#compCenter .cc-badge{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid var(--border);color:var(--muted);margin-left:6px;white-space:nowrap}
+#compCenter .cc-badge.ok{color:#1a9c5b;border-color:#1a9c5b66}
+#compCenter .cc-badge.up{color:#c42a6b;border-color:#c42a6b66}
+#compCenter .cc-badge.local{color:#8a7dcf;border-color:#8a7dcf66}
+#compCenter .cc-badge.disabled{color:#888;border-color:#888666}
+#compCenter .cc-badge.soon{color:#9a937f;border-color:#9a937f66}
+#compCenter .cc-job-error{color:#c42a6b}
+#compGate button:disabled{opacity:.42;cursor:default}
+#compCenter .cc-desc{font-size:12px;color:var(--muted);margin:4px 0 8px;line-height:1.55}
+#compCenter .cc-acts{display:flex;flex-wrap:wrap;gap:6px}
+#compCenter .cc-acts button{padding:5px 10px;font-size:12px;background:var(--card);border:1px solid var(--border)}
+#compCenter .cc-foot{display:flex;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap}
+#compCenter .cc-foot button{padding:6px 10px;font-size:12px;border:1px solid var(--border);background:var(--card2)}
+#prefs #compCenter .cc-primary{background:var(--accent-soft);color:var(--accent)}
+#compCenter .cc-prog{height:6px;border-radius:999px;background:var(--border);overflow:hidden;margin:2px 0 8px}
+#compCenter .cc-prog i{display:block;height:100%;background:var(--accent);width:0;transition:width .2s}
+#compCenter .cc-src{margin-top:10px;border-top:1px dashed var(--border);padding-top:10px}
+#compCenter .cc-src-item{display:flex;align-items:center;gap:6px;padding:4px 0}
+#compCenter .cc-src-item input[type=text],#compCenter .cc-src input[type=url]{flex:1;min-width:0;font:inherit;font-size:12px;color:inherit;background:var(--card2);border:1px solid var(--border);border-radius:8px;padding:5px 8px}
+#compCenter .cc-src-item input.cc-src-name{flex:0 0 92px}
+#compCenter .cc-src-add{display:flex;gap:6px;margin-top:6px}
+#compCenter .cc-msg{font-size:12px;color:var(--muted)}
+#compGate{padding:0;width:min(410px,92vw);border:1px solid var(--border);border-radius:18px;background:var(--card);color:var(--text);box-shadow:0 24px 80px #0004;font:14px "Microsoft YaHei UI",sans-serif}
+#compGate::backdrop{background:#10131b66;backdrop-filter:blur(5px)}
+#compGate .cg-body{padding:20px 22px}
+#compGate h3{margin:0 0 6px;font-size:17px}
+#compGate p{margin:6px 0;color:var(--muted);font-size:13px;line-height:1.6}
+#compGate .cg-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+#compGate button{font:inherit;color:inherit;border:1px solid var(--border);background:var(--card2);border-radius:9px;padding:7px 14px;cursor:pointer}
+#compGate button.primary{background:var(--accent);color:#fff;border-color:transparent}
 </style>
 <dialog id="prefs" aria-label="工作台设置">
 <nav><div style="padding:6px 10px 24px"><img src="avatar_face.png" width="34" style="border-radius:50%;vertical-align:middle;margin-right:8px"><b>设置</b></div>
-<button>外观与阅读</button><button>模型与任务</button><button>连接与文件</button><button>关于</button></nav>
+<button>外观与阅读</button><button>模型与任务</button><button>连接与文件</button><button id="ccTabBtn">组件中心</button><button>关于</button></nav>
 <article><button class="close" aria-label="关闭设置">×</button>
 <section><h2>外观与阅读</h2>
 <label>主题<select id="wsTheme"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
@@ -8019,7 +8061,17 @@ html.dbTight #msgs .bubble{line-height:1.55!important}
 <div class="row"><div>蜂群与成本<small>任务预算、执行限制与子模型</small></div><button class="link">调整预算 ↗</button></div>
 <div class="row">任务记录与事件回放<button class="link">任务中心 ↗</button></div></section>
 <section hidden id="connectPrefs"><h2>连接与文件</h2><div class="row"><div>手机扫码控制<small>同一局域网内发送任务、查看进度或停止任务。仅向可信设备展示控制码。</small></div><button id="lanEntry" type="button">显示控制码 ↗</button></div><div class="row">手机远程控制<button class="link">管理绑定 ↗</button></div><div class="row">当前工作目录<button class="link">打开目录 ↗</button></div></section>
-<section hidden><h2>关于 DeepBuddy</h2><div class="row">正式版 · v1.4.0<button class="link">检查更新 ↗</button></div><small>本地 AI 工作台<br>支持语音输入、蜂群协作、任务回放与阅读偏好设置。</small></section>
+<section hidden id="compCenter"><h2>组件中心</h2>
+<div class="cc-top"><div><b id="ccSummary">已安装 0 个组件 · 占用 0 MB</b><small id="ccIndexNote">正在读取本地组件目录…</small></div><button type="button" id="ccCheckBtn" class="cc-primary">检查全部更新</button></div>
+<div id="ccList" class="cc-list"><small>正在读取组件列表…</small></div>
+<div class="cc-foot"><button type="button" id="ccCleanBtn">清理缓存 <span id="ccCacheSize"></span></button><button type="button" id="ccSrcBtn">管理下载源</button><span id="ccMsg" class="cc-msg" role="status"></span></div>
+<div id="ccSrcBox" class="cc-src" hidden>
+<div id="ccSrcList"></div>
+<div class="cc-src-add"><input id="ccSrcName" type="text" placeholder="名称（可选）"><input id="ccSrcUrl" type="url" placeholder="https://…/components/"><button type="button" id="ccSrcAddBtn">添加</button></div>
+<div class="cc-acts" style="margin-top:8px"><button type="button" id="ccSrcSaveBtn" class="cc-primary">保存下载源</button><button type="button" id="ccSrcResetBtn">恢复默认</button></div>
+</div>
+</section>
+<section hidden><h2>关于 DeepBuddy</h2><div class="row">预览版 · v1.5.0-preview<button class="link">检查更新 ↗</button></div><small>本地 AI 工作台<br>轻量底座 + 组件中心（按需下载、独立更新、签名校验）。</small></section>
 </article></dialog>
 <script>
 (()=>{
@@ -8218,6 +8270,304 @@ html[data-studio] .chat:not(.empty) #usageLine{margin-top:3px}
  const bind=document.getElementById('railBind');
  document.getElementById('connectPrefs').append(bind);
  document.getElementById('lanEntry').onclick=()=>{document.getElementById('prefs').close();openRemoteModal()};
+})();
+</script>
+
+<dialog id="compGate" aria-label="启用可选组件"><div class="cg-body"><h3 id="cgTitle">启用可选组件</h3><p id="cgDesc"></p><p id="cgMeta"></p><div class="cg-acts"><button type="button" id="cgNo">暂不启用</button><button type="button" id="cgYes" class="primary">下载并启用</button></div></div></dialog>
+<script>
+(function(){
+  if(window.__CC_CENTER__) return;
+  window.__CC_CENTER__ = true;
+  var CC = { state:null, timer:null, busy:false };
+  var ACTIVE = {queued:1, downloading:1, verifying:1, installing:1, cancelling:1};
+  function $(id){ return document.getElementById(id); }
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+  function api(name){
+    var a = window.pywebview && window.pywebview.api;
+    if(!a || typeof a[name] !== 'function') return Promise.reject(new Error('后端暂不支持 '+name));
+    var args = Array.prototype.slice.call(arguments, 1);
+    return Promise.resolve().then(function(){ return a[name].apply(a, args); });
+  }
+  function fmtSize(n){
+    n = Number(n||0);
+    if(n >= 1048576) return (n/1048576).toFixed(1)+' MB';
+    if(n >= 1024) return (n/1024).toFixed(1)+' KB';
+    return n+' B';
+  }
+  function msg(t){ var el=$('ccMsg'); if(el) el.textContent = t||''; }
+  function toast(t){ try{ if(typeof window.toast==='function'){ window.toast(t, 3200); } }catch(e){} }
+  function badge(c){
+    if(c.installed){
+      if(c.state === 'update') return '<span class="cc-badge up">↑ 可更新到 v'+esc(c.version)+'</span>';
+      if(c.state === 'local_newer') return '<span class="cc-badge ok">✓ 本地较新</span>';
+      if(c.state === 'local') return '<span class="cc-badge local">本地组件</span>';
+      var b = '<span class="cc-badge ok">✓ 最新</span>';
+      if(!c.enabled) b += '<span class="cc-badge disabled">已禁用</span>';
+      return b;
+    }
+    if(c.state === 'coming_soon') return '<span class="cc-badge soon">待发布</span>';
+    if(c.state === 'available' || c.available) return '<span class="cc-badge ok">可安装</span>';
+    return '<span class="cc-badge">未安装</span>';
+  }
+  function itemHtml(c, jobs){
+    var id = esc(c.id), job = jobs && jobs[c.id];
+    var meta = [];
+    meta.push(c.installed ? ('已装 v'+(c.installed_version||'-') + (c.installed_size ? ' · '+fmtSize(c.installed_size) : '')) : ('最新 v'+(c.version||'-')));
+    if(c.installed && c.state === 'update') meta.push('新版本 v'+(c.version||'-') + (c.size ? ' · '+fmtSize(c.size) : ''));
+    if(!c.installed && c.size) meta.push(fmtSize(c.size));
+    if(c.permissions && c.permissions.length) meta.push('权限：'+c.permissions.join(', '));
+    var running = job && ACTIVE[job.state];
+    var h = '<div class="cc-item" data-id="'+id+'"'+(running?' aria-busy="true"':'')+'><div class="cc-row"><div><span class="cc-name">'+esc(c.name||c.id)+'</span>'+badge(c)+'</div></div>';
+    if(c.summary) h += '<div class="cc-desc">'+esc(c.summary)+'</div>';
+    h += '<div class="cc-desc" style="margin-bottom:6px">'+esc(meta.join(' · '))+'</div>';
+    if(running){
+      var pct = Math.max(0, Math.min(100, Number(job.percent)||0));
+      h += '<div class="cc-prog"><i style="width:'+pct+'%"></i></div><div class="cc-desc" style="margin:0 0 6px">'+esc(job.message||'处理中')+' · '+pct+'%'+(job.total?(' · '+fmtSize(job.downloaded)+' / '+fmtSize(job.total)):'')+'</div>';
+    } else if(job && job.state === 'error' && job.error){
+      h += '<div class="cc-desc cc-job-error">上次失败：'+esc(job.error)+'</div>';
+    } else if(job && job.state === 'cancelled'){
+      h += '<div class="cc-desc">已取消</div>';
+    }
+    h += '<div class="cc-acts">';
+    if(running){
+      h += '<button type="button" data-act="cancel">取消</button>';
+    } else if(!c.installed){
+      if(c.available || c.state === 'available') h += '<button type="button" class="cc-primary" data-act="install">安装</button>';
+      else if(c.state === 'coming_soon') h += '<button type="button" disabled>待发布</button>';
+      else h += '<button type="button" disabled>暂不可用</button>';
+    } else {
+      if(c.state === 'update' && c.available) h += '<button type="button" class="cc-primary" data-act="install">更新到 v'+esc(c.version)+'</button>';
+      h += '<button type="button" data-act="toggle">'+(c.enabled ? '禁用' : '启用')+'</button>';
+      if(c.rollback_available) h += '<button type="button" data-act="rollback">回滚到 v'+esc(c.rollback_version)+'</button>';
+      h += '<button type="button" data-act="repair">修复</button><button type="button" data-act="uninstall">卸载</button>';
+    }
+    h += '</div></div>';
+    return h;
+  }
+  function render(){
+    var st = CC.state;
+    if(!st || st.ok === false){ $('ccList').innerHTML = '<small>读取组件列表失败：'+esc((st&&st.error)||'未知错误')+'</small>'; return; }
+    var comps = st.components || [];
+    $('ccSummary').textContent = '已安装 ' + (st.installed_count||0) + ' 个组件 · 占用 ' + fmtSize(st.installed_size||0);
+    var idx = st.index || {};
+    var note = '组件目录：' + (idx.source_id ? ('来源 ' + idx.source_id + (idx.fetched_at ? (' · ' + new Date(idx.fetched_at*1000).toLocaleString()) : '')) : '尚未联网检查更新（显示官方默认目录）');
+    $('ccIndexNote').textContent = note + (st.root ? ' · 目录 ' + st.root : '');
+    $('ccCacheSize').textContent = (st.cache_size ? '· ' + fmtSize(st.cache_size) : '');
+    var jobs = st.jobs || {};
+    $('ccList').innerHTML = comps.length ? comps.map(function(c){ return itemHtml(c, jobs); }).join('') : '<small>暂无组件</small>';
+    var srcBox = $('ccSrcBox');
+    if(srcBox && !srcBox.hidden) renderSources(st.sources || []);
+  }
+  function anyActive(){
+    var jobs = (CC.state && CC.state.jobs) || {};
+    return Object.keys(jobs).some(function(k){ return ACTIVE[jobs[k].state]; });
+  }
+  function stopPoll(){
+    if(CC.timer){ clearInterval(CC.timer); CC.timer = null; }
+  }
+  function ensurePoll(){
+    if(CC.timer) return;
+    if(!anyActive()) return;
+    CC.timer = setInterval(function(){
+      loadState().then(function(){
+        if(!anyActive()) stopPoll();
+      });
+    }, 700);
+  }
+  function loadState(){
+    return api('components_state').then(function(st){ CC.state = st; render(); ensurePoll(); return st; })
+      .catch(function(e){
+        if(!anyActive()) stopPoll();
+        $('ccList').innerHTML = '<small>读取组件列表失败：'+esc((e&&e.message)||'后端暂不可用')+'</small>';
+      });
+  }
+  function afterAction(r, okMsg){
+    var err = (r && r.error) || '操作失败';
+    if(!r || r.ok === false){ msg(err); toast(err); loadState(); return false; }
+    if(okMsg) msg(okMsg);
+    loadState();
+    return true;
+  }
+  function failMsg(e, fallback){
+    return (e && e.message) || fallback;
+  }
+  function onClick(e){
+    var btn = e.target && e.target.closest ? e.target.closest('button[data-act]') : null;
+    if(!btn || btn.disabled) return;
+    var item = btn.closest('.cc-item'); if(!item) return;
+    var id = item.getAttribute('data-id'); var act = btn.getAttribute('data-act');
+    var c = ((CC.state && CC.state.components) || []).filter(function(x){ return x.id === id; })[0] || {id:id};
+    btn.disabled = true;
+    var resetBtn = function(){ btn.disabled = false; };
+    if(act === 'install'){
+      msg('');
+      api('components_install', id).then(function(r){
+        if(!r || r.ok === false){ resetBtn(); msg((r&&r.error)||'启动下载失败'); toast((r&&r.error)||'启动下载失败'); return; }
+        toast('开始下载 ' + (c.name||id) + '…'); loadState(); ensurePoll();
+      }).catch(function(e){ resetBtn(); msg(failMsg(e, '网络或后端异常，启动下载失败')); toast(failMsg(e, '启动下载失败')); });
+    } else if(act === 'cancel'){
+      api('components_cancel', id).then(function(r){ afterAction(r, '已请求取消'); })
+        .catch(function(e){ resetBtn(); msg(failMsg(e, '取消失败，请重试')); });
+    } else if(act === 'toggle'){
+      api('components_set_enabled', id, !c.enabled).then(function(r){ afterAction(r, (c.enabled?'已禁用 ':'已启用 ') + (c.name||id)); })
+        .catch(function(e){ resetBtn(); msg(failMsg(e, '切换状态失败，请重试')); });
+    } else if(act === 'rollback'){
+      api('components_rollback', id).then(function(r){ afterAction(r, r&&r.ok ? ('已回滚到 v'+r.version) : ''); })
+        .catch(function(e){ resetBtn(); msg(failMsg(e, '回滚失败，请重试')); });
+    } else if(act === 'repair'){
+      api('components_repair', id).then(function(r){
+        if(!r || r.ok === false){ resetBtn(); msg((r&&r.error)||'修复失败'); toast((r&&r.error)||'修复失败'); return; }
+        msg('正在校验/修复 ' + (c.name||id) + '…'); loadState(); ensurePoll();
+      }).catch(function(e){ resetBtn(); msg(failMsg(e, '修复失败，请重试')); });
+    } else if(act === 'uninstall'){
+      api('components_uninstall', id).then(function(r){ afterAction(r, r&&r.ok ? ('已卸载 ' + (c.name||id)) : ''); })
+        .catch(function(e){ resetBtn(); msg(failMsg(e, '卸载失败，请重试')); });
+    }
+  }
+  function srcRow(s){
+    return '<div class="cc-src-item"><input type="checkbox" class="cc-src-on"'+(s.enabled ? ' checked' : '')+'>' +
+      '<input type="text" class="cc-src-name" value="'+esc(s.name||'')+'" placeholder="名称">' +
+      '<input type="text" class="cc-src-url" value="'+esc(s.url||'')+'" placeholder="https://…/components/">' +
+      '<button type="button" class="cc-src-del">删除</button></div>';
+  }
+  function renderSources(list){
+    $('ccSrcList').innerHTML = (list||[]).map(srcRow).join('') || '<small>暂无下载源，点下方添加。</small>';
+  }
+  function isValidUrl(u){ return /^https?:\/\/\S+$/i.test(u||''); }
+  function collectSources(){
+    var out = [];
+    Array.prototype.forEach.call(document.querySelectorAll('#ccSrcList .cc-src-item'), function(row){
+      var url = row.querySelector('.cc-src-url').value.trim();
+      if(!url) return;
+      out.push({name: row.querySelector('.cc-src-name').value.trim(),
+                url: url,
+                enabled: row.querySelector('.cc-src-on').checked});
+    });
+    return out;
+  }
+  $('ccSrcBtn').onclick = function(){
+    var box = $('ccSrcBox'); box.hidden = !box.hidden;
+    if(!box.hidden){
+      if(CC.state) renderSources(CC.state.sources || []); else loadState();
+    }
+  };
+  $('ccSrcList').onclick = function(e){
+    var b = e.target && e.target.closest ? e.target.closest('.cc-src-del') : null;
+    if(b){ var row = b.closest('.cc-src-item'); if(row) row.remove(); }
+  };
+  function addSourceRow(){
+    var url = $('ccSrcUrl').value.trim(); var name = $('ccSrcName').value.trim();
+    if(!url){ msg('请填写下载源地址'); return; }
+    if(!isValidUrl(url)){ msg('下载源地址必须以 http:// 或 https:// 开头'); toast('下载源地址格式不正确'); return; }
+    if(document.querySelectorAll('#ccSrcList .cc-src-item').length === 0){ $('ccSrcList').innerHTML = ''; }
+    $('ccSrcList').insertAdjacentHTML('beforeend', srcRow({name:name || url, url:url, enabled:true}));
+    $('ccSrcUrl').value = ''; $('ccSrcName').value = '';
+  }
+  $('ccSrcAddBtn').onclick = addSourceRow;
+  [$('ccSrcName'), $('ccSrcUrl')].forEach(function(inp){
+    if(!inp) return;
+    inp.addEventListener('keydown', function(e){
+      if(e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); addSourceRow(); }
+    });
+  });
+  $('ccSrcSaveBtn').onclick = function(){
+    var items = collectSources();
+    if(!items.length){ msg('请至少填写一个有效的下载源地址'); return; }
+    for(var i=0;i<items.length;i++){
+      if(!isValidUrl(items[i].url)){ msg('下载源地址必须以 http:// 或 https:// 开头：' + items[i].url); return; }
+    }
+    api('components_sources_save', items).then(function(r){
+      if(!r || r.ok === false){ msg((r&&r.error)||'保存失败'); toast((r&&r.error)||'保存失败'); return; }
+      msg('下载源已保存'); toast('下载源已保存'); loadState().then(function(st){ if(st) renderSources(st.sources||[]); });
+    }).catch(function(e){ msg(failMsg(e, '网络或后端异常，保存失败')); toast('保存下载源失败'); });
+  };
+  $('ccSrcResetBtn').onclick = function(){
+    api('components_sources_reset').then(function(r){
+      if(!r || r.ok === false){ msg((r&&r.error)||'恢复失败'); toast((r&&r.error)||'恢复失败'); return; }
+      msg('已恢复默认下载源'); renderSources(r.sources||[]); loadState();
+    }).catch(function(e){ msg(failMsg(e, '恢复默认下载源失败')); });
+  };
+  $('ccList').onclick = onClick;
+  $('ccCheckBtn').onclick = function(){
+    var b = $('ccCheckBtn'); if(CC.busy) return; CC.busy = true; b.disabled = true;
+    var old = b.textContent; b.textContent = '检查中…'; msg('正在从下载源拉取并验签组件目录…');
+    api('components_check_updates').then(function(st){
+      CC.busy = false; b.disabled = false; b.textContent = old;
+      if(!st || st.ok === false){ msg((st&&st.error)||'检查更新失败'); toast((st&&st.error)||'检查更新失败'); return; }
+      CC.state = st; render();
+      var ups = st.updates || [];
+      msg(ups.length ? ('发现 ' + ups.length + ' 个可更新组件') : '所有组件均为最新');
+      toast(ups.length ? ('发现 ' + ups.length + ' 个更新') : '组件均为最新');
+    }).catch(function(e){
+      CC.busy = false; b.disabled = false; b.textContent = old;
+      msg(failMsg(e, '检查更新失败，请稍后重试')); toast('检查更新失败');
+    });
+  };
+  $('ccCleanBtn').onclick = function(){
+    api('components_clean_cache').then(function(r){
+      if(!r || r.ok === false){ msg((r&&r.error)||'清理失败'); toast((r&&r.error)||'清理失败'); return; }
+      msg('已清理缓存 ' + fmtSize(r.freed||0)); toast('已清理缓存 ' + fmtSize(r.freed||0)); loadState();
+    }).catch(function(e){ msg(failMsg(e, '清理缓存失败，请重试')); toast('清理缓存失败'); });
+  };
+  var tabBtn = $('ccTabBtn');
+  if(tabBtn) tabBtn.addEventListener('click', function(){ loadState(); });
+
+  // ---- 首次使用门禁：确保某组件可用（已装/旧版内置直接放行，否则弹窗下载） ----
+  var gatePending = null;
+  window.ensureComponent = function(cid){
+    if(gatePending) return gatePending;
+    gatePending = api('components_gate', cid).catch(function(){
+      return {ok:false, installed:false, error:'组件库暂时不可用，请稍后到「设置 → 组件中心」重试'};
+    }).then(function(g){
+      if(!g || g.ok === false){
+        var err = (g && g.error) || '组件库暂时不可用';
+        toast(err, 4500); gatePending = null; return false;
+      }
+      if(g.installed){ gatePending = null; return true; }
+      return new Promise(function(resolve){
+        var dlg = $('compGate');
+        if(!dlg || !dlg.showModal){ gatePending = null; resolve(false); return; }
+        var settled = false;
+        function finish(v){
+          if(settled) return; settled = true;
+          dlg.onclose = null; $('cgNo').onclick = null; $('cgYes').onclick = null;
+          try{ if(dlg.open) dlg.close(); }catch(e){}
+          gatePending = null; resolve(v);
+        }
+        $('cgTitle').textContent = '🎙️ 启用' + (g.name || cid);
+        $('cgDesc').textContent = '首次使用需要下载「' + (g.name || cid) + '」组件。' + (g.summary ? g.summary + ' ' : '') + '安装后即可离线使用，以后直接调用。';
+        $('cgMeta').textContent = '下载大小约 ' + fmtSize(g.size||0) + ' · 版本 v' + (g.version || '-') + (g.permissions && g.permissions.length ? (' · 权限：' + g.permissions.join(', ')) : '');
+        $('cgNo').disabled = false; $('cgYes').disabled = false;
+        $('cgNo').onclick = function(){ finish(false); };
+        $('cgYes').onclick = function(){
+          $('cgNo').disabled = true; $('cgYes').disabled = true;
+          finish(true);
+        };
+        dlg.onclose = function(){ finish(false); };
+        dlg.showModal();
+      }).then(function(yes){
+        if(!yes) return false;
+        return api('components_install', cid).then(function(r){
+          if(!r || r.ok === false){ toast((r&&r.error)||'启动下载失败', 4500); return false; }
+          toast('开始下载 ' + (g.name||cid) + '…', 2500);
+          var t0 = Date.now();
+          return new Promise(function(resolve){
+            (function tick(){
+              api('components_progress').then(function(p){
+                var job = ((p && p.jobs) || {})[cid] || {};
+                if(job.state === 'done'){ toast((g.name||cid) + ' 已安装，可以用了', 3000); resolve(true); return; }
+                if(job.state === 'error'){ toast('安装失败：' + (job.error||'未知错误'), 5000); resolve(false); return; }
+                if(job.state === 'cancelled'){ resolve(false); return; }
+                if(Date.now() - t0 > 30*60*1000){ toast('安装超时，请稍后重试', 5000); resolve(false); return; }
+                setTimeout(tick, 600);
+              }).catch(function(){ resolve(false); });
+            })();
+          });
+        }).catch(function(){ toast('启动下载失败，请稍后重试', 4500); return false; });
+      });
+    });
+    return gatePending;
+  };
 })();
 </script>
 

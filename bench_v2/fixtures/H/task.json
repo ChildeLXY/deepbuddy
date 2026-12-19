@@ -1,0 +1,6 @@
+{
+  "case": "H",
+  "type": "蜂群并行核算",
+  "prompt": "当前目录 groups/ 下有 4 组核算数据 group_1.json … group_4.json。请用蜂群并行：每组派一个子任务分别求和，子任务结果写入 results/group_k.json（含 group、sum），最后由主任务汇总 4 组总和，把 grand_total 写入 total.json。",
+  "scoring": "total.json 的 grand_total==2548；results/group_1..4.json 分别含组和 659/560/638/691（并行子任务产出落盘）；缺组或组和错误、汇总错误均判不通过。"
+}

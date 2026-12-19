@@ -1,0 +1,127 @@
+[
+  {
+    "id": "voice-input",
+    "name": "离线语音识别",
+    "version": "1.1.0",
+    "summary": "本地 Whisper 离线转写，不联网也能语音输入",
+    "kind": "official",
+    "category": "audio",
+    "size": 72644608,
+    "sha256": "006d25a4cf186730aaab15dfed7b8893dfb6053f2668fb700e84aa192edb0fef",
+    "urls": [
+      "packages/voice-input-1.1.0.zip"
+    ],
+    "entry": "voice_input.py",
+    "min_app": "1.5.0",
+    "depends": [],
+    "permissions": [
+      "audio.capture",
+      "model.infer"
+    ],
+    "notes": "录音 + faster-whisper 本地离线转写；模型权重不随包，首次使用需自行放置或下载。"
+  },
+  {
+    "id": "browser-automation",
+    "name": "浏览器自动化",
+    "version": "1.3.0",
+    "summary": "Playwright 驱动浏览器，自动打开网页、填表、抓取",
+    "kind": "official",
+    "category": "browser",
+    "size": 29720193,
+    "sha256": "f34124479772650b1b1db830c5beaf0fcb163ec854f547e031877ecbcb3db421",
+    "urls": [
+      "packages/browser-automation-1.3.0.zip"
+    ],
+    "entry": "browser_tools.py",
+    "min_app": "1.5.0",
+    "depends": [],
+    "permissions": [
+      "browser.control",
+      "network.access"
+    ],
+    "notes": "基于 Playwright 的持久化 Chromium；浏览器本体不在包内，需本机已安装 Chromium 或设置 PLAYWRIGHT_BROWSERS_PATH 指向已安装浏览器目录。"
+  },
+  {
+    "id": "media-tools",
+    "name": "图片与视频处理",
+    "version": "1.0.0",
+    "summary": "截图、缩放、裁剪、视频抽帧与转码，本地 PPT/视频/配音",
+    "kind": "official",
+    "category": "media",
+    "size": 40884760,
+    "sha256": "c1e841ab06fc49e11ac6a2d3abc3008a55376e4fe0b1941259aced21bfecca16",
+    "urls": [
+      "packages/media-tools-1.0.0.zip"
+    ],
+    "entry": "media_tools.py",
+    "min_app": "1.5.0",
+    "depends": [],
+    "permissions": [
+      "screen.capture",
+      "file.write"
+    ],
+    "notes": "离线图片/视频处理；配音与即梦 AI 视频需联网。内置 UPX 瘦身版 ffmpeg v9.0.2。"
+  },
+  {
+    "id": "office-docs",
+    "name": "Office 文档处理",
+    "version": "1.0.0",
+    "summary": "生成与读写 Word / PowerPoint / Excel 文档",
+    "kind": "official",
+    "category": "office",
+    "size": 11640148,
+    "sha256": "e375131987253aad60bba19232375d824914f7aea5dfe938006cc22ff8e45d39",
+    "urls": [
+      "packages/office-docs-1.0.0.zip"
+    ],
+    "entry": "office_tools.py",
+    "min_app": "1.5.0",
+    "depends": [],
+    "permissions": [
+      "file.read",
+      "file.write"
+    ],
+    "notes": "本地生成与读取 docx/pptx/xlsx；vendor 内置 python-docx、python-pptx、lxml、Pillow、XlsxWriter。"
+  },
+  {
+    "id": "local-model",
+    "name": "本地模型引擎",
+    "version": "1.2.0",
+    "summary": "本地 GGUF 模型的 llama-server 生命周期管理（探测/扫描/启动/停止/状态）",
+    "kind": "official",
+    "category": "model",
+    "size": 19274445,
+    "sha256": "2dca06c7d111ab2e4806214a90eb36b1fe2ccaf68e32ee6f22f3af59351ee33a",
+    "urls": [
+      "packages/local-model-1.2.0.zip"
+    ],
+    "entry": "llama_runtime.py",
+    "min_app": "1.5.0",
+    "depends": [],
+    "permissions": [
+      "model.infer",
+      "process.spawn"
+    ],
+    "notes": "随包携带 CPU 版 llama-server 最小必需文件；CUDA 后端未打包，需用本机 CUDA 版或通过 DEEPBUDDY_LLAMA_EXE 指定。"
+  },
+  {
+    "id": "rust-kernel",
+    "name": "Rust 加速引擎",
+    "version": "0.8.0",
+    "summary": "Rust 高性能内核，逐步替换 Python 核心热点",
+    "kind": "official",
+    "category": "kernel",
+    "size": 5160471,
+    "sha256": "47c7ba00a56c47fb27e157d1dd271707ad73d218d0586a00c9282bea8687e761",
+    "urls": [
+      "packages/rust-kernel-0.8.0.zip"
+    ],
+    "entry": "deepbuddy_kernel.exe",
+    "min_app": "1.5.0",
+    "depends": [],
+    "permissions": [
+      "process.spawn"
+    ],
+    "notes": "独立窗口运行；不随包携带模型与 API 密钥；兼容模式需本机 venv312 Python，原生模式不依赖外部 Python"
+  }
+]

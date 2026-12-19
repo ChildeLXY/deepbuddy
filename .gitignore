@@ -58,3 +58,27 @@ plugins/
 # ---------- 9. 基准跑分工作区（本地测完即弃）----------
 bench_runs/
 
+# ---------- 10. V1.5.0 组件签名私钥与组件构建产物（绝不入库）----------
+_keys/
+dist_components/
+
+# ---------- 11. V1.5.0 组件源目录里随包携带的第三方依赖/运行时（可由 venv 重建，不入库）----------
+component_src/*/vendor/
+component_src/*/runtime/
+
+# ---------- 12. V1.5.0 临时运行目录（回滚副本 / 试构建 / 基准回归副本，不入库）----------
+component_tests/_baseline_copy/
+slim_pack/dist/
+slim_pack/work/
+bench_v2/_regress/
+
+# 本地基准凭据、工作区与运行记录
+bench_v2/dsh_home/
+bench_v2/runs/
+bench_v2/_eval*/
+bench_v2/codex_*/backup/
+bench_v2/codex_*/records.json
+!bench_v2/_regress/
+bench_v2/_regress/*
+!bench_v2/_regress/bench_validators.py
+!bench_v2/fixtures/F/server.log

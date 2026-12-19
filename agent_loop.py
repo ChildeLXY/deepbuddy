@@ -112,7 +112,9 @@ class AgentLoop(object):
         self.ctxmgr = ctx_budget.ContextManager(self.cfg.model)
         native = (self.cfg.protocol == "native")
         mode_key = {"act": "agent", "plan": "plan", "ask": "ask"}.get(self.cfg.mode, "agent")
-        schema = fc.schema_for(mode_key) if native else None
+        schema = getattr(self.cfg, "tool_schema", None) if native else None
+        if native and schema is None:
+            schema = fc.schema_for(mode_key)
         messages = [{"role": "system", "content": self._system()},
                     {"role": "user", "content": user_text}]
         bad_json = 0

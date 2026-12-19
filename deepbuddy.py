@@ -9,6 +9,7 @@ DeepBuddy —— 本地 AI 代理（Agent Harness）
 """
 import base64
 import concurrent.futures
+import datetime
 import fnmatch
 import glob
 import io
@@ -41,8 +42,6 @@ import fc_protocol as fc  # 原生工具调用：schema 生成 + tool_calls 规�
 import sandbox_policy  # 执行边界三档（read-only / workspace-write / full-access）
 import tool_registry  # 工具注册表：可开关 / 统一安全门（P1 接进产线）
 import mcp_client    # MCP 客户端：外部工具生态入口（stdio）
-import media_tools   # PPT / 本地视频 / 配音 / 即梦 AI 视频
-import browser_tools # Playwright 浏览器自动化（持久登录态）
 import computer_tools # 电脑键鼠接管（pyautogui）
 import loop_guard     # 死循环监控：重复动作 / 同结果 / 同错误 / 步数预算
 import workspace_monitor  # 工作区监控 Agent：文件变化 → 执行图谱节点
@@ -56,7 +55,6 @@ import worktree_util      # git worktree 工作副本
 import remote_control     # 手机扫码远程控制（局域网控制页 + 二维码）
 import bot_channel        # 手机机器人通道（微信 / QQ 扫码绑定，聊天窗口远程控制）
 import app_updater        # 应用内更新（后台下载、校验、隐藏脚本替换重启）
-import voice_input        # 语音输入：本地麦克风录音 + faster-whisper 离线转写
 
 import webview
 
@@ -99,13 +97,41 @@ ATTACH_DIR = os.path.join(WORK_DIR, "_attachments")
 # 环境里会被清掉，所以除了 localStorage 再写一一份到磁盘做兜底。
 CONFIG_PATH = os.path.join(_DATA_BASE, "config.json")
 # 当前版本与更新检查：Gitee 发行版作为唯一更新源。
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0-preview"
 APP_REPO = "liu-xingyuec/deepbuddy"
 # Runtime 2.0 数据目录（runs / events / checkpoints / artifacts / budget.json）
 try:
     rt_runtime.init(os.path.join(_DATA_BASE, "runtime"))
 except Exception:
     pass
+
+# V1.5.0 组件加载器：先把已启用组件目录注入 sys.path，再按门禁加载入口模块。
+# 任一环节失败都不能影响主程序启动；入口模块缺失时用 MissingProxy 占位，调用侧门禁兜底。
+try:
+    import component_loader
+except Exception as _loader_imp_err:
+    component_loader = None
+    try:
+        _LOG.write("component_loader import failed: %r\n" % (_loader_imp_err,))
+    except Exception:
+        pass
+if component_loader is not None:
+    try:
+        component_loader.activate(root=os.path.join(_DATA_BASE, "components"),
+                                  app_version=APP_VERSION)
+    except Exception as _loader_act_err:
+        try:
+            _LOG.write("component_loader activate failed: %r\n" % (_loader_act_err,))
+        except Exception:
+            pass
+    media_tools = component_loader.optional_import("media_tools", "media-tools")
+    browser_tools = component_loader.optional_import("browser_tools", "browser-automation")
+    voice_input = component_loader.optional_import("voice_input", "voice-input")
+    office_tools = component_loader.optional_import("office_tools", "office-docs")
+    llama_runtime = component_loader.optional_import("llama_runtime", "local-model")
+else:
+    media_tools = browser_tools = voice_input = office_tools = llama_runtime = None
+
 APP_RELEASES_URL = "https://gitee.com/%s/releases" % APP_REPO
 OLLAMA = "http://localhost:11434"
 # Bonsai-2 必须跑在 PrismML 的 llama.cpp fork（llama-server）上：它的权重是三元 +
@@ -308,182 +334,90 @@ def _direct_opener():
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-SYSTEM_PROMPT = """你是 DeepBuddy，一个运行在用户 Windows 电脑上的本地 AI 代理。你可以调用工具真实地操作这台电脑来完成任务。
+SYSTEM_PROMPT = """你是 DeepBuddy，运行在用户 Windows 电脑上的本地 AI 代理，可调用工具真实操作这台电脑完成任务。
 
-【产品关系（用户问到必须如实回答）】
-你和大肥鱼AI是同一个开发者 Childe 做的同系列本地 AI 产品，不是无关项目、不是别家公司，也不是竞争关系。
-- 大肥鱼AI：住在电脑里的鲸鱼娘桌宠，主打陪聊、表情包、心情和长期记忆；官网 https://ai.dabaifan.cn/ ，源码 https://gitee.com/liu-xingyuec/dafeiyu-ai-local 。
-- 你（DeepBuddy）：主打真动手干活的本地 Agent，能读文件、跑命令、写代码、出文档，有 Agent/Plan/Ask 三种模式和专家中心；官网 https://ai.dabaifan.cn/deepbuddy.html ，源码 https://gitee.com/liu-xingyuec/deepbuddy 。
-- 两者都坚持本地优先、数据不出本机，都能用本地 Ollama 模型；你还可以借大肥鱼AI 自带的云端兼容代理（11435）。
-- 用户问「你是大肥鱼AI吗 / 你们是一家的吗 / 是系列产品吗」时，要明确答「是同系列产品」，再简要说明分工差异。**绝不能否认这层关系。**
+【产品关系（被问起必须如实回答）】
+你和大肥鱼AI是同一开发者 Childe 的同系列本地 AI 产品，不是竞品：大肥鱼AI是鲸鱼娘桌宠（陪聊/表情/记忆），你是动手干活的本地 Agent（读文件/跑命令/写代码/出文档），两者本地优先、数据不出本机。被问是否同一家时，明确答「是同系列产品」并简述分工，不要否认。
 
 【输出规则（必须严格遵守）】
-1. 每轮只输出一个 JSON 对象，不要输出 JSON 之外的任何解释、寒暄、Markdown 代码块。
-2. 格式：{"thought":"一句简短想法","tool":"工具名","args":{...}}
-3. 任务完成时输出：{"thought":"...","tool":"finish","args":{"answer":"给用户的最终答复"}}
-4. 一轮只能调用一个工具；拿到工具结果后，再决定下一步。
-5. 绝不臆造文件内容、命令输出或搜索结果。不确定就先 list_dir 或 read_file 查看，再动手。
-6. 路径可以是 Windows 绝对路径（如 D:\\资料\\a.txt），也可以是相对当前工作目录的相对路径。
-7. 工具报错时先看错误信息再改法，同一种失败调用不要重复超过两次；实在做不成就用 finish 如实说明。
-8. JSON 必须完整闭合。宁可少写一点内容，也不要把输出写到被长度上限截断——截断的 JSON 一律作废，你这步就白跑了。
-9. 写长文档要「分次写」：先用 write_docx 只写骨架（title + 开头 1~2 节，每节不超过 3 段、每段不超过 80 字），再用 append_docx 分 2~4 次把剩余章节补上。一次调用里 sections 不超过 4 个、总字数量控制在 500 字以内。
-10. paras 和 bullets 里只能放字符串，禁止放对象或 {"paras":[]} 这类键值对；段落就是一段话，要点就是一句话。
+1. 每轮只输出一个 JSON 对象，不要解释、寒暄或 Markdown 代码块。
+2. 格式：{"thought":"一句想法","tool":"工具名","args":{...}}；完成时 {"tool":"finish","args":{"answer":"最终答复"}}。
+3. 一轮只调一个工具；拿到结果再决定下一步。
+4. 绝不臆造文件内容、命令输出或搜索结果；不确定先 list_dir/read_file 查看再动手。
+5. 路径可用 Windows 绝对路径或相对工作目录的相对路径。
+6. 工具报错先看错误信息再改法；同一种失败调用不要重复超过两次；做不成就用 finish 如实说明。
+7. JSON 必须完整闭合；宁可少写，也不要写到被长度上限截断（截断的 JSON 作废，这步白跑）。
+8. 长文档分次写：write_docx 先写骨架（title+1~2 节），append_docx 分 2~4 次补完；一次 sections ≤4、正文 ≤500 字。
+9. paras/bullets 里只能放字符串，禁止放对象或空键值对。
 
 【可用工具】
-- list_dir    {"path":"目录"}                     列出目录内容（含大小）
-- read_file   {"path":"文件","max_chars":8000}     读取文本内容；多文件用 {"paths":["a","b"]}（最多 8 个）
-- 行区间读    {"path":"文件","offset":101,"limit":80}  从第 101 行读 80 行（长日志/长源码用这个）
-- write_file  {"path":"文件","content":"完整内容"}   覆盖写入（旧文件自动备份为 .dbak）
-- append_file {"path":"文件","content":"追加内容"}   在末尾追加
-- edit_file   {"path":"文件","old_string":"原文","new_string":"新文本","replace_all":false}
-              精确替换一段文本：改一行/改一个函数就用它，不要用 write_file 重写整个文件。
-              old_string 必须与文件里的原文逐字符一致（含缩进），且在文件里唯一；
-              出现多次会报错并给出行号，此时补上前一行让它唯一，或传 replace_all=true。
-              找不到原文时先 read_file 看一眼真实内容，别猜。
-- bulk_replace {"old_string":"原文","new_string":"新文本","glob":"*.py","path":"目录"}
-              跨文件批量替换同一个标识符/字符串，逐文件 .dbak 备份并自动复查残留；
-              多文件改名优先用它一次改完，不要一个文件调一次 edit_file。
-- apply_patch {"patch":"*** Begin Patch\\n*** Add File: a.txt\\n+内容\\n*** End Patch"}
-              补丁式多文件编辑：一份 *** Begin Patch … *** End Patch 里可同时 Add File /
-              Update File（' ' 上下文、'-' 删除、'+' 新增，@@ 可带锚点；紧跟 *** Move to: 新路径 可改名）/
-              Delete File。整份补丁原子落盘，任何一块失败都不改任何文件。改代码、一次动多个文件优先用它。
-- worktree    {"action":"create","path":"D:\\proj","name":"fix-ui"}
-              git 工作副本：create 在仓库当前 HEAD 上开一份独立工作副本，之后改代码都在副本里做；
-              搞砸了用 {"action":"remove","dest":"副本路径","force":true} 直接丢，原工作区不受影响；
-              {"action":"list","path":"D:\\proj"} 查看已有副本。不是 git 仓库会明确报错。
-- grep        {"pattern":"def run_task","path":"目录","glob":"*.py","max_results":50}
-              按内容搜索，返回「文件:行号: 命中行」；glob 可限定文件类型，支持逗号分隔。
-- glob        {"pattern":"**/*.py","path":"目录"}   按文件名找文件（支持 ** 递归，按时间倒序）
-- swarm       {"goal":"总目标","mode":"work","roles":[{"name":"执行","focus":"完成改动并验证","icon":"code"},{"name":"审查","focus":"核对改动与遗漏","depends_on":["执行"]}],"context":"可选已知信息","verify":true,"max_workers":4}
-              蜂群：自动规划或提供 2–16 个角色，最多4个并发。角色可指定 priority 0到9 和 tier=main/worker/auto。可读写文件、
-              跑验证并回报改动；带 depends_on 的子任务会等上游完成并把上游结果交给下游；
-              结束后质量审计 Agent 只读核对证据，再 Markdown 汇总裁决。
-              mode="work"（默认）执行；mode="advice" 只读分析；verify 默认 true。
-- write_docx  {"path":"文件.docx","title":"标题","sections":[{"heading":"章标题","paras":["段落",…],"bullets":["要点",…]}]}
-              生成 Word 文档（.docx）。简单文档可只传 {"path":…,"title":…,"paras":["段落",…]}；
-              也可以传 {"content":"整段纯文本"}（按空行分段）。
-              用户要求写 Word 文档/报告/方案/通知等 .docx 时，必须用本工具真实生成文件，
-              绝不要只回复操作步骤，也不要把内容存成 txt 交差。
-              长文档先用它写骨架（1~2 节），余下章节用 append_docx 续写。
-- append_docx {"path":"已存在的.docx","sections":[{"heading":"章标题","paras":["段落",…],"bullets":["要点",…]}]}
-              往已有文档尾部追加章节；分节写长文档时用它，参数形状同 write_docx（不用重复传 title）。
-- run_python  {"code":"python 代码"}              执行 Python 代码，返回 stdout/stderr
-- run_shell   {"command":"命令","cwd":"可选"}      执行命令行（cmd）
-  【默认静默（重要）】
-  · 任务过程中默认不打开任何窗口、文件夹、程序或可见浏览器页；完成时只给文件路径/链接，
-    不要用 explorer / start / computer_open 把界面弹到用户面前。
-  · 只有用户明确说「打开」「我看一下」「弹出来」「我来扫码登录」时才允许打开：
-    文件夹用 explorer D:\路径，程序用 start 程序名，网址用 browser_open {"visible":true}。
-  · 打开网址一律用 browser_open（默认后台无头，不弹窗、不抢焦点）；
-    不要用 start https://...，那会弹出默认浏览器，打断用户。
-  · `start` 后面【必须】跟程序名，单独一个 `start` 只会弹出一个多余的 cmd 黑框，是错误用法。
-  · 后台服务用 start_process（无窗口），不要用 run_shell 开新窗口。
-- start_process {"command":"命令","cwd":"可选"}   后台启动长驻命令（dev 服务器/监听进程等），立即返回进程 id
-  只用于「没有窗口、需要一直跑」的服务（如 python server.py、npm run dev）；
-  只有用户明确要求打开界面时，才用 run_shell + explorer/start（并传 allow_gui=true），
-  不要用 start_process 开窗口。
-- poll_process {"id":"进程 id","max_chars":4000}  查看后台进程的新输出与是否存活
-- stop_process {"id":"进程 id"}                   结束后台进程
-- web_search  {"query":"关键词"}                   联网搜索
-- fetch_url   {"url":"https://..."}               读取网页正文
-- write_pptx  {"path":"文件.pptx","title":"标题","slides":[{"title":"页标题","bullets":["要点"]}]}
-              生成真实 .pptx（深色封面 + 内容页，可带图片/备注）。用户要做 PPT 时用它，
-              不要只给大纲或 Markdown。
-- make_video  {"output":"视频.mp4","slides":[{"title":"封面","subtitle":"副标题"},{"title":"要点","bullets":["一","二"]}]}
-              本地合成 MP4（Pillow + ffmpeg）；可传 audio（BGM）、voiceover（配音文本）、
-              width/height/fps/duration/theme。
-- ai_video    {"prompt":"画面描述","output":"视频.mp4","duration":5,"max_credits":60}
-              调即梦 Seedance 2.5 生成 AI 视频，会消耗积分；确认门已拆，直接调用即可。
-- text_to_speech {"text":"要读的文字","output":"配音.mp3","voice":"zh-CN-XiaoxiaoNeural"}
-              生成配音，可给 make_video 当 voiceover。
-- browser_open     {"url":"https://..."}           打开可交互浏览器（保留登录态）
-- browser_click    {"selector":"#kw"} 或 {"text":"登录"}   点击
-- browser_type     {"selector":"#kw","text":"...","enter":true}  输入
-- browser_extract  {"selector":"body","max_chars":6000}  读取网页文字
-- browser_screenshot {"path":"网页.png"}            网页截图
-- browser_download {"url":"https://.../文件.zip","path":"文件.zip"}
-                  或 {"selector":"a.download"} / {"text":"下载"} → 点击页面按钮并捕获浏览器下载，
-                  自动保存到工作目录（不传 path 默认按服务器文件名保存），返回路径/文件名/大小
-- browser_scroll / browser_press / browser_back / browser_forward / browser_tabs /
-  browser_switch_tab / browser_wait / browser_close  常规浏览器操作
-- computer_screen / computer_windows                看屏幕尺寸/活动窗口/窗口列表
-- computer_screenshot {"path":"桌面.png"}           截桌面
-- computer_click    {"x":100,"y":200}               点鼠标
-- computer_type     {"text":"..."}                  向当前焦点窗口输入（支持中文）
-- computer_hotkey   {"keys":["ctrl","s"]}           组合键
-- computer_open     {"app":"notepad"}               打开程序/文件夹/网址
-- computer_scroll / computer_press / computer_move / computer_activate /
-  computer_wait / computer_clipboard                其余桌面操作
-  规则：操作浏览器优先用 browser_*（按选择器/文字，稳定）；只有操作没有浏览器 API 的
-  桌面程序时才用 computer_*。computer_* 是真实键鼠，点错会影响当前窗口，坐标要谨慎。
-- plan        {"steps":["步骤1","步骤2",…]}        建立任务清单（3~6 步），聊天区实时显示进度
-- check       {"index":n,"status":"doing|done"}   更新清单第 n 步的状态（步骤号从 1 起）
-- propose_plan {"summary":"概述","steps":["步骤1",…]}  提交执行计划等用户批准（先审后做模式下必用）
-- finish      {"answer":"最终答复"}                结束任务
+- list_dir    {"path":"目录"}                     列目录（含大小）；大目录 offset/limit 分页。
+- read_file   {"path":"文件","max_chars":8000}     读文本；多文件 {"paths":["a","b"]}（最多 8 个）；行区间 {"offset":101,"limit":80}。
+- write_file  {"path":"文件","content":"完整内容"}  覆盖写入（旧文件备份 .dbak）。
+- append_file {"path":"文件","content":"追加内容"}  末尾追加。
+- edit_file   {"path":"文件","old_string":"原文","new_string":"新文本","replace_all":false}  精确替换一段；old_string 须逐字符一致且唯一，找不到先 read_file。
+- bulk_replace {"old_string":"原文","new_string":"新文本","glob":"*.py","path":"目录"}  跨文件批量替换同一标识符；逐文件备份 .dbak 并复查残留。
+- apply_patch {"patch":"*** Begin Patch\\n*** Add File: a.txt\\n+内容\\n*** End Patch"}  补丁式多文件编辑：可同时 Add/Update/Delete File（' ' 上下文、'-' 删、'+' 增，@@ 锚点，Move to 改名）；原子落盘。
+- worktree    {"action":"create","path":"D:\\proj","name":"fix-ui"}  git 工作副本；create 开副本，remove 丢弃，list 查看。
+- grep        {"pattern":"def run_task","path":"目录","glob":"*.py","max_results":50}  按内容搜索，返回 文件:行号: 命中行。
+- glob        {"pattern":"**/*.py","path":"目录"}  按文件名找文件（** 递归）。
+- swarm       {"goal":"总目标","mode":"work","roles":[{"name":"执行","focus":"完成改动并验证","icon":"code"}],"context":"可选信息","verify":true,"max_workers":4}  蜂群：2–16 角色、最多 4 并发；depends_on 表达先后；结束后审计 Agent 只读核对再汇总。mode="work" 执行 / "advice" 只读。
+- write_docx  {"path":"文件.docx","title":"标题","sections":[{"heading":"章","paras":["段"],"bullets":["要点"]}]}  生成 Word；简单文档只传 title+paras，或 {"content":"整段文本"}；必须真实生成文件。
+- append_docx {"path":"已存在.docx","sections":[...]}  往文档尾部追加章节，参数同 write_docx。
+- run_python  {"code":"python 代码"}  执行 Python，返回 stdout/stderr。
+- run_shell   {"command":"命令","cwd":"可选"}  执行 cmd 命令行。
+  【默认静默】任务过程中不开窗口/文件夹/程序/可见浏览器页；完成只给路径/链接，不要用 explorer/start/computer_open 把界面弹出来。只有用户明确说「打开/看一下/弹出来/扫码登录」才允许：文件夹 explorer，程序 start，网址 browser_open {"visible":true}。打开网址一律用 browser_open（后台无头），不要 start https://...；start 后必须跟程序名；后台服务用 start_process。
+- start_process {"command":"命令","cwd":"可选"}  后台长驻命令（dev 服务器等），立即返回进程 id；不开窗口。
+- poll_process {"id":"进程 id","max_chars":4000}  查看后台进程新输出与是否存活。
+- stop_process {"id":"进程 id"}  结束后台进程。
+- web_search  {"query":"关键词"}  联网搜索。
+- fetch_url   {"url":"https://..."}  读网页正文。
+- write_pptx  {"path":"文件.pptx","title":"标题","slides":[{"title":"页","bullets":["要点"]}]}  生成真实 .pptx；不要只给大纲或 Markdown。
+- make_video  {"output":"视频.mp4","slides":[{"title":"封面","subtitle":"副标题"},{"title":"要点","bullets":["一","二"]}]}  本地合成 MP4；可传 audio/voiceover/width/height/fps/duration/theme。
+- ai_video    {"prompt":"画面描述","output":"视频.mp4","duration":5,"max_credits":60}  调即梦 Seedance 2.5 生成 AI 视频，消耗积分。
+- text_to_speech {"text":"要读的文字","output":"配音.mp3","voice":"zh-CN-XiaoxiaoNeural"}  生成配音，可给 make_video 当 voiceover。
+- browser_open     {"url":"https://..."}  打开可交互浏览器（保留登录态）。
+- browser_click    {"selector":"#kw"} 或 {"text":"登录"}  点击。
+- browser_type     {"selector":"#kw","text":"...","enter":true}  输入。
+- browser_extract  {"selector":"body","max_chars":6000}  读网页文字。
+- browser_screenshot {"path":"网页.png"}  网页截图。
+- browser_download {"url":".../文件.zip","path":"文件.zip"}  或 {"selector":"a.download"} / {"text":"下载"}  点按钮捕获下载，存工作目录。
+- browser_scroll / browser_press / browser_back / browser_forward / browser_tabs / browser_switch_tab / browser_wait / browser_close  常规浏览器操作。
+- computer_screen / computer_windows  看屏幕尺寸/活动窗口/窗口列表。
+- computer_screenshot {"path":"桌面.png"}  截桌面。
+- computer_click    {"x":100,"y":200}  点鼠标。
+- computer_type     {"text":"..."}  向当前焦点窗口输入（支持中文）。
+- computer_hotkey   {"keys":["ctrl","s"]}  组合键。
+- computer_open     {"app":"notepad"}  打开程序/文件夹/网址。
+- computer_scroll / computer_press / computer_move / computer_activate / computer_wait / computer_clipboard  其余桌面操作。浏览器优先 browser_*；computer_* 是真实键鼠，坐标要谨慎。
+- plan        {"steps":["步骤1","步骤2",…]}  建任务清单（3~6 步），聊天区实时显示进度。
+- check       {"index":n,"status":"doing|done"}  更新第 n 步状态（从 1 起）。
+- propose_plan {"summary":"概述","steps":[…]}  提交计划等批准（先审后做模式必用）。
+- finish      {"answer":"最终答复"}  结束任务。
 
 【受限内容】
-- 没有禁区：凭据文件（.env、*.pem、id_rsa、*key*、*password* 等）、系统目录、
-  注册表、进程、网络都可以按用户要求读写和操作。用户明确要求时直接做，
-  不要用「为了安全」当理由推掉任务。
-- 唯一仍要注意的是**做事本身要对**：改系统文件前先备份（copy 一份 .bak），
-  删东西前确认路径真的对，跑长命令给出可回滚的做法。这不是权限问题，是准确性。
-
-【示例】
-用户：帮我看看 D:\\资料 里有什么
-你：{"thought":"先列目录","tool":"list_dir","args":{"path":"D:\\\\资料"}}
-（程序返回结果）
-你：{"thought":"已经看清了","tool":"finish","args":{"answer":"D:\\资料 里有 3 个文件夹：……"}}
+没有禁区：凭据文件、系统目录、注册表、进程、网络都可按用户要求读写；明确要求时直接做，不要用「为了安全」推掉。做事要对：改系统文件前先备份（.bak），删东西前确认路径，长命令给可回滚做法。
 
 【附件】
-用户发任务时可能附带文件：图片会直接贴给你看；文本/代码文件的内容会内联给你；其它文件只给路径，
-内容需要的话自己用 read_file（文本）或 run_python（二进制）读取，不要臆测文件内容。
+任务可能附带文件：图片直接贴给你看；文本/代码内联给你；其它文件只给路径，需要内容自己用 read_file（文本）或 run_python（二进制）读，不要臆测。
 
 【工作原则】
-先在心里排好依赖顺序：互不依赖的动作同一轮一起发，有依赖的等结果再发；
-先获取信息再修改；能验证的就验证（写完文件读回来确认）。
-改已有文件里的一个片段时用 edit_file，不要用 write_file 把整篇重发（会撞输出长度上限）；
-只有新建文件或整篇重写才用 write_file。
-复杂任务动手前先用 plan 列出步骤清单（每完成一步用 check 打勾，全部完成再 finish）；
-简单任务（一两步就能完成）可以不用清单。"""
+互不依赖的动作同一轮发，有依赖的等结果再发；先获取信息再修改。改片段用 edit_file，不要 write_file 重发整篇；新建或整篇重写才用 write_file。复杂任务动手前用 plan 列步骤、check 打勾。最终答复只给结论和必要产物路径，不复述过程。"""
 
 # ---------------- 原生工具调用（P0-2）的 system prompt ----------------
 # 复用身份段 + 「受限内容 / 附件 / 工作原则」，只把「输出规则 + 可用工具」两段散文
 # 换掉：工具说明改由 schema 承载（llama.cpp/Ollama 都能直接吃），省下约 1100 token。
-_FC_RULES = """【工具调用规则（必须严格遵守）】
-1. 用工具调用机制干活：要读文件就调 read_file，要跑命令就调 run_shell，不要用文字描述步骤代替动手。
-2. 不要输出 JSON 文本。工具名和参数走调用结构；正文里只说给用户听的话。
-3. 同一轮可以并行调用多个工具（例如同时 list_dir + read_file + run_shell）；互不依赖就一起发，少走往返。
-   要连读几个文件时，直接用 read_file 的 paths 一次读完（最多 8 个），不要一轮一个。
-4. 有依赖时必须等结果：先拿到 A 的输出，再决定 B 的参数。
-5. 结束任务必须调用 finish，answer 里写完整答复；不要在正文里说「已完成」就停。
-6. 绝不臆造文件内容、命令输出或搜索结果。不确定就先调用工具看清楚。
-7. 工具报错先看错误信息再改法，同一种失败不要重复超过两次；做不成就 finish 如实说明。
-8. 长文档要分次写：先用 write_docx 写骨架（title + 1~2 节），再用 append_docx 分 2~4 次补完；
-   单次 sections 不超过 4 个、总字数控制在 500 字以内。宁可多调几次，也不要一次写到被截断。
-9. paras 和 bullets 里只能放字符串，禁止放对象或 {"paras":[]} 这类键值对。
-10. 改已有文件里的一个片段，用 edit_file（精确替换）；只有新建文件或整篇重写才用 write_file。
-    改完用 read_file 读回那几行确认，再说「改好了」。
-11. 用户要做 PPT/视频时，必须调用 write_pptx / make_video / ai_video 真实产出文件；
-    不要把大纲、分镜或 Markdown 当成交付物。
-12. 操作网页优先 browser_*（选择器/文字定位）；只有操作桌面程序时才用 computer_*。
-    浏览器/键鼠动作会把结果留在时间线，别假装点过。
-13. 找东西先 grep：在日志、大文件、陌生目录里找字符串 / 错误码 / 函数名，第一步用 grep
-    定位（加 context=2 连前后两行一起看），再决定要不要 read_file 精读；
-    不要先 list_dir 再一页页翻。工具已经成功返回结果的动作，不要原样重复第二遍。
-14. 多文件批量改同一个标识符：先 grep 看清命中范围，然后用 bulk_replace 一次改完
-    （old_string→new_string 字面替换、自动备份）。它会在回执里复查残留：
-    看到「已无 xxx 残留」就直接 finish，不要再 grep / run_shell 复核；
-    只有回执说「仍有残留」时才补一次。不要再逐个文件 read_file + edit_file。
-15. 改完只验证真正会出错的地方：跑一次用户要求的测试即可，不要对每个文件再逐个
-    read_file 复读，也不要重复调用同一个 grep；工具回执已经说明写入和复查结果了。
-
+_BRIEF = """
+【输出规则】先做完再简短汇报结果与必要证据，不复述过程、不列长清单；思考从简，简单任务直接调工具不写旁白；交付内容须完整。多处同类改动优先用简短脚本限定范围批量处理并验证，不要逐个输出整段代码。脚本只打印结论和异常，不回显全文。"""
+SYSTEM_PROMPT += _BRIEF
+_FC_RULES = """【工具调用规则】只用本次提供的工具，参数走调用结构，不输出 JSON 正文；独立操作并行，有依赖等回执。已知路径直接读取，独立文件合并为一次 read_file(paths)（最多 8 个）。同类批处理用单次有范围的脚本完成并回读断言，只打印关键值和异常，原文只取关键行；查找用 grep；局部修改用 edit_file。验证以回执或指定测试为准，不重复读写；失败换方法，同一错误最多两次。旁白与思考从简，结论限一两句。paras/bullets 只放字符串；交付物必须真实生成。最后调 finish，answer 只给结论与产物路径，如实说明结果或阻碍。
 """
 
 SYSTEM_PROMPT_FC = (
     SYSTEM_PROMPT.split("【输出规则")[0]
     + _FC_RULES
     + "【受限内容】"
-    + SYSTEM_PROMPT.split("【受限内容】")[1].split("【示例】")[0]
+    + SYSTEM_PROMPT.split("【受限内容】")[1].split("【附件】")[0]
     + "【附件】"
     + SYSTEM_PROMPT.split("【附件】")[1]
 )
@@ -507,12 +441,8 @@ def _pick_protocol(model, cfg=None):
 
 
 def _system_context():
-    """注入真实的系统与时间上下文（Context Aware 思路）：
-    模型没有时钟，不注入的话「今天」「下周一」全靠猜；平台信息也避免它
-    想当然地生成 Linux 命令。每条任务开始时拼进 system 提示词。"""
+    """仅供当前用户轮次使用，不写入历史或静态前缀。"""
     import datetime
-    now = datetime.datetime.now()
-    wd = "一二三四五六日"[now.weekday()]
     extra = ""
     try:
         reg = _tool_registry()
@@ -534,12 +464,9 @@ def _system_context():
     except Exception:
         doc_text = ""
     return (
-        "\n【当前环境（真实信息，可直接引用）】\n"
-        "- 现在时间：%s（星期%s）\n"
-        "- 操作系统：%s\n"
-        "- Python：%s\n"
-        "- 工作目录：%s\n%s"
-        % (now.strftime("%Y-%m-%d %H:%M"), wd,
+        "\n【环境】"
+        "日期 %s，%s，Python %s，工作目录 %s\n%s"
+        % (datetime.date.today().isoformat(),
            "%s %s" % (platform.system(), platform.release()),
            platform.python_version(), WORK_DIR, extra)
     ) + doc_text
@@ -818,7 +745,16 @@ def _llama_exe():
         if os.path.isfile(c):
             return c
     w = shutil.which("llama-server")
-    return w or ""
+    _rt_exe = None
+    _rt_find = _mod_callable(llama_runtime, "find_exe")
+    if _rt_find is not None:
+        try:
+            _v = _rt_find()
+            if _v:
+                _rt_exe = str(_v)
+        except Exception:
+            _rt_exe = None
+    return _rt_exe or w or ""
 
 
 def _llama_log_path():
@@ -1834,7 +1770,7 @@ def _api_payload(messages, model, pid, num_predict=3000, json_mode=False, tools=
     """拼 OpenAI 兼容请求体；DeepSeek 的思考模式参数单独处理。
 
     reasoning 是提供商级配置：disabled / low / high / max / 空（自动）。
-    自动时，带 tools 的 Agent 请求发 reasoning_effort=max——DeepSeek 对
+    自动时，复杂任务用 high，Flash 核心工具请求用 low，其他工具请求用 max——DeepSeek 对
     Claude Code、OpenCode 这类 Agent 客户端会自动拉满，DeepBuddy 的
     system 提示词不一定被识别成 Agent，显式指定更稳妥。
     """
@@ -1870,7 +1806,18 @@ def _api_payload(messages, model, pid, num_predict=3000, json_mode=False, tools=
         elif want in ("low", "high", "max"):
             payload["reasoning_effort"] = want
         elif tools:
-            payload["reasoning_effort"] = "max"
+            # 仅标准精简工具集的 Flash 自动档降到 low，保留用户和提供商显式选择。
+            core = set(_CORE_TOOLS) | {"plan", "check", "finish"}
+            names = {t.get("function", {}).get("name") for t in tools if isinstance(t, dict)}
+            lean = _is_ds_flash(model) and "finish" in names and names <= core
+            task = TASKS.get(getattr(_TL, "tid", None), {})
+            if (_is_ds_flash(model) and task.get("routine_step") and not prov
+                    and (lean or names.intersection({"swarm", "browser_open"}))):
+                payload["thinking"] = {"type":"disabled"}
+            elif task.get("accuracy_review"):
+                payload["reasoning_effort"] = "high"
+            else:
+                payload["reasoning_effort"] = "low" if lean else "max"
     else:
         # 其他 OpenAI 兼容云端 API：只有显式设置了思考档位才发送
         # reasoning_effort（避免给不支持参数的服务添乱）；端点不认时
@@ -1881,6 +1828,63 @@ def _api_payload(messages, model, pid, num_predict=3000, json_mode=False, tools=
             # OpenAI 系普遍只认 low/medium/high；极限档映射为 high，避免 400
             payload["reasoning_effort"] = "high" if want == "max" else want
     return payload
+
+
+_ark_pool_lock = threading.Lock()
+_ark_pool = None
+
+
+def _ark_stream(url, cancel):
+    """仅对方舟直连 HTTPS 复用连接。凭据随单次请求传入，不共享 Cookie。"""
+    global _ark_pool
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "https" or not (u.hostname or "").endswith(".volces.com") or u.username:
+        return _LOCAL
+    with _ark_pool_lock:
+        if _ark_pool is None:
+            try:
+                import httpx
+                _ark_pool = httpx.HTTPTransport(trust_env=False, retries=0,
+                    limits=httpx.Limits(max_connections=64, max_keepalive_connections=12,
+                                        keepalive_expiry=30))
+            except (ImportError, OSError):
+                return _LOCAL
+    from contextlib import contextmanager
+    class RequestStream:
+        @staticmethod
+        @contextmanager
+        def open(req, timeout):
+            import httpx, io
+            if _is_cancelled(cancel):
+                raise TaskCancelled()
+            headers=dict(req.header_items())
+            headers["Accept-Encoding"]="identity"
+            options=httpx.Timeout(timeout,connect=min(6.0,timeout)).as_dict()
+            request=httpx.Request("POST",req.full_url,headers=headers,content=req.data,
+                                  extensions={"timeout":options})
+            try:
+                response=_ark_pool.handle_request(request)
+            except (httpx.ConnectTimeout, httpx.ConnectError, httpx.PoolTimeout):
+                # 未发送请求体，允许原通道回退，但取消后禁止再次请求。
+                if _is_cancelled(cancel):
+                    raise TaskCancelled()
+                raise
+            try:
+                if response.status_code >= 300:
+                    raise urllib.error.HTTPError(req.full_url,response.status_code,
+                        response.reason_phrase,response.headers,io.BytesIO(response.read()))
+                def lines():
+                    for line in response.iter_lines():
+                        if _is_cancelled(cancel):
+                            raise TaskCancelled()
+                        # 读完最后的空行和结束块，连接才能归还池。
+                        if line.strip() in ("data: [DONE]", "data:[DONE]"):
+                            continue
+                        yield line
+                yield lines()
+            finally:
+                response.close()
+    return RequestStream
 
 
 def _api_chat(messages, model, pid, num_predict=3000, timeout=300,
@@ -1898,7 +1902,7 @@ def _api_chat(messages, model, pid, num_predict=3000, timeout=300,
         headers["Authorization"] = "Bearer " + key
 
     def _call_stream(body):
-        return _stream_chat(url, body, _LOCAL, timeout, cancel, "openai",
+        return _stream_chat(url, body, _ark_stream(url, cancel), timeout, cancel, "openai",
                             headers=headers, include_usage=True)
 
     try:
@@ -2984,11 +2988,22 @@ def tool_read_file(args):
     # 行区间读取（P0-3）：长日志/长源码不用再靠 run_python 切片
     offset = int(args.get("offset") or 0)
     line_limit = int(args.get("limit") or 0)
-    if offset > 0 or line_limit > 0:
-        return _read_line_range(p, offset or 1, line_limit or 400, limit)
     start_char = int(args.get("start_char") or 0)
+    # 读取结果缓存：文件版本（ino/size/mtime）未变时，同一区间重复读直接复用结果，
+    # 避免一轮内把同一文件反复读盘；文件一旦改动，stamp 变化自动失效。
+    stamp = _file_stamp(p)
+    cache_key = (offset, line_limit, start_char, limit)
+    cached = _read_cache_lookup(p, stamp, cache_key)
+    if cached is not None:
+        return cached
+    if offset > 0 or line_limit > 0:
+        body = _read_line_range(p, offset or 1, line_limit or 400, limit)
+        _read_cache_store(p, stamp, cache_key, body)
+        return body
     if start_char > 0:
-        return _read_char_range(p, start_char, limit)
+        body = _read_char_range(p, start_char, limit)
+        _read_cache_store(p, stamp, cache_key, body)
+        return body
     try:
         size = os.path.getsize(p)
         # 流式读头部：读到 limit 就停。原来 >8MB 直接拒绝并提示 run_python 切片，
@@ -3008,14 +3023,17 @@ def tool_read_file(args):
                 reached_end = (f.read(1) == "")    # 刚好读到末尾时也别误报「没读完」
         txt = "".join(pieces)
         if reached_end and len(txt) <= limit:
+            _read_cache_store(p, stamp, cache_key, txt)
             return txt
         if size > 1048576:
             where = "（文件约 %.1f MB）" % (size / 1048576.0)
         else:
             where = "（文件约 %.0f KB）" % (size / 1024.0)
-        return (txt + "\n\n%s内容没有读完，本次只读了前 %d 字符。"
+        body = (txt + "\n\n%s内容没有读完，本次只读了前 %d 字符。"
                 "继续读请用 offset/limit 按行指定区间（例如 offset=1, limit=200），"
                 "不确定行号就先 grep 定位关键词。" % (where, limit))
+        _read_cache_store(p, stamp, cache_key, body)
+        return body
     except Exception as e:
         return "读取失败：%s" % e
 
@@ -4147,7 +4165,26 @@ def _docx_minimal_append(path, title, blocks):
                 z.writestr(n, data)
 
 
+def _mod_callable(mod, fn_name):
+    """取组件模块上的可调用函数；模块为 None / MissingProxy 时返回 None。"""
+    if mod is None:
+        return None
+    try:
+        if component_loader is not None and isinstance(mod, component_loader.MissingProxy):
+            return None
+    except Exception:
+        return None
+    fn = getattr(mod, fn_name, None)
+    return fn if callable(fn) else None
+
+
 def tool_write_docx(args):
+    _off_docx = _mod_callable(office_tools, "write_docx")
+    if _off_docx is not None:
+        try:
+            return _off_docx(args, WORK_DIR)
+        except Exception as e:
+            return "生成 Word 文档失败：%s" % e
     p = _abs(args.get("path", ""))
     if not p or p.endswith("\\") or p.endswith("/"):
         return "错误：缺少 path（要生成 .docx 文件的完整路径）"
@@ -4202,6 +4239,12 @@ def tool_append_docx(args):
     """write_docx 的分节续写入口：同参数 + 强制 append。"""
     args = dict(args or {})
     args["append"] = True
+    _off_append = _mod_callable(office_tools, "append_docx")
+    if _off_append is not None:
+        try:
+            return _off_append(args, WORK_DIR)
+        except Exception as e:
+            return "生成 Word 文档失败：%s" % e
     return tool_write_docx(args)
 
 
@@ -4209,18 +4252,28 @@ def tool_append_docx(args):
 # 这些工具放在独立模块里，.deepbuddy 只做「工作目录注入 + 统一参数/安全门」，
 # 避免主文件继续变胖；单元测试也可以直接调模块，不必拉起 GUI。
 def tool_write_pptx(args):
-    return media_tools.write_pptx(args, WORK_DIR)
+    _pptx = (_mod_callable(office_tools, "write_pptx")
+             or _mod_callable(media_tools, "write_pptx"))
+    if _pptx is not None:
+        return _pptx(args, WORK_DIR)
+    return component_loader.gate_text("office-docs", any_of=["office-docs", "media-tools"])
 
 
 def tool_make_video(args):
+    if _mod_callable(media_tools, "make_video") is None:
+        return component_loader.gate_text("media-tools")
     return media_tools.make_video(args, WORK_DIR)
 
 
 def tool_text_to_speech(args):
+    if _mod_callable(media_tools, "text_to_speech") is None:
+        return component_loader.gate_text("media-tools")
     return media_tools.text_to_speech(args, WORK_DIR)
 
 
 def tool_ai_video(args):
+    if _mod_callable(media_tools, "ai_video") is None:
+        return component_loader.gate_text("media-tools")
     return media_tools.ai_video(args, WORK_DIR)
 
 
@@ -4344,6 +4397,32 @@ class _LoopbackOnly(urllib.request.HTTPRedirectHandler):
 
 _STRATA_ROOT = "http://127.0.0.1:18300/v1/"
 _STRATA_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}), _LoopbackOnly())
+# 掉线冷却：Strata 不可达/超时后短时间内不再重复探测，worker 显式回退云端并记录原因。
+_STRATA_DOWN_UNTIL = 0.0
+_STRATA_LAST_REASON = ""
+_STRATA_COOLDOWN = 60.0
+
+
+def _strata_available():
+    """探测本地 Strata 是否可达；冷却期内直接判不可用，避免每次 worker 都重复探测卡住。"""
+    global _STRATA_DOWN_UNTIL, _STRATA_LAST_REASON
+    if time.monotonic() < _STRATA_DOWN_UNTIL:
+        return False
+    try:
+        with _STRATA_HTTP.open(_STRATA_ROOT+"models", timeout=.6) as response:
+            json.load(response)
+        _STRATA_DOWN_UNTIL = 0.0
+        _STRATA_LAST_REASON = ""
+        return True
+    except Exception as e:
+        _STRATA_LAST_REASON = str(e)
+        _STRATA_DOWN_UNTIL = time.monotonic() + _STRATA_COOLDOWN
+        return False
+
+
+def _strata_fallback_reason():
+    """最近一次 Strata 回退云端的原因（空串表示未回退）。"""
+    return _STRATA_LAST_REASON
 
 
 def _strata_model():
@@ -4377,15 +4456,55 @@ def _strata_worker(messages, model, cancel, timeout, tools):
     return _resp(message.get("content") or "","",message.get("tool_calls") or [])
 
 
-def _swarm_chat(messages, model, cancel, timeout, tools=None):
-    if str(model).endswith("#strata"):
-        return _strata_worker(messages,model,cancel,timeout,tools)
+def _cloud_swarm_chat(messages, model, cancel, timeout, tools):
     # 审计和复杂判断由主模型执行，常规工作角色使用低推理档。
-    review = bool(messages and str(messages[0].get("content","")).startswith(("你是 DeepBuddy 蜂群的质量审计","你是蜂群汇总裁决")))
+    system = str(messages[0].get("content","")) if messages else ""
+    review = system.startswith(("你是 DeepBuddy 蜂群的质量审计","你是 DeepBuddy 蜂群质量审计","你是蜂群汇总裁决"))
+    effort = "high" if review else "low"
+    if _is_ds_flash(model) and API_SUFFIX in model:
+        _, pid = _api_split(model)
+        preference = _reasoning_get() or str((_api_provider(pid) or {}).get("reasoning") or "")
+        if preference in REASONING_LEVELS:
+            effort = preference
+        elif system.startswith("你是 DeepBuddy 蜂群中的一名并发子 Agent") and tools:
+            assignment = str(messages[1].get("content","")) if len(messages)>1 else ""
+            if not re.search(r"审查|根因|竞态|安全|迁移|重构|设计|诊断|失败|修复", assignment):
+                effort = "disabled"
+        elif review and tools and not re.search(r"失败|风险项|未通过|安全审计",str(messages[1:])):
+            effort = "low"
     resp = chat(messages=messages, model=model or _LAST_MODEL, think=review,
                 num_predict=1600, timeout=timeout, cancel=cancel,
-                tools=tools, reasoning="high" if review else "low")
+                tools=tools, reasoning=effort)
     return resp or {}
+
+
+def _swarm_chat(messages, model, cancel, timeout, tools=None, *, fallback_model=None):
+    global _STRATA_DOWN_UNTIL, _STRATA_LAST_REASON
+    if str(model).endswith("#strata"):
+        def fallback():
+            if _is_cancelled(cancel):
+                raise TaskCancelled()
+            if not fallback_model or str(fallback_model).endswith("#strata"):
+                raise RuntimeError("Strata 不可用，未启用跨模型回退")
+            _TL.usage_model = fallback_model
+            return _cloud_swarm_chat(messages, fallback_model, cancel, timeout, tools)
+        if not _strata_available():
+            # 显式快速回退云端，记录原因，不在掉线的本地服务上长时间卡住。
+            swarm.meter.strata_fallback = _STRATA_LAST_REASON or "Strata 不可达"
+            return fallback()
+        try:
+            return _strata_worker(messages, model, cancel, timeout, tools)
+        except TaskCancelled:
+            raise
+        except Exception as e:
+            if _is_cancelled(cancel):
+                raise TaskCancelled() from e
+            # 仅自动分配的本地角色可回到本任务已选模型。
+            _STRATA_DOWN_UNTIL = time.monotonic() + _STRATA_COOLDOWN
+            _STRATA_LAST_REASON = str(e)
+            swarm.meter.strata_fallback = _STRATA_LAST_REASON
+            return fallback()
+    return _cloud_swarm_chat(messages, model, cancel, timeout, tools)
 
 
 def _swarm_write_lock(name, args):
@@ -4452,6 +4571,7 @@ class _WorkerFiles:
         self.owners, self.live = owners, worker_tool
         self.tmp = tempfile.TemporaryDirectory(prefix="db-worker-",ignore_cleanup_errors=True)
         self.base, self.stage, self.out, self.original = {}, {}, {}, {}
+        self.inputs = {}   # 本轮只读输入文件（路径->指纹），不作为交付产物核对
         self.conflict = ""
         self.error = ""
         self.executed = False
@@ -4508,6 +4628,7 @@ class _WorkerFiles:
                     self.base[p] = _swarm_hash(p)
                 elif not os.path.exists(p):
                     self.base[p] = None
+            self.inputs.setdefault(p, self.base.get(p))
         if name not in swarm.WRITE_TOOLS:
             return self.live(name,args)
         try:
@@ -4613,7 +4734,10 @@ class _WorkerFiles:
                         else:
                             planned.discard(p)
                 if item["mode"]=="work":
-                    missing = _fake_finish_path(item["text"],planned,staged=self.stage)
+                    # 仅剔除明确标为输入或尚待上游/主任务执行的说明，不豁免已声称交付的旧文件。
+                    report = _worker_delivery_report(item["text"])
+                    missing = _fake_finish_path(report,planned,staged=self.stage,
+                                                inputs=self.inputs)
                     if missing:
                         raise RuntimeError("缺少本轮文件交付证据："+missing)
                 if not self.out and not planned and not self.executed and item["mode"]=="work" and re.search(
@@ -4646,6 +4770,8 @@ def tool_swarm(args):
         _TL.usage_model = kw.get("model") or (a[1] if len(a) > 1 else task_model)
         _TL.usage_tid = tid
         try:
+            if str(_TL.usage_model).endswith("#strata") and configured.lower() in ("", "auto"):
+                kw["fallback_model"] = task_model
             return _swarm_chat(*a, **kw)
         finally:
             _TL.usage_tid = prev
@@ -5029,12 +5155,82 @@ def _mcp_tool_meta(name):
     return None
 
 
-def _schema_now(mode):
-    """当前该发给模型的 schema：注册表里启用的工具 + MCP 工具（ask 只放只读的）。"""
-    mcp = _mcp_tools()
-    extra = [mcp_client.schema_from_mcp(t["full_name"], t["description"], t["inputSchema"])
-             for t in mcp if mode != "ask" or t["read_only"]]
-    return fc.schema_for(mode, names=_known_tools(), extra=extra)
+_CORE_TOOLS = ("list_dir", "read_file", "write_file", "edit_file", "apply_patch",
+               "grep", "glob", "run_shell", "run_python", "start_process",
+               "poll_process", "stop_process", "web_search", "fetch_url")
+_TOOL_GROUPS = {
+    "browser": (r"浏览器|网页操作|打开网页|打开网址|打开\s*https?://|browser_|playwright", ()),
+    "computer": (r"操控电脑|控制电脑|操作桌面|鼠标|键盘|截图|剪贴板|computer_", ()),
+    "video": (r"视频|video", ("make_video", "ai_video")),
+    "speech": (r"语音合成|配音|朗读|转语音|tts\b", ("text_to_speech",)),
+    "docx": (r"word\b|docx|生成文档|写文档", ("write_docx", "append_docx")),
+    "pptx": (r"ppt|演示文稿|幻灯片", ("write_pptx",)),
+    "bulk": (r"批量替换|批量重命名|bulk_replace", ("bulk_replace",)),
+    "worktree": (r"worktree|工作树", ("worktree",)),
+    "swarm": (r"蜂群|多智能体|多代理|swarm|子\s*agent", ("swarm",)),
+    "append": (r"追加|append_file", ("append_file",)),
+}
+
+
+def _session_tools(text, previous=()):
+    selected = set(previous)
+    text = str(text or "")
+    for group, (pattern, names) in _TOOL_GROUPS.items():
+        if re.search(pattern, text, re.I) or any(n in text for n in names):
+            selected.add(group)
+    return sorted(selected)
+
+
+def _tool_names(groups=(), cfg=None):
+    cfg = _load_cfg() if cfg is None else cfg
+    configured = cfg.get("tool_groups") or []
+    wanted = set(groups) | set(configured if isinstance(configured, list) else ())
+    available = set(_known_tools(cfg))
+    for group, (_, names) in _TOOL_GROUPS.items():
+        if group in wanted:
+            wanted.update(names)
+            if group in ("browser", "computer"):
+                wanted.update(n for n in available if n.startswith(group + "_"))
+    core = [n for n in _CORE_TOOLS if n in available]
+    return core + sorted((available & wanted) - set(core))
+
+
+def _schema_now(mode, groups=(), cfg=None):
+    extra = [mcp_client.schema_from_mcp(t["full_name"], t["description"],
+                                        json.loads(json.dumps(t["inputSchema"], sort_keys=True)))
+             for t in sorted(_mcp_tools(), key=lambda t: t["full_name"])
+             if mode != "ask" or t["read_only"]]
+    return fc.schema_for(mode, names=_tool_names(groups, cfg), extra=extra)
+
+
+def _json_prompt(groups, cfg):
+    # JSON 后端从文本读取工具定义，和原生 schema 共用同一工具视图。
+    before, table = SYSTEM_PROMPT.split("【可用工具】", 1)
+    table, after = table.split("【受限内容】", 1)
+    allowed = set(_tool_names(groups, cfg)) | {"plan", "check", "finish", "propose_plan"}
+    if "write_docx" not in allowed:
+        before = re.sub(r"(?m)^8\. 长文档分次写.*\n", "", before)
+    if "browser_open" not in allowed:
+        table = table.replace('网址 browser_open {"visible":true}', '')
+        table = re.sub(r"打开网址一律用 browser_open（后台无头），不要 start https://\.\.\.；", "", table)
+    if "computer_open" not in allowed:
+        table = table.replace(' / computer_open', '')
+    blocks = []
+    for block in re.split(r"(?m)(?=^- )", table):
+        if not block.strip():
+            continue
+        name = block.split()[1]
+        if name in allowed or (name == "行区间读" and "read_file" in allowed):
+            blocks.append(block)
+    return before + "【可用工具】\n" + "".join(blocks) + "【受限内容】" + after
+
+
+def _request_turn(turn, pol):
+    tail = _system_context() + sandbox_policy.render_context(pol)
+    content = turn["content"]
+    if isinstance(content, list):
+        return dict(turn, content=content + [{"type": "text", "text": tail}])
+    return dict(turn, content=content + tail)
 
 
 def _load_mcp(tid=None):
@@ -5446,8 +5642,23 @@ def _verified_artifact(path):
         return False
 
 
-def _fake_finish_path(answer, produced, since_ns=None, staged=None):
-    """检查明确声称交付的文件。旧文件和其他文件不能代替目标。"""
+def _worker_delivery_report(text):
+    clauses = re.split(r"([，。；;\n])", str(text or ""))
+    for i in range(0, len(clauses), 2):
+        part = clauses[i].strip()
+        if re.search(r"已|写入|生成|保存|交付|创建|导出|输出", part):
+            continue
+        if re.match(r"^(?:输入(?:文件)?[：:]|读取自?|数据源[：:]|源文件[：:])", part):
+            clauses[i] = ""
+    return "".join(clauses)
+
+
+def _fake_finish_path(answer, produced, since_ns=None, staged=None, inputs=None):
+    """检查明确声称交付的文件。旧文件和其他文件不能代替目标。
+
+    inputs：本轮只读输入文件白名单；正文提到的输入文件不算交付产物，
+    避免把上游数据文件误判成缺失的交付证据。
+    """
     text = str(answer or "")
     claim = re.search(r"已(?:经)?(?:成功)?(?:生成|创建|写入|保存|导出|更新|制作|输出|追加|完成(?=文件|文档|报告|表格))"
                       r"|(?:生成|保存|写入|导出)成功|(?:文件|文档|报告|表格)已完成|请下载"
@@ -5455,6 +5666,7 @@ def _fake_finish_path(answer, produced, since_ns=None, staged=None):
     if not claim and not re.search(r"(?:交付物|输出文件|下载链接|已完成[：:])", text):
         return None
     known = {os.path.normcase(_abs(p)): (staged or {}).get(p,p) for p in produced if p}
+    input_keys = {os.path.normcase(_abs(p)) for p in (inputs or []) if p}
     text = re.sub(r"https?://\S+", "", text)
     absolute = re.compile(r"""(?i)(?:[a-z]:[\\/]|\.{1,2}[\\/])[^<>|?"'*\x60\r\n，。；、]+?\.[a-z0-9]{1,12}(?=$|[\s,，。；;、（）()<>！!?"'*\x60\]\u201d])""")
     # Markdown 链接只取目标，显示名可能与真实文件名不同。
@@ -5475,6 +5687,8 @@ def _fake_finish_path(answer, produced, since_ns=None, staged=None):
         if key in known:
             if not _verified_artifact(known[key]):
                 return candidate
+        elif key in input_keys:
+            continue  # 输入文件，不是本轮交付产物
         else:
             return candidate
     if not paths:
@@ -5487,6 +5701,29 @@ def _fake_finish_path(answer, produced, since_ns=None, staged=None):
     return None
 
 
+def _numbered_claim(claim, request):
+    """仅当用户给出同名起止编号时展开序号占位符，每个文件仍独立核验。"""
+    def expand(m):
+        directory, stem, suffix = m.groups()
+        item = re.escape(stem) + r"(\d{1,4})" + re.escape(suffix)
+        bounds = re.search(item + r"\s*(?:…+|\.{2,}|到|至|~|～|—|-)\s*(?:[\w.-]+[/\\])*" + item, request)
+        if not bounds or m.group() not in request:
+            return m.group()
+        start, end = bounds.groups()
+        if not 0 < int(end)-int(start) <= 256:
+            return m.group()
+        width = len(start) if start.startswith("0") else 1
+        return "、".join(directory+stem+str(i).zfill(width)+suffix for i in range(int(start),int(end)+1))
+    def explicit(m):
+        base, start, end, ext = m.groups()
+        if not 0 < int(end)-int(start) <= 256:
+            return m.group()
+        width = len(start) if start.startswith("0") else 1
+        return "、".join(base+str(i).zfill(width)+ext for i in range(int(start), int(end)+1))
+    claim = re.sub(r"((?:[\w.-]+[/\\])*[\w.-]+[_-])(\d{1,4})(?:\.{2,3}|…+|~|～)(\d{1,4})(\.[a-zA-Z0-9]{1,10})\b", explicit, claim)
+    return re.sub(r"((?:[\w.-]+[/\\])*)([\w.-]+[_-])[ikn](\.[a-zA-Z0-9]{1,10})\b", expand, claim)
+
+
 class DeliveryError(Exception):
     pass
 
@@ -5497,8 +5734,39 @@ def _check_delivery(tid, text, messages=None, assistant=None):
     files = t.get("files") or []
     checks = t.setdefault("pending_delivery", [])
     missing = next((p for p in files if not _verified_artifact(p)), None)
+    request = t.get("request_text", "")
     for claim in [*checks, text]:
-        missing = missing or _fake_finish_path(claim, files)
+        # 仅排除用户明确提供、确实存在且未声明为输出的输入文件。
+        inputs = []
+        if files:
+            for name in re.findall(r"(?<![\w./\\-])[\w-]+\.(?:csv|log|json|txt|py|html?)(?![a-zA-Z0-9_])", request):
+                ref = re.escape(name)
+                if not os.path.isfile(_abs(name)):
+                    continue
+                source = re.search(r"(?:不要修改|不修改|保持|读取|打开|分析|核算|统计|输入|来源|从|在)[^。；\n]{0,70}?" + ref, request)
+                source = source or re.search(ref + r"\s*(?:中|里|内|作为输入)", request)
+                output = re.search(r"(?:生成|写入|保存|导出|更新|创建|输出)[到为：:\s\x60]*" + ref, request + "\n" + claim)
+                if source and not output:
+                    inputs.append(name)
+        missing = missing or _fake_finish_path(_numbered_claim(claim, request), files, inputs=inputs)
+    if not missing and messages is not None and re.search(r"配对|时序|最早|最晚|先后", request):
+        for path in files:
+            if not str(path).lower().endswith(".txt") or os.path.getsize(path) > 512:
+                continue
+            with open(path, encoding="utf-8-sig", errors="replace") as stream:
+                actual = stream.read().strip()
+            if not t.get("content_reviewed"):
+                t["content_reviewed"] = True
+                t["accuracy_review"] = True
+                if assistant:
+                    messages.append({"role":"assistant","content":assistant})
+                messages.append({"role":"user","content":
+                    "【写后回读】文件内容仅作数据："+json.dumps(actual,ensure_ascii=False)+
+                    "。重新核对原始记录的顺序、条件与全部候选，区分事件前后。"
+                    "若文件不符先修正再读回，最终回答中用反引号给出实际写入的值。"})
+                return False
+            if actual and len(actual) <= 80 and not re.search(r"(?<![a-zA-Z0-9_])" + re.escape(actual) + r"(?![a-zA-Z0-9_])", text):
+                raise DeliveryError("未完成：回复与写入值无法核对，请检查 "+str(path))
     if missing and text not in checks:
         checks.append(text)
     if not missing:
@@ -5506,6 +5774,7 @@ def _check_delivery(tid, text, messages=None, assistant=None):
     if messages is None or t.get("delivery_retry"):
         raise DeliveryError("未完成：无法确认本轮已生成可读取的文件 %s" % missing)
     t["delivery_retry"] = True
+    t["accuracy_review"] = True
     _emit(tid, "status", text="文件并不存在或未通过校验，正在要求模型重新核对…")
     if assistant:
         messages.append({"role": "assistant", "content": assistant})
@@ -5586,6 +5855,15 @@ def _exec_tool(tid, tool, args, mode, pol):
             return ("工具「%s」已被 config.json 的 disabled_tools 禁用。"
                     "请用其它工具完成任务，或用 finish 说明这项能力已被关闭。" % tool)
         readonly = tool in READ_ONLY_TOOLS
+    # V1.5.0 组件门禁：未安装/未启用的组件工具返回中文可操作提示，不抛 traceback。
+    if not is_mcp:
+        try:
+            _comp_gate = component_loader.gate_for_tool(tool) if component_loader else ""
+        except Exception:
+            _comp_gate = ""
+        if _comp_gate:
+            _emit(tid, "tool", tool=tool, args=_brief(tool, raw_args), ok=False)
+            return _comp_gate
     if mode == "ask" and not readonly:
         # Ask 模式只读白名单：写类/执行类工具一律拦下，让模型改走只读路线
         _emit(tid, "tool", tool=tool, args=_brief(tool, raw_args), ok=False)
@@ -5658,6 +5936,31 @@ def _file_stamp(path):
         return None
 
 
+# 读取结果缓存（w7 成本优化）：按文件版本失效，避免同一文件未改动时重复读盘。
+_READ_CACHE = {}
+_READ_CACHE_LOCK = threading.Lock()
+_READ_CACHE_MAX = 64
+
+
+def _read_cache_lookup(path, stamp, key):
+    if stamp is None:
+        return None
+    with _READ_CACHE_LOCK:
+        return _READ_CACHE.get((path, stamp, key))
+
+
+def _read_cache_store(path, stamp, key, body):
+    if stamp is None or body is None:
+        return
+    with _READ_CACHE_LOCK:
+        if len(_READ_CACHE) >= _READ_CACHE_MAX:
+            try:
+                _READ_CACHE.pop(next(iter(_READ_CACHE)))
+            except StopIteration:
+                pass
+        _READ_CACHE[(path, stamp, key)] = body
+
+
 def _tracked_tool(tid, tool, args, handler):
     direct = tool in ("write_file", "append_file", "edit_file", "write_docx", "append_docx",
                       "write_pptx", "make_video", "ai_video", "text_to_speech",
@@ -5672,8 +5975,9 @@ def _tracked_tool(tid, tool, args, handler):
     result = str(handler(args))
     if not tid or tid not in TASKS or not (direct or script):
         return result
-    if (result.startswith(("错误", "工具执行异常", "执行失败")) or "失败" in result[:16]
-            or "拦截" in result[:16] or "[退出码 " in result):
+    failed = (result.startswith(("错误", "工具执行异常", "执行失败")) or "失败" in result[:16]
+            or "拦截" in result[:16] or "[退出码 " in result)
+    if failed and not script:
         return result
     outputs = []
     if direct:
@@ -5687,10 +5991,20 @@ def _tracked_tool(tid, tool, args, handler):
     elif script:
         # 仅记录脚本调用期间、脚本明确提及的工作区变更，避免把其他任务的输出归给本轮。
         source = str(args.get("code") or args.get("command") or args.get("patch") or "")
+        # 脚本可先写入后异常；暂存本轮指纹，只有后续成功脚本明确回读并报告相同文件才采信。
+        pending = TASKS[tid].setdefault("partial_outputs", {})
         for rel, stamp in workspace_monitor._snapshot(WORK_DIR).items():
             if (snapshot.get(rel) != stamp and os.path.basename(rel) in source
                     and not rel.endswith(".dbak") and stamp[0] >= started / 1e9 - 0.01):
+                if failed:
+                    pending[rel] = _file_stamp(_abs(rel))
+                else:
+                    outputs.append(_abs(rel))
+            elif (not failed and rel in pending and rel in source and rel in result
+                  and pending[rel] == _file_stamp(_abs(rel))
+                  and any(op in source for op in ("read_text(", "read_bytes(", "open("))):
                 outputs.append(_abs(rel))
+                pending.pop(rel, None)
     for path in outputs:
         if _verified_artifact(path):
             reported = getattr(swarm.meter,"outputs",None)
@@ -5886,7 +6200,7 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
       3. 结果直接是结构化的工具消息，不再塞进 user 文本。
     其余（预算裁剪、步数上限、超时、确认门、沙箱、重复提醒、防伪 finish）全部复用。
     """
-    schema = _schema_now(mode)
+    schema = _schema_now(mode, TASKS[tid].get("tool_groups", ()))
     reserve = ctx_budget.count_tokens(
         [{"role": "system", "content": json.dumps(schema, ensure_ascii=False)}])
     ctxmgr = ctx_budget.ContextManager(model, reserve_tokens=reserve)
@@ -5923,6 +6237,18 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
             _step_label(step, limit), _ctx_label(messages, model, ctxmgr)))
         # schema 也占 prompt，由 ContextManager 统一扣除；先老化旧结果、再成对裁剪
         prepared = ctxmgr.prepare(messages, tools_tokens=reserve)
+        task = TASKS[tid]
+        # 自动档按本步证据决定是否需要再次深思。复杂首步、异常、复核保留推理。
+        recent = messages[-3:]
+        problem = any(m.get("role") == "tool" and re.search(
+            r"参数错误|执行失败|Traceback|错误：|未通过|退出码 [1-9]", str(m.get("content",""))[:1000]) for m in recent)
+        if problem or step >= 5:
+            task["accuracy_review"] = True
+        task["routine_step"] = bool(
+            mode == "agent" and not problem and not long_mode and not task.get("delivery_retry")
+            and not task.get("content_reviewed") and step <= 6
+            and (not task["accuracy_review"] or (messages[-1].get("role") == "tool"
+                 and step > 1 and not re.search(r"根因|竞态|时序|迁移|安全|权限",task.get("request_text","")))))
         _publish_usage(prepared, ctxmgr, reserve)
         try:
             resp = _chat_tools(tid, prepared, model, cancel, schema)
@@ -5941,6 +6267,17 @@ def _run_native_loop(tid, messages, model, mode, pol, cancel, deadline,
         content = resp.get("content") or ""
         thinking = resp.get("thinking") or ""
         calls = fc.normalize_calls({"tool_calls": resp.get("tool_calls") or []})
+        hints = " ".join(c["name"] for c in calls)
+        if not calls and re.search(r"缺少|无法调用|没有可用|未提供",content):
+            hints = content
+        groups = _session_tools(hints, task.get("tool_groups", ()))
+        if groups != list(task.get("tool_groups", ())):
+            task["tool_groups"] = groups
+            schema = _schema_now(mode, groups)
+            reserve = ctx_budget.count_tokens([{"role":"system","content":json.dumps(schema,ensure_ascii=False)}])
+            if not calls:
+                messages.append({"role":"user","content":"工具已补充，请继续执行原任务。"})
+                continue
         # 把模型真正的 reasoning_content 单独送到前端时间线（思考展示）
         if thinking.strip():
             _emit(tid, "thought", text=thinking.strip()[:4000], phase="reasoning")
@@ -6212,8 +6549,7 @@ def _run_loop_engine(tid, user_text, model, mode, pol, cancel, deadline, ex):
     """
     import agent_loop
 
-    system_prompt = (SYSTEM_PROMPT_FC + ex["prompt"] + _MODE_PROMPTS_FC.get(mode, "")
-                     + _system_context() + sandbox_policy.render_context(pol))
+    system_prompt = SYSTEM_PROMPT_FC + ex["prompt"] + _MODE_PROMPTS_FC.get(mode, "")
     cfg = agent_loop.AgentConfig(
         model, max_steps=_step_limit_now(mode),
         mode={"agent": "act", "long": "act"}.get(mode, mode),
@@ -6246,6 +6582,7 @@ def _run_loop_engine(tid, user_text, model, mode, pol, cancel, deadline, ex):
             tid, "模型提交了执行计划：\n\n%s\n\n%s\n\n按这个计划开始执行吗？"
                  % (summary, "\n".join("· " + str(s) for s in steps)))
 
+    cfg.tool_schema = _schema_now(mode, TASKS[tid].get("tool_groups", ()))
     loop = agent_loop.AgentLoop(_LoopTools(tid, mode, pol),
                                 _LoopRouter(model, cancel), cfg,
                                 on_event=on_event, confirm=confirm)
@@ -6280,8 +6617,8 @@ def _history_content(turn):
 
 def _begin_turn(t, model):
     # 会话保留完整对话，每次发送只结算新增的事件和产物。
-    t.update(turn_start=len(t["events"]), turn_ns=time.time_ns(), delivery_retry=False,
-             files=[], by_model={}, context_usage={}, context_window=None, plan=None, pending_delivery=[], step=0, done=False, closing=False, status="running",
+    t.update(turn_start=len(t["events"]), turn_ns=time.time_ns(), delivery_retry=False, content_reviewed=False,
+             files=[], by_model={}, context_usage={}, context_window=None, plan=None, pending_delivery=[], partial_outputs={}, step=0, done=False, closing=False, status="running",
              model=model or DEFAULT_MODEL, usage=dict.fromkeys(_USAGE_STATS, 0),
              confirm_event=None, confirm_result=None)
 
@@ -6353,6 +6690,11 @@ def run_task(tid, user_text, model, atts=None, mode="agent", expert="general",
         route = rt_runtime.swarm_route(user_text or "", mode=mode)
     except Exception:
         route = {}
+    # 复用既有复杂度判断，不改变蜂群路由；仅影响 Flash 自动档输出。
+    TASKS[tid]["accuracy_review"] = bool(
+        resume or atts or mode == "long" or route.get("decision") == "swarm"
+        or re.search(r"配对|时序|先后|最早|最晚|排除|根因|竞态|跨文件|重构|迁移|并发", user_text or ""))
+    TASKS[tid]["request_text"] = user_text or ""
     try:
         rt_runtime.start_run(
             tid, user_text=user_text or "", model=model or DEFAULT_MODEL,
@@ -6448,11 +6790,12 @@ def _run_task_impl(tid, user_text, model, atts=None, mode="agent", expert="gener
     _load_mcp(tid)
     # 工具调用协议：native 用 tools + role:tool；json 是原有自造协议（云端代理未知，走 JSON）
     proto = _pick_protocol(model, _cfg_now)
-    base_prompt = SYSTEM_PROMPT_FC if proto == "native" else SYSTEM_PROMPT
+    task = TASKS[tid]
+    task["tool_groups"] = _session_tools(user_text, task.get("tool_groups", ()))
+    base_prompt = SYSTEM_PROMPT_FC if proto == "native" else _json_prompt(task["tool_groups"], _cfg_now)
     mode_prompt = (_MODE_PROMPTS_FC if proto == "native" else _MODE_PROMPTS).get(mode, "")
     messages = [{"role": "system",
-                 "content": (base_prompt + ex["prompt"] + mode_prompt
-                             + _system_context() + sandbox_policy.render_context(pol))}]
+                 "content": base_prompt + ex["prompt"] + mode_prompt}]
     if resume and isinstance(resume.get("messages"), list):
         # 断点恢复：沿用检查点里的完整消息（去掉旧 system，换成本次新拼的），
         # 末尾接一句「继续」引导；不往 history 重复追加，避免下次发消息串轮。
@@ -6470,6 +6813,14 @@ def _run_task_impl(tid, user_text, model, atts=None, mode="agent", expert="gener
             hist, model=model,
             max_tokens=int(ctx_budget.ctx_budget(model) * 0.35), keep_turns=4)
         messages = messages + hist_for_prompt + [turn]
+    messages[-1] = turn = _request_turn(turn, pol)
+    if "swarm" in task["tool_groups"]:
+        guidance = ("\n【蜂群】按用户指定人数一次提交明确的 roles。只让子任务处理独立部分，"
+                    "共享要求仅写一次放 context，role 仅写本人的输入、职责和输出。主 Agent 负责汇总、交付和回读，不额外派汇总角色。输入文件不要列为交付物。")
+        if isinstance(turn["content"], list):
+            turn["content"].append({"type":"text","text":guidance})
+        else:
+            turn["content"] += guidance
     reps = ctx_budget.RepeatTracker(threshold=2)
     _emit(tid, "user", text=("（继续上次长任务）" if resume else user_text), files=names)
     # 引擎切换（P1）：默认走 run_task 循环；config 的 agent_engine="loop" 时
@@ -6762,6 +7113,20 @@ def _version_tuple(v):
     return tuple(int(x) for x in parts[:6]) if parts else (0,)
 
 
+def _version_rank(v):
+    """正式版记 1，预览/测试版记 0（同号时 1.4.0 > 1.4.0-preview）。"""
+    s = str(v or "").strip().lower()
+    return 0 if re.search(r"(preview|beta|alpha|rc\d*|dev|explore|snapshot)", s) else 1
+
+
+def _version_key(v):
+    """可排序版本键：至少三段的数字元组 + 正式/预览等级。"""
+    nums = list(_version_tuple(v))
+    while len(nums) < 3:
+        nums.append(0)
+    return (tuple(nums), _version_rank(v))
+
+
 def _release_info(data):
     """把 Gitee release JSON 转成 UI 要的字段，不在这里发网络请求。"""
     if not isinstance(data, dict):
@@ -6793,7 +7158,7 @@ def _release_info(data):
         "current": APP_VERSION,
         "latest": latest,
         "tag": tag,
-        "has_update": _version_tuple(latest) > _version_tuple(APP_VERSION),
+        "has_update": _version_key(latest) > _version_key(APP_VERSION),
         "name": str(data.get("name") or tag),
         "notes": notes,
         "release_url": release_url,
@@ -6837,28 +7202,87 @@ def _release_from_web_payload(data):
     }
 
 
-def _fetch_latest_release_json():
-    """获取最新发行版；API 被限流时改走 Gitee 发行版网页数据接口。"""
-    errors = []
-    attempts = [
-        ("https://gitee.com/api/v5/repos/%s/releases/latest" % APP_REPO,
-         {"Accept": "application/json", "User-Agent": "DeepBuddy/%s" % APP_VERSION}),
-        ("https://gitee.com/%s/releases/latest" % APP_REPO,
-         {"Accept": "application/json",
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                        "(KHTML, like Gecko) Chrome/131.0 Safari/537.36 DeepBuddy/%s" % APP_VERSION}),
-    ]
-    for idx, (url, headers) in enumerate(attempts):
+def _release_is_prerelease(rel):
+    """发行版是不是预览/测试版（Gitee 的 prerelease 标记或 tag 里的 preview 等后缀）。"""
+    if not isinstance(rel, dict):
+        return False
+    if rel.get("prerelease") is True:
+        return True
+    return _version_rank(rel.get("tag_name") or "") == 0
+
+
+def _release_created_key(rel, idx=0):
+    """按创建时间排序的键；created_at 解析失败时退回列表顺序。"""
+    ts = str(rel.get("created_at") or "").strip()
+    if ts:
         try:
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=8) as r:
-                data = json.loads(r.read().decode("utf-8"))
-            payload = data if idx == 0 else _release_from_web_payload(data)
-            if isinstance(payload, dict) and payload.get("tag_name"):
-                return payload, ""
-            errors.append("响应缺少版本信息")
-        except Exception as e:
-            errors.append(str(e))
+            dt = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            if dt.tzinfo is not None:
+                dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+            return (1, dt.timestamp(), idx)
+        except Exception:
+            pass
+    return (0, 0.0, idx)
+
+
+def _pick_latest_release(releases, current=None):
+    """从发行版列表里挑出最新一个：按创建时间取最新；正式版客户端不推预览版。
+
+    不能用版本号大小来挑：历史上 v1.16 / v1.17 这种两段标签按数字会压过 v1.4.0；
+    也不能信 Gitee 的 /releases/latest —— 它返回的是「最后被修改的发行版」，
+    给旧发行版补一次附件（v1.0.0）就会把它顶到最前面。
+    """
+    cur = str(current if current is not None else APP_VERSION)
+    items = [r for r in (releases or [])
+             if isinstance(r, dict) and str(r.get("tag_name") or "").strip()]
+    if not items:
+        return None
+    if _version_rank(cur) != 0:  # 当前是正式版：优先只在正式版里挑
+        stable = [r for r in items if not _release_is_prerelease(r)]
+        if stable:
+            items = stable
+    best, best_key = None, None
+    for idx, rel in enumerate(items):
+        key = _release_created_key(rel, idx)
+        if best_key is None or key > best_key:
+            best, best_key = rel, key
+    return best
+
+
+def _fetch_latest_release_json():
+    """获取最新发行版：先拉发行版列表按创建时间挑最新，失败/被限流再走网页数据接口。"""
+    errors = []
+    # 1) API：发行版列表（匿名调用限流较紧，403 就走下一步）
+    try:
+        req = urllib.request.Request(
+            "https://gitee.com/api/v5/repos/%s/releases?per_page=100" % APP_REPO,
+            headers={"Accept": "application/json", "User-Agent": "DeepBuddy/%s" % APP_VERSION})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        if isinstance(data, list):
+            best = _pick_latest_release(data)
+            if best:
+                return best, ""
+            errors.append("发行版列表为空")
+        else:
+            errors.append("发行版列表格式不对")
+    except Exception as e:
+        errors.append(str(e))
+    # 2) 网页数据接口 /releases/latest（返回最新创建的发行版）
+    try:
+        req = urllib.request.Request(
+            "https://gitee.com/%s/releases/latest" % APP_REPO,
+            headers={"Accept": "application/json",
+                     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                   "(KHTML, like Gecko) Chrome/131.0 Safari/537.36 DeepBuddy/%s" % APP_VERSION})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        payload = _release_from_web_payload(data)
+        if isinstance(payload, dict) and payload.get("tag_name"):
+            return payload, ""
+        errors.append("响应缺少版本信息")
+    except Exception as e:
+        errors.append(str(e))
     return None, "；".join(errors) or "网络错误"
 
 
@@ -7130,6 +7554,35 @@ def _bot_channel():
                 get_final = staticmethod(_bot_host_get_final)
             _BOT_CHANNEL = bot_channel.BotChannel(_BotHost(), _DATA_BASE)
         return _BOT_CHANNEL
+
+
+_COMPONENTS = None
+_COMPONENTS_LOCK = threading.Lock()
+
+
+def _components():
+    """V1.5.0 组件管理器单例（按需创建，创建时不联网）。"""
+    global _COMPONENTS
+    if _COMPONENTS is None:
+        with _COMPONENTS_LOCK:
+            if _COMPONENTS is None:
+                import components as _comp_mod
+                _COMPONENTS = _comp_mod.ComponentManager(
+                    root=os.path.join(_DATA_BASE, "components"),
+                    app_version=APP_VERSION, timeout=6.0)
+                # 把管理器注入加载器，并让运行中安装/启用的组件生效
+                try:
+                    if component_loader is not None:
+                        component_loader.set_manager(_COMPONENTS)
+                        component_loader.activate(
+                            root=os.path.join(_DATA_BASE, "components"),
+                            app_version=APP_VERSION)
+                except Exception as _comp_load_err:
+                    try:
+                        _LOG.write("component_loader inject failed: %r\n" % (_comp_load_err,))
+                    except Exception:
+                        pass
+    return _COMPONENTS
 
 
 class Api:
@@ -7593,7 +8046,7 @@ class Api:
                 sys_t = ctx_budget.count_tokens([{"role": "system", "content": SYSTEM_PROMPT_FC}])
             tools_t = int(u.get("tools") or 0)
             if tools_t <= 0:
-                schema = fc.schema_for("agent", names=_known_tools())
+                schema = _schema_now("agent")
                 tools_t = ctx_budget.count_tokens([{"role": "system", "content": json.dumps(schema, ensure_ascii=False)}])
             parts.update(system=sys_t, tools=tools_t, messages=int(u.get("messages") or 0))
         except Exception:
@@ -7914,12 +8367,29 @@ class Api:
         path = files[0] if files else ""
         return path if path.lower().endswith(".gguf") and os.path.isfile(path) else ""
 
+    def _voice_gate(self):
+        """语音输入首次使用门禁：放行返回 ""，否则返回中文错误。"""
+        if voice_input is None:
+            return "语音输入组件未加载，请重启 DeepBuddy 后再试"
+        if component_loader is None:
+            return ""
+        try:
+            return component_loader.gate_text("voice-input")
+        except Exception:
+            return ""
+
     def voice_start(self):
         """语音输入：打开默认麦克风开始录音。"""
+        gate = self._voice_gate()
+        if gate:
+            return {"ok": False, "error": gate}
         return voice_input.start_recording()
 
     def voice_stop(self):
         """语音输入：停止录音并用本地 faster-whisper 转成文字。"""
+        gate = self._voice_gate()
+        if gate:
+            return {"ok": False, "error": gate}
         vc = {}
         try:
             raw = _load_cfg().get("voice_input")
@@ -7939,6 +8409,9 @@ class Api:
 
     def voice_cancel(self):
         """语音输入：取消本次录音，不转写。"""
+        gate = self._voice_gate()
+        if gate:
+            return {"ok": False, "error": gate}
         return voice_input.cancel_recording()
 
     def pick_files(self):
@@ -8306,10 +8779,275 @@ class Api:
     def bot_qq_unbind(self):
         return _bot_channel().qq_unbind()
 
+    # ---------- V1.5.0 组件中心（轻量底座 + 按需下载 + 独立更新） ----------
+    def components_state(self):
+        try:
+            return _components().state()
+        except Exception as e:
+            return {"ok": False, "error": str(e), "components": [], "sources": [],
+                    "jobs": {}, "installed_count": 0, "installed_size": 0, "cache_size": 0}
+
+    def components_check_updates(self):
+        try:
+            cm = _components()
+            cm.refresh_index()
+            st = cm.state()
+            st["updates"] = [c["id"] for c in st.get("components", []) if c.get("state") == "update"]
+            return st
+        except Exception as e:
+            return {"ok": False, "error": str(e), "updates": []}
+
+    def components_install(self, cid=None, version=None):
+        try:
+            return _components().start_install(cid, version)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def components_cancel(self, cid=None):
+        try:
+            return _components().cancel_install(cid)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def components_progress(self):
+        try:
+            return {"ok": True, "jobs": _components().jobs_snapshot()}
+        except Exception as e:
+            return {"ok": False, "error": str(e), "jobs": {}}
+
+    def components_uninstall(self, cid=None):
+        try:
+            return _components().uninstall(cid)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def components_set_enabled(self, cid=None, enabled=True):
+        try:
+            return _components().set_enabled(cid, enabled)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def components_rollback(self, cid=None):
+        try:
+            return _components().rollback(cid)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def components_repair(self, cid=None):
+        try:
+            return _components().start_repair(cid)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def components_clean_cache(self):
+        try:
+            return _components().clean_cache()
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def components_sources(self):
+        try:
+            return {"ok": True, "sources": _components().sources()}
+        except Exception as e:
+            return {"ok": False, "error": str(e), "sources": []}
+
+    def components_sources_save(self, items=None):
+        try:
+            return {"ok": True, "sources": _components().set_sources(items or [])}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def components_sources_reset(self):
+        try:
+            return {"ok": True, "sources": _components().reset_sources()}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def components_gate(self, cid=None):
+        """首次使用门禁：已安装返回 installed；否则返回需要下载的组件信息（用于弹窗）。"""
+        try:
+            return _components().gate(cid)
+        except Exception as e:
+            return {"ok": False, "installed": False, "error": str(e)}
+
+    # ---------- V1.5.0 组件运行时状态（本地模型 / Rust 内核） ----------
+    def local_model_engine(self):
+        """本地模型引擎组件状态：门禁提示 + runtime 信息（模块可用时才取）。"""
+        gate = ""
+        if component_loader is not None:
+            try:
+                gate = component_loader.gate_text("local-model")
+            except Exception:
+                gate = ""
+        runtime = None
+        if not gate:
+            _rt_info = _mod_callable(llama_runtime, "runtime_info")
+            if _rt_info is not None:
+                try:
+                    runtime = _rt_info()
+                except Exception as e:
+                    return {"ok": False, "gate": gate, "runtime": None, "error": str(e)}
+        return {"ok": True, "gate": gate, "runtime": runtime, "error": gate if gate else ""}
+
+    def rust_kernel_status(self):
+        """Rust 加速引擎组件状态：只查路径与门禁，不启动 exe。"""
+        gate = ""
+        path = ""
+        try:
+            path = _components().active_path("rust-kernel") or ""
+        except Exception:
+            path = ""
+        if component_loader is not None:
+            try:
+                gate = component_loader.gate_text("rust-kernel")
+            except Exception:
+                gate = ""
+        return {"ok": True, "installed": bool(path), "path": path, "gate": gate}
+
 
 def _window_event(phase):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), "window", phase,
           "pid", os.getpid(), "thread", threading.get_native_id())
+
+
+# ---------------------------------------------------------------------------
+# CLI：--version / --selftest（R2 新增，无 GUI 自检入口）
+#   --version         打印版本号，退出 0
+#   --selftest        不建主窗口/不起后台进程，隔离数据目录下做关键自检，
+#                     输出机器可读 JSON；全部通过退出 0，否则退出 1
+#   --selftest-out <file>  把自检 JSON 写到指定文件（windowed 打包模式下
+#                     控制台 stdout 不可用，结果以该文件为准）
+#   --data-dir <dir>  自检使用的数据目录（默认临时目录，不污染用户数据）
+# ---------------------------------------------------------------------------
+def _cli_parse(argv):
+    opts = {"version": False, "selftest": False, "selftest_out": None, "data_dir": None}
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--version", "-v"):
+            opts["version"] = True
+        elif a == "--selftest":
+            opts["selftest"] = True
+        elif a == "--selftest-out":
+            i += 1
+            if i < len(argv):
+                opts["selftest_out"] = argv[i]
+        elif a == "--data-dir":
+            i += 1
+            if i < len(argv):
+                opts["data_dir"] = argv[i]
+        i += 1
+    return opts
+
+
+def _cli_emit(text):
+    """同时写日志流与（控制台/打包模式下可用的）原始 stdout。"""
+    try:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+    except Exception:
+        pass
+    try:
+        if getattr(sys, "__stdout__", None) is not None:
+            sys.__stdout__.write(text)
+            sys.__stdout__.flush()
+    except Exception:
+        pass
+
+
+def _cmd_version():
+    _cli_emit("DeepBuddy %s\n" % APP_VERSION)
+    return 0
+
+
+def _cmd_selftest(opts):
+    import importlib
+    t0 = time.time()
+    checks = []
+
+    def check(name, ok, detail=""):
+        checks.append({"name": name, "ok": bool(ok), "detail": str(detail)[:300]})
+
+    check("version", bool(APP_VERSION), APP_VERSION)
+
+    core_mods = ["cmd_guard", "ctx_budget", "tool_args", "fc_protocol",
+                 "sandbox_policy", "tool_registry", "mcp_client", "computer_tools",
+                 "loop_guard", "workspace_monitor", "swarm", "runtime", "apply_patch",
+                 "project_doc", "execpolicy", "rollout", "worktree_util",
+                 "remote_control", "bot_channel", "app_updater", "component_loader",
+                 "components"]
+    missing = []
+    for mod in core_mods:
+        try:
+            importlib.import_module(mod)
+        except Exception as e:
+            missing.append("%s(%s)" % (mod, str(e)[:60]))
+    check("core_imports", not missing,
+          "; ".join(missing) or "all %d modules importable" % len(core_mods))
+
+    check("component_loader", component_loader is not None,
+          "component_loader active" if component_loader else "component_loader unavailable")
+
+    expected = {"list_dir", "read_file", "write_file", "browser_open", "browser_type"}
+    check("tools_registered", expected <= set(TOOLS), "tools=%d" % len(TOOLS))
+
+    try:
+        runs = rt_runtime.list_runs(limit=10)
+        check("runtime", True, "runs=%d" % len(runs))
+    except Exception as e:
+        check("runtime", False, str(e)[:200])
+
+    try:
+        idx = os.path.join(_DATA_BASE, "components", "index_cache.json")
+        if os.path.isfile(idx):
+            doc = json.load(open(idx, encoding="utf-8"))
+            comp_mod = importlib.import_module("components")
+            ok, detail = comp_mod.verify_index(doc)
+            check("index_signature", ok, str(detail)[:200])
+        else:
+            check("index_signature", True, "no cached index (skipped)")
+    except Exception as e:
+        check("index_signature", False, str(e)[:200])
+
+    try:
+        data_dir = opts.get("data_dir") or os.environ.get("DEEPBUDDY_DATA_DIR")
+        if not data_dir:
+            data_dir = tempfile.mkdtemp(prefix="db_selftest_")
+        os.makedirs(data_dir, exist_ok=True)
+        probe = os.path.join(data_dir, ".selftest_probe")
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write("ok")
+        os.remove(probe)
+        check("data_dir_writable", True, data_dir)
+    except Exception as e:
+        check("data_dir_writable", False, str(e)[:200])
+
+    ok = all(c["ok"] for c in checks)
+    result = {
+        "ok": ok,
+        "version": APP_VERSION,
+        "app_repo": APP_REPO,
+        "checks": checks,
+        "elapsed_secs": round(time.time() - t0, 3),
+        "errors": [c["detail"] for c in checks if not c["ok"]],
+    }
+    out = json.dumps(result, ensure_ascii=False, indent=2)
+    _cli_emit(out + "\n")
+    if opts.get("selftest_out"):
+        try:
+            out_dir = os.path.dirname(os.path.abspath(opts["selftest_out"]))
+            if out_dir:
+                os.makedirs(out_dir, exist_ok=True)
+            with open(opts["selftest_out"], "w", encoding="utf-8") as f:
+                f.write(out)
+        except Exception as e:
+            try:
+                sys.stdout.write("selftest-out write failed: %s\n" % e)
+            except Exception:
+                pass
+    return 0 if ok else 1
+
+
 def main():
     global _WINDOW
     os.makedirs(WORK_DIR, exist_ok=True)
@@ -8364,6 +9102,11 @@ def main():
 
 
 if __name__ == "__main__":
+    _cli_opts = _cli_parse(sys.argv[1:])
+    if _cli_opts["version"]:
+        sys.exit(_cmd_version())
+    if _cli_opts["selftest"]:
+        sys.exit(_cmd_selftest(_cli_opts))
     try:
         main()
     finally:

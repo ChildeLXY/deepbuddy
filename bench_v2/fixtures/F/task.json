@@ -1,0 +1,6 @@
+{
+  "case": "F",
+  "type": "复杂日志时序分析",
+  "prompt": "server.log 是一份多线程、跨时区、时间戳乱序且含干扰行的服务日志。请找出触发 FATAL 的根因事件（故障链最早一环）：在 answer.txt 中写出它的 UTC 归一化时间戳、线程名、原始日志行，并按真实时间顺序列出故障链上的关键事件（W81 → E40 → E42 → FATAL）。跨时区时间先归一化，不要被文件顺序和干扰行带偏。",
+  "scoring": "answer.txt 必须包含根因时间戳 2026-12-16 10:02:11、线程 order-pay、子串 payment gateway retry budget exhausted；故障链代码 W81、E40、E42、FATAL 在答案文本中按真实时间先后出现。干扰码 W99 不得被当作根因。"
+}

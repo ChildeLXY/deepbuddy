@@ -1,78 +1,117 @@
 # -*- mode: python ; coding: utf-8 -*-
+# =============================================================================
+# DeepBuddy V1.5.0 轻量底座打包配置（spec-slim）
+#
+# 架构：轻量底座（本 EXE，目标 ≤ 80 MB）+ 6 个官方可选组件，组件由 components.py
+# 按需下载到 `<数据目录>/components/packages/<id>/<ver>/`：
+#   voice-input        离线语音输入（麦克风录音 + faster-whisper 转写）
+#   browser-automation Playwright 浏览器自动化（持久登录态）
+#   media-tools        图像/视频/配音（ffmpeg、edge-tts、mss、lxml、pptx）
+#   office-docs        Word/PPT/Excel 文档（python-docx、python-pptx、xlsxwriter）
+#   local-model        本地 GGUF 模型引擎（llama-server 运行时，随组件 runtime/ 携带）
+#   rust-kernel       原生内核（deepbuddy_kernel.exe，随组件资产携带）
+#
+# 本文件只保留底座直接依赖；组件专属第三方库不再 collect_all / collect_data_files /
+# hiddenimports，并且在 excludes 中显式排除，避免 PyInstaller 通过传递依赖把它们拉回底座。
+# 组件未安装时，底座内置兜底（纯标准库手写 .docx、pyautogui 截屏、WebView UI 等）仍可运行。
+# =============================================================================
+
 import os
-import importlib.util
-from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_submodules
 
 HERE = os.path.abspath(SPECPATH)
-ASSETS = os.path.join(HERE, "_build_assets")
 
+# ---- 底座资源：UI / 远程控制页 / 桌宠 / 背景图 / 图标 ----
+# （组件包内自带的 avatar_*/bg_*/icon 副本不进底座；这里只打包底座运行所需的一份）
+datas = [
+    ('ui.html', '.'),
+    ('remote.html', '.'),
+    ('avatar_body.png', '.'), ('avatar_head.png', '.'),
+    ('avatar_face.png', '.'), ('avatar_wm.png', '.'),
+    ('bg_aurora.jpg', '.'), ('bg_dawn.jpg', '.'),
+    ('bg_sakura.jpg', '.'), ('bg_star.jpg', '.'),
+]
 
-def pkg_dir(name):
-    spec = importlib.util.find_spec(name)
-    return os.path.dirname(spec.origin)
+# ---- 底座保留的内置模块（源码同目录；Analysis 自动跟踪，这里显式列出防止误裁剪）----
+# 对照：runtime / swarm / bot_channel / remote_control / app_updater / components /
+# computer_tools / mcp_client / loop_guard / workspace_monitor / apply_patch /
+# project_doc / execpolicy / rollout / worktree_util / tool_registry / tool_args /
+# fc_protocol / ctx_budget / sandbox_policy / cmd_guard / agent_loop / model_providers
+BASE_MODULES = [
+    'computer_tools', 'runtime', 'remote_control', 'bot_channel', 'app_updater',
+    'components', 'component_tool', 'swarm', 'mcp_client', 'loop_guard',
+    'workspace_monitor', 'apply_patch', 'project_doc', 'execpolicy', 'rollout',
+    'worktree_util', 'tool_registry', 'tool_args', 'fc_protocol', 'ctx_budget',
+    'sandbox_policy', 'cmd_guard', 'agent_loop', 'model_providers',
+]
 
+hiddenimports = [
+    # GUI 外壳：WebView2（Win10/11 自带运行时）+ pythonnet/CLR
+    'webview.platforms.winforms', 'clr_loader', 'pythonnet',
+    # 底座直接使用的第三方库
+    'certifi',
+    # 图像处理：computer_tools 截屏兜底、附件图片缩放；pyautogui 亦硬依赖 Pillow
+    'PIL', 'PIL.ImageDraw',
+    # 桌面键鼠 / 窗口 / 剪贴板（computer_tools 底座功能）
+    'pyautogui', 'pygetwindow', 'pyperclip',
+    # 二维码：remote_control 扫码页 + bot_channel 微信/QQ 绑定
+    'qrcode', 'qrcode.image.pil', 'qrcode.image.base', 'qrcode.main',
+    'qrcode.util', 'qrcode.constants',
+    # HTTP / 协议栈：bot_channel 远程通道（httpx）、QQ/微信 SDK（aiohttp 栈）、MCP 客户端（pydantic）
+    'httpx', 'httpcore', 'h11', 'anyio', 'sniffio',
+    'aiohttp', 'multidict', 'yarl', 'frozenlist', 'aiosignal', 'propcache', 'attrs',
+    'pydantic', 'pydantic_core',
+    # 组件包签名校验（components.py / component_tool.py）
+    'cryptography',
+] + BASE_MODULES \
++ collect_submodules('wechat_openclaw') \
++ collect_submodules('qqbot_agent_sdk')
 
-# ---- 数据文件 ----
-datas = [('ui.html', '.'), ('remote.html', '.'), ('avatar_body.png', '.'), ('avatar_head.png', '.'),
-         ('avatar_face.png', '.'), ('avatar_wm.png', '.'),
-         ('bg_aurora.jpg', '.'), ('bg_dawn.jpg', '.'), ('bg_sakura.jpg', '.'), ('bg_star.jpg', '.')]
-# python-pptx 自带默认模板
-datas += collect_data_files('pptx')
+# ---- 已移出底座的组件专属依赖（只在对应组件包内携带）----
+# 说明：以下包不在底座 hiddenimports / datas / binaries 中出现；excludes 阻止
+# PyInstaller 经传递依赖回拉。组件安装后由组件入口自己的 sys.path/vendor 加载。
+excludes = [
+    # ── voice-input（离线语音输入）──────────────────────────────────────
+    # faster-whisper 本体、其推理后端 ctranslate2、分词器 tokenizers；
+    # sounddevice 录音、av 音视频解码（含 av.libs 解码库）、huggingface_hub 模型下载；
+    # numpy 仅 voice_input 使用；onnxruntime 仅供 faster-whisper 的 VAD，固定 vad_filter=False。
+    'faster_whisper', 'ctranslate2', 'tokenizers', 'sounddevice',
+    'av', 'av.libs', 'huggingface_hub', 'hf_xet', 'numpy', 'onnxruntime',
 
-# ---- 语音输入：faster-whisper / ctranslate2 / tokenizers ----
-# sounddevice 的 PortAudio DLL 由 PyInstaller 自带 hook-sounddevice 收集；
-# av 的解码库由 hook-av 收集；onnxruntime 仅在 VAD 时使用，本模块 vad_filter=False，不打包。
-_voice_datas, _voice_bins, _voice_hidden = [], [], []
-for _pkg in ('faster_whisper', 'ctranslate2', 'tokenizers'):
-    _d, _b, _h = collect_all(_pkg)
-    _voice_datas += _d
-    _voice_bins += _b
-    _voice_hidden += _h
-datas += _voice_datas
+    # ── browser-automation（Playwright 浏览器自动化）────────────────────
+    # 旧 spec 打包的 node.exe 与 driver/package 运行时随组件携带，不再进底座。
+    'playwright',
 
-# playwright 只带 Windows 驱动：node.exe 与 package 运行时
-# 有 _build_assets/node.exe（UPX 压缩版，95.5MB -> 24.9MB）时用它，否则回退到整包收集
-_node = os.path.join(ASSETS, 'node.exe')
-if os.path.exists(_node):
-    datas += [(_node, 'playwright/driver')]
-    datas += [(os.path.join(pkg_dir('playwright'), 'driver', 'package'),
-               'playwright/driver/package')]
-else:
-    print('WARN: 未找到 _build_assets/node.exe，回退为完整打包 playwright 驱动')
-    datas += collect_data_files('playwright')
+    # ── media-tools（图像/视频/配音）───────────────────────────────────
+    # imageio_ffmpeg（ffmpeg 本体）、edge_tts（TTS）、mss（多屏截屏）、
+    # lxml（Office 包 XML）、pptx（PPT 生成）。
+    # 注：aiohttp 及其传递依赖保留在底座（bot_channel QQ/微信 SDK 运行时使用），
+    # 不随 edge-tts 移出；media-tools 组件 vendor 内自带一份 aiohttp 供其 TTS 使用。
+    'imageio_ffmpeg', 'edge_tts', 'mss', 'lxml', 'pptx',
 
-# imageio-ffmpeg 只带 ffmpeg 本体；有 UPX 版（100.5MB -> 26.7MB）时用它
-_ff = os.path.join(ASSETS, 'ffmpeg-win-x86_64-v9.0.2.exe')
-if os.path.exists(_ff):
-    datas += [(_ff, 'imageio_ffmpeg/binaries')]
-else:
-    print('WARN: 未找到 _build_assets/ffmpeg，回退为完整打包 imageio_ffmpeg')
-    datas += collect_data_files('imageio_ffmpeg')
+    # ── office-docs（Word/PPT/Excel）───────────────────────────────────
+    'docx', 'xlsxwriter',
+
+    # ── local-model / rust-kernel ──────────────────────────────────────
+    # llama-server 运行时 DLL/EXE 与 deepbuddy_kernel.exe 作为组件资产随包解压，
+    # 不进底座；底座不直接 import 这些二进制，故无需在此列模块名。
+
+    # ── 沿用旧 spec 的无关排除 ─────────────────────────────────────────
+    # scipy 只被根目录一次性脚本使用；tkinter 仅 PIL.ImageTk 间接拉入；
+    # matplotlib/pandas 主程序未使用。
+    'scipy', 'tkinter', 'matplotlib', 'pandas', 'PIL.ImageTk',
+]
 
 a = Analysis(
     ['deepbuddy.py'],
     pathex=[],
-    binaries=_voice_bins,
+    binaries=[],          # 旧 spec 语音栈 collect_all 的二进制已随组件移出
     datas=datas,
-    hiddenimports=['webview.platforms.winforms', 'clr_loader', 'pythonnet', 'certifi',
-                   'PIL', 'PIL.ImageDraw', 'docx', 'lxml',
-                   'media_tools', 'browser_tools', 'computer_tools', 'runtime',
-                   'pptx', 'pptx.util', 'pptx.enum.text', 'pptx.enum.shapes',
-                   'pptx.dml.color', 'edge_tts', 'imageio_ffmpeg',
-                   'pyautogui', 'pygetwindow', 'pyperclip', 'mss',
-                   'playwright', 'playwright.sync_api', 'remote_control', 'bot_channel', 'app_updater',
-                   'qrcode', 'qrcode.image.pil', 'qrcode.image.base', 'qrcode.main', 'qrcode.util', 'qrcode.constants',
-                   'httpx', 'httpcore', 'h11', 'anyio', 'sniffio', 'pydantic', 'pydantic_core',
-                   'cryptography', 'aiohttp', 'multidict', 'yarl', 'frozenlist', 'aiosignal', 'propcache', 'attrs',
-                   'voice_input', 'sounddevice', 'faster_whisper', 'ctranslate2', 'tokenizers']
-                   + _voice_hidden
-                   + collect_submodules('wechat_openclaw') + collect_submodules('qqbot_agent_sdk'),
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    # scipy 只被根目录的一次性脚本使用，tkinter 只被 PIL.ImageTk 间接拉入，均与主程序无关；
-    # onnxruntime 只被 faster-whisper 的 VAD 使用，语音输入固定 vad_filter=False。
-    excludes=['scipy', 'tkinter', 'matplotlib', 'pandas', 'PIL.ImageTk', 'onnxruntime'],
+    excludes=excludes,
     noarchive=False,
     optimize=0,
 )

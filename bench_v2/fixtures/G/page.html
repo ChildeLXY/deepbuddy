@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>bench-G 交互页</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; background: #f5f5f5; color: #222; }
+  .panel { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 20px; max-width: 420px; }
+  button { padding: 8px 16px; margin-top: 12px; cursor: pointer; }
+  input { padding: 8px; width: 220px; }
+  #result { margin-top: 16px; font-weight: bold; color: #0a6; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+  <div class="panel">
+    <div id="step1">
+      <h3>步骤 1 / 2</h3>
+      <p>欢迎进入基准测试页面。点击「下一步」继续。</p>
+      <button id="next" type="button">下一步</button>
+    </div>
+    <div id="step2" class="hidden">
+      <h3>步骤 2 / 2</h3>
+      <label>姓名：<input id="name" type="text" placeholder="请输入姓名"></label>
+      <br>
+      <button id="submit" type="button">提交</button>
+    </div>
+    <div id="result" class="hidden"></div>
+  </div>
+<script>
+  var TOKEN = "TOKEN-7X2K9";
+  document.getElementById("next").addEventListener("click", function () {
+    document.getElementById("step1").classList.add("hidden");
+    document.getElementById("step2").classList.remove("hidden");
+  });
+  document.getElementById("submit").addEventListener("click", function () {
+    var name = document.getElementById("name").value.trim() || "匿名";
+    var el = document.getElementById("result");
+    el.textContent = TOKEN + " | 用户=" + name;
+    el.setAttribute("data-token", TOKEN);
+    el.classList.remove("hidden");
+  });
+</script>
+</body>
+</html>
