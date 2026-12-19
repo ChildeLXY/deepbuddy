@@ -2496,6 +2496,14 @@ html[data-theme=light] #thinkBtn.max{color:#7336d9}
       <div class="upd-sec-title" id="updSecTitle">本次更新与优化</div>
       <ul class="upd-list" id="updList"></ul>
       <div class="upd-meta" id="updMeta"></div>
+      <div class="upd-channel" id="updChannelRow" style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--upd-fg,#9aa3b2);">
+        <label for="updChannelSel">接收更新通道</label>
+        <select id="updChannelSel" onchange="changeUpdateChannel(this.value)" style="background:#1c2129;color:#e6e9ef;border:1px solid #2e3540;border-radius:8px;padding:4px 8px;font-size:12px;">
+          <option value="auto">自动（按当前版本）</option>
+          <option value="stable">仅稳定版</option>
+          <option value="preview">稳定版 + 预览版</option>
+        </select>
+      </div>
       <div class="upd-prog" id="updProg" hidden>
         <div class="upd-prog-top"><span id="updProgMsg">准备下载…</span><b id="updProgPct">0%</b></div>
         <div class="upd-prog-bar"><i id="updProgFill"></i></div>
@@ -3392,6 +3400,7 @@ async function initVersion(){
     const info=await window.pywebview.api.app_info();
     if(info&&info.version) _appVersion=String(info.version).replace(/^v/i,'');
     if(info&&info.update_enabled===false) _updateEnabled=false;
+    if(info&&info.channel_pref) _updateChannelPref=String(info.channel_pref);
   }catch(e){}
   setVersionUI(false);
   if(_updateEnabled!==false) setTimeout(function(){ checkUpdate(false); },1500);
@@ -3526,6 +3535,7 @@ function showUpdateDialog(){
     stopBtn.textContent=(_updateEnabled===false)?'开启更新检测':'停止更新';
     stopBtn.onclick=(_updateEnabled===false)?enableUpdateChecking:stopUpdateChecking;
   }
+  refreshUpdateChannelUI();
   $('updMask')?.classList.add('on');
   $('updCard')?.classList.add('on');
   startUpdFx();
@@ -3757,6 +3767,23 @@ async function enableUpdateChecking(){
   toast('已重新开启更新检测',2600);
   const cardOn=!!($('updCard')&&$('updCard').classList.contains('on'));
   checkUpdate(true, cardOn);
+}
+async function refreshUpdateChannelUI(){
+  let info=null;
+  try{ info=await window.pywebview.api.app_info(); }catch(e){ return; }
+  const sel=$('updChannelSel');
+  if(!sel||!info) return;
+  _updateChannelPref=String(info.channel_pref||'auto');
+  sel.value=_updateChannelPref;
+  sel.title='当前生效：'+String(info.update_channel||'auto');
+}
+async function changeUpdateChannel(val){
+  let r=null;
+  try{ r=await window.pywebview.api.set_update_channel(val); }catch(e){ r={ok:false,error:String(e)}; }
+  if(!r||!r.ok){ toast('通道切换失败：'+((r&&r.error)||'未知错误'),3600); return; }
+  _updateChannelPref=String(r.update_channel||val);
+  toast('更新通道已切换为：'+(r.effective||val),2600);
+  checkUpdate(true,true);
 }
 async function checkUpdate(manual, showCard){
   if(_updateChecking){ if(showCard) _pendingShowCard=true; return; }
@@ -6506,7 +6533,7 @@ async function openSession(id){
 /* ---------------- 启动 ---------------- */
 let _mmData=null, _mmErrShown=false;
 let _gwCfg=null, _gwAvailable=false;
-let _appVersion='1.5.0-preview', _latestRelease=null, _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='', _pendingShowCard=false;
+let _appVersion='1.5.0-preview', _latestRelease=null, _updateInfo=null, _updateChecking=false, _updateEnabled=true, _shownUpdateVersion='', _pendingShowCard=false, _updateChannelPref='auto';
 let _updateDl=null, _updateDlTimer=null;
 const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 

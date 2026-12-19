@@ -7225,8 +7225,37 @@ def _release_created_key(rel, idx=0):
     return (0, 0.0, idx)
 
 
-def _pick_latest_release(releases, current=None):
-    """从发行版列表里挑出最新一个：按创建时间取最新；正式版客户端不推预览版。
+UPDATE_CHANNELS = ("stable", "preview", "auto")
+
+
+def _is_preview_build(version=None):
+    """当前构建是不是预览/测试版。"""
+    return _version_rank(version if version is not None else APP_VERSION) == 0
+
+
+def _update_channel_pref():
+    """读 config.json 的更新通道偏好；缺省/非法值回退 auto。
+
+    旧 1.4.0 配置没有 update_channel 键：按缺省 auto 处理，不做强制迁移写入。
+    """
+    raw = str(_load_cfg().get("update_channel", "auto") or "auto").strip().lower()
+    return raw if raw in UPDATE_CHANNELS else "auto"
+
+
+def _effective_update_channel(version=None):
+    """生效通道：显式 stable/preview 覆盖；auto 时按当前构建类型推导。
+
+    - 正式版构建 + auto → stable（只收稳定版）；
+    - 预览版构建 + auto → preview（稳定/预览都收）。
+    """
+    pref = _update_channel_pref()
+    if pref in ("stable", "preview"):
+        return pref
+    return "preview" if _is_preview_build(version) else "stable"
+
+
+def _pick_latest_release(releases, current=None, channel=None):
+    """从发行版列表里挑出最新一个：按创建时间取最新；按通道过滤。
 
     不能用版本号大小来挑：历史上 v1.16 / v1.17 这种两段标签按数字会压过 v1.4.0；
     也不能信 Gitee 的 /releases/latest —— 它返回的是「最后被修改的发行版」，
@@ -7237,10 +7266,13 @@ def _pick_latest_release(releases, current=None):
              if isinstance(r, dict) and str(r.get("tag_name") or "").strip()]
     if not items:
         return None
-    if _version_rank(cur) != 0:  # 当前是正式版：优先只在正式版里挑
+    eff = channel if channel in ("stable", "preview") else _effective_update_channel(cur)
+    if eff == "stable":  # 只收稳定版：剔除预览/测试版；一个稳定版都没有则不推预览
         stable = [r for r in items if not _release_is_prerelease(r)]
         if stable:
             items = stable
+        else:
+            return None
     best, best_key = None, None
     for idx, rel in enumerate(items):
         key = _release_created_key(rel, idx)
@@ -7260,7 +7292,7 @@ def _fetch_latest_release_json():
         with urllib.request.urlopen(req, timeout=8) as r:
             data = json.loads(r.read().decode("utf-8"))
         if isinstance(data, list):
-            best = _pick_latest_release(data)
+            best = _pick_latest_release(data, channel=_effective_update_channel())
             if best:
                 return best, ""
             errors.append("发行版列表为空")
@@ -7279,7 +7311,10 @@ def _fetch_latest_release_json():
             data = json.loads(r.read().decode("utf-8"))
         payload = _release_from_web_payload(data)
         if isinstance(payload, dict) and payload.get("tag_name"):
-            return payload, ""
+            if _effective_update_channel() == "stable" and _release_is_prerelease(payload):
+                errors.append("当前通道（稳定版）无新的稳定发行版")
+            else:
+                return payload, ""
         errors.append("响应缺少版本信息")
     except Exception as e:
         errors.append(str(e))
@@ -7297,6 +7332,8 @@ def check_latest_release(force=False):
         return {"ok": False, "error": err or "网络错误", "current": APP_VERSION}
     info = _release_info(payload)
     if info.get("ok"):
+        info["update_channel"] = _effective_update_channel()
+        info["channel_pref"] = _update_channel_pref()
         _UPDATE_CACHE["at"] = now
         _UPDATE_CACHE["data"] = info
     return info
@@ -7591,7 +7628,10 @@ class Api:
         cfg = _load_cfg()
         return {"version": APP_VERSION, "repo": APP_REPO,
                 "releases_url": APP_RELEASES_URL,
-                "update_enabled": bool(cfg.get("update_enabled", True))}
+                "update_enabled": bool(cfg.get("update_enabled", True)),
+                "update_channel": _effective_update_channel(),
+                "channel_pref": _update_channel_pref(),
+                "build_type": "preview" if _is_preview_build() else "stable"}
 
     def check_update(self, force=False):
         return check_latest_release(bool(force))
@@ -8676,6 +8716,16 @@ class Api:
         if not key:
             return False
         return _save_cfg({key: value})
+
+    def set_update_channel(self, channel=None):
+        """切换接收更新的通道：stable / preview / auto（auto 按构建类型推导）。"""
+        raw = str(channel or "").strip().lower()
+        if raw not in UPDATE_CHANNELS:
+            return {"ok": False, "error": "通道取值仅支持 stable / preview / auto"}
+        if not _save_cfg({"update_channel": raw}):
+            return {"ok": False, "error": "写入 config.json 失败"}
+        return {"ok": True, "update_channel": raw,
+                "effective": _effective_update_channel()}
 
     def set_titlebar(self, dark=False):
         return set_titlebar_dark(bool(dark))
